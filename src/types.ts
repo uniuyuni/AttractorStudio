@@ -169,6 +169,7 @@ export interface AgentStepDecision {
   formation: AgentFormationState;
   summary: string;
   reviewReport?: string;
+  reviewPassed?: boolean;
 }
 
 export interface AgentStepHistoryItem {
