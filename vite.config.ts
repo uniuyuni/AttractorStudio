@@ -5,7 +5,22 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const buildInfo = {
+    branch: process.env.WORKERS_CI_BRANCH || process.env.CF_PAGES_BRANCH || 'local',
+    commit:
+      process.env.WORKERS_CI_COMMIT_SHA ||
+      process.env.CF_PAGES_COMMIT_SHA ||
+      process.env.GITHUB_SHA ||
+      'local',
+    buildId: process.env.WORKERS_CI_BUILD_UUID || 'local',
+    builtAt: new Date().toISOString(),
+    platform: process.env.WORKERS_CI ? 'Cloudflare Workers' : 'Local / other CI',
+  };
+
   return {
+    define: {
+      __BUILD_INFO__: JSON.stringify(buildInfo),
+    },
     plugins: [
       react(),
       tailwindcss(),
