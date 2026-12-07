@@ -965,8 +965,8 @@ ${projectLabel || '対象プロジェクト'}
 ## タスク目標
 ${taskGoal}
 
-${handoffContext ? \`## 前回からの引き継ぎログ (.claude/HANDOFF.md) — 完了済み事項の再調査を省き、この続きから再開すること\n${handoffContext.slice(0, 4000)}\n\` : ''}
-${steeringNote ? \`## ユーザー / LoopGuard からの緊急指示・回答（最優先で従うこと）\n${steeringNote}\n\` : ''}
+        ${handoffContext ? '## 前回からの引き継ぎログ (.claude/HANDOFF.md) — 完了済み事項の再調査を省き、この続きから再開すること\n' + handoffContext.slice(0, 4000) + '\n' : ''}
+        ${steeringNote ? '## ユーザー / LoopGuard からの緊急指示・回答（最優先で従うこと）\n' + steeringNote + '\n' : ''}
 
 ## プロジェクトの CLAUDE.md / ルール抜粋
 ${(claudeMd || '標準構成').slice(0, 3000)}
@@ -978,10 +978,10 @@ ${JSON.stringify((patterns || []).slice(0, 5), null, 2)}
 ${availableFiles.slice(0, 140).join('\n') || '(空のプロジェクト)'}
 
 ## これまでの実行履歴 (${stepBudgetLabel})
-${history.length > 0 ? history.map((h) => \`Step ${h.step}: [${h.action}] ${h.target} -> ${h.status} (${h.resultSummary})\`).join('\n') : '(まだ開始直後)'}
+        ${history.length > 0 ? history.map((h) => 'Step ' + h.step + ': [' + h.action + '] ' + h.target + ' -> ' + h.status + ' (' + h.resultSummary + ')').join('\n') : '(まだ開始直後)'}
 
 ## すでに読み込み済みのファイル内容（再読込禁止）
-${cachedContext || '(まだ読み込みなし)'}\`;
+        ${cachedContext || '(まだ読み込みなし)'}`;
 
       const decision = await generateStructuredJson<AgentStepDecision>(prompt, {
         type: Type.OBJECT,
