@@ -667,8 +667,22 @@ export default function App() {
         if (decision.action === 'review') {
           const durationMs = Math.round(performance.now() - stepStart);
           const report = (decision.reviewReport || decision.summary || '').trim();
-          if (!report) {
-            pendingSteeringNote = 'reviewReport が空です。受け入れ条件ごとの達成/未達/未検証、根拠、未実施テストを具体的に記載して review をやり直してください。';
+          const reviewPassed = decision.reviewPassed === true;
+          if (!report || !reviewPassed) {
+            agentHistory.push({
+              step,
+              action: 'review',
+              target: 'acceptance-criteria-review',
+              status: 'error',
+              resultSummary: (report || 'レビュー報告が空です。').slice(0, 1200),
+            });
+            appendNarrative({
+              phase: 'guard',
+              step,
+              target: '受け入れ条件レビュー',
+              message: 'レビュー不合格。未達・未検証項目を解消するまで完了できません。',
+            });
+            pendingSteeringNote = 'reviewPassed が true ではありません。未達項目を修正し、未検証項目は実行可能な検証を行ってください。検証手段がない場合は、その制約とユーザー判断が必要な点を ask_user で確認してください。すべての必須条件が満たされた場合のみ reviewPassed=true で再レビューしてください。';
             continue;
           }
           agentHistory.push({
