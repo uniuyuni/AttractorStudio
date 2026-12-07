@@ -663,6 +663,43 @@ export default function App() {
           continue;
         }
 
+        // AI review checkpoint: this records model inspection, not independent test execution.
+        if (decision.action === 'review') {
+          const durationMs = Math.round(performance.now() - stepStart);
+          const report = (decision.reviewReport || decision.summary || '').trim();
+          if (!report) {
+            pendingSteeringNote = 'reviewReport が空です。受け入れ条件ごとの達成/未達/未検証、根拠、未実施テストを具体的に記載して review をやり直してください。';
+            continue;
+          }
+          agentHistory.push({
+            step,
+            action: 'review',
+            target: 'acceptance-criteria-review',
+            status: 'ok',
+            resultSummary: report.slice(0, 1200),
+          });
+          appendNarrative({
+            phase: 'result',
+            step,
+            target: '受け入れ条件レビュー',
+            message: 'AIレビュー報告を記録しました。実行していないテストや動作確認は未検証として扱います。',
+          });
+          await persistAgentLogEntry({
+            timestamp: new Date().toISOString(),
+            event: 'PostToolUse',
+            tool: 'AIReview',
+            target: 'acceptance-criteria-review',
+            status: 'ok',
+            durationMs,
+            kind: 'action',
+            overview: stepOverview,
+            note: decision.summary,
+            detail: report,
+          });
+          pendingSteeringNote = 'レビュー報告を踏まえ、未達項目は修正してください。未検証項目は実行可能な検証手段がある場合のみ実行し、なければ未検証と明記してください。レビュー後に変更した場合は再度 review を実行してください。未達または重要な未検証が残る場合は完了宣言せず、制約をユーザーに説明してください。';
+          continue;
+        }
+
         // Handle interactive user question (ask_user)
         if (decision.action === 'ask_user') {
           const qText = decision.question || decision.summary || '方針の確認が必要です。';
@@ -725,6 +762,30 @@ export default function App() {
         }
 
         if (decision.action === 'finish') {
+          const lastWriteStep = agentHistory.reduce(
+            (last, item, index) => item.action === 'write_file' || item.action === 'delete_file' ? index : last,
+            -1
+          );
+          const lastReviewStep = agentHistory.reduce(
+            (last, item, index) => item.action === 'review' && item.status === 'ok' ? index : last,
+            -1
+          );
+          if (lastReviewStep < 0 || lastWriteStep > lastReviewStep) {
+            appendNarrative({
+              phase: 'guard',
+              step,
+              message: '完了宣言を保留しました。変更後の受け入れ条件レビューがまだ記録されていません。',
+            });
+            agentHistory.push({
+              step,
+              action: 'finish',
+              target: 'completion-gate',
+              status: 'blocked',
+              resultSummary: '変更後レビューがないため完了を拒否',
+            });
+            pendingSteeringNote = 'finish は拒否されました。必ず review アクションを実行し、受け入れ条件ごとの達成/未達/未検証と根拠を reviewReport に記載してください。';
+            continue;
+          }
           const durationMs = Math.round(performance.now() - stepStart);
           runStatusLabel = '完了';
           lastOutcomeNote = decision.summary || '目標を達成して完了しました。';
