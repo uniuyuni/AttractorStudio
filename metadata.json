@@ -1,0 +1,6 @@
+{
+  "name": "Attractor Studio",
+  "description": "目標とプロジェクトを指定して最小・最適なClaude Code構成を自動解析・自動配置し、更新履歴と行動ログ分析で自己改善するスタジオ",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
