@@ -57,6 +57,15 @@ import { ImproveView } from './components/ImproveView.tsx';
 import { PatternsView } from './components/PatternsView.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
 
+
+declare const __BUILD_INFO__: {
+  branch: string;
+  commit: string;
+  buildId: string;
+  builtAt: string;
+  platform: string;
+};
+
 async function safeParseJsonResponse<T>(res: Response, fallbackError: string): Promise<T> {
   const rawText = await res.text();
   const trimmed = rawText.trim();
@@ -1625,16 +1634,36 @@ export default function App() {
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B1120]/95 backdrop-blur-sm">
         <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveView('studio');
-            }}
-            className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display whitespace-nowrap shrink-0"
-          >
-            Attractor Studio
-          </a>
+          <div className="flex items-center gap-3 min-w-0 shrink-0">
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveView('studio');
+              }}
+              className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display whitespace-nowrap"
+            >
+              Attractor Studio
+            </a>
+            <div
+              title={`Platform: ${__BUILD_INFO__.platform}\nBranch: ${__BUILD_INFO__.branch}\nCommit: ${__BUILD_INFO__.commit}\nBuild ID: ${__BUILD_INFO__.buildId}\nBuilt at: ${__BUILD_INFO__.builtAt}`}
+              className="hidden sm:flex flex-col gap-0.5 border-l border-slate-200 dark:border-slate-700 pl-3 text-[10px] leading-tight font-mono text-slate-500 dark:text-slate-400 min-w-0"
+            >
+              <span className="max-w-44 truncate">
+                {__BUILD_INFO__.branch} · {__BUILD_INFO__.commit.slice(0, 7)}
+              </span>
+              <span>
+                {new Date(__BUILD_INFO__.builtAt).toLocaleString('ja-JP', {
+                  timeZone: 'Asia/Tokyo',
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                })} JST
+              </span>
+            </div>
+          </div>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
             {(
