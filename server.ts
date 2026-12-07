@@ -1060,6 +1060,10 @@ ${cachedContext || '(まだ読み込みなし)'}`;
             type: Type.STRING,
             description: 'review アクション専用。受け入れ条件ごとの達成/未達/未検証、根拠のファイル・関数・箇所、実際に実行した検証と未実施検証を明記する。',
           },
+          reviewPassed: {
+            type: Type.BOOLEAN,
+            description: 'すべての必須受け入れ条件に根拠があり、未達・重要な未検証がない場合のみ true。自己申告のフラグであり外部テスト結果ではない。',
+          },
         },
         required: ['action', 'overview', 'thought', 'summary', 'formation'],
       });
