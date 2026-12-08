@@ -13,6 +13,8 @@ export interface CliStatus {
   version: string | null;
   status: 'ready' | 'missing' | 'error';
   message: string;
+  canExecute: boolean;
+  executionNote: string;
 }
 
 interface CliDefinition {
@@ -21,6 +23,8 @@ interface CliDefinition {
   command: string;
   versionArgs: string[];
   buildArgs: (prompt: string) => string[];
+  canExecute: boolean;
+  executionNote: string;
 }
 
 const CLI_DEFINITIONS: CliDefinition[] = [
@@ -30,6 +34,8 @@ const CLI_DEFINITIONS: CliDefinition[] = [
     command: 'codex',
     versionArgs: ['--version'],
     buildArgs: (prompt) => ['exec', '--json', '--sandbox', 'read-only', prompt],
+    canExecute: true,
+    executionNote: 'Codex exec の read-only sandbox で起動します。',
   },
   {
     id: 'claude',
@@ -37,6 +43,8 @@ const CLI_DEFINITIONS: CliDefinition[] = [
     command: 'claude',
     versionArgs: ['--version'],
     buildArgs: (prompt) => ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'plan', prompt],
+    canExecute: true,
+    executionNote: 'Claude Code の plan permission mode で起動します。',
   },
   {
     id: 'gemini',
@@ -44,6 +52,8 @@ const CLI_DEFINITIONS: CliDefinition[] = [
     command: 'gemini',
     versionArgs: ['--version'],
     buildArgs: (prompt) => ['--prompt', prompt, '--output-format', 'stream-json'],
+    canExecute: false,
+    executionNote: '検出のみ対応。headless 実行時の権限・承認動作を追加検証中です。',
   },
   {
     id: 'opencode',
@@ -51,6 +61,8 @@ const CLI_DEFINITIONS: CliDefinition[] = [
     command: 'opencode',
     versionArgs: ['--version'],
     buildArgs: (prompt) => ['run', '--format', 'json', prompt],
+    canExecute: false,
+    executionNote: '検出のみ対応。非対話実行時の権限・承認動作を追加検証中です。',
   },
 ];
 
@@ -119,6 +131,8 @@ export async function detectInstalledClis(): Promise<CliStatus[]> {
         version: null,
         status: 'missing',
         message: 'PATH 上に実行ファイルが見つかりません。',
+        canExecute: definition.canExecute,
+        executionNote: definition.executionNote,
       };
     }
 
@@ -135,6 +149,8 @@ export async function detectInstalledClis(): Promise<CliStatus[]> {
       message: probe.code === 0
         ? '実行ファイルを検出しました。認証状態は実行時にCLI自身が判定します。'
         : probe.error || `バージョン確認に失敗しました (exit ${String(probe.code)}).`,
+      canExecute: definition.canExecute,
+      executionNote: definition.executionNote,
     };
   }));
 }
@@ -142,6 +158,7 @@ export async function detectInstalledClis(): Promise<CliStatus[]> {
 export function buildCliInvocation(cliId: string, prompt: string): { executable: string; args: string[] } {
   const definition = CLI_DEFINITIONS.find((item) => item.id === cliId);
   if (!definition) throw new Error('未対応のCLIが指定されました。');
+  if (!definition.canExecute) throw new Error(`${definition.name} の実行アダプターは現在準備中です。検出のみ利用できます。`);
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('実行する指示を入力してください。');
   if (prompt.length > MAX_PROMPT_LENGTH) throw new Error(`指示は最大 ${MAX_PROMPT_LENGTH.toLocaleString()} 文字です。`);
 
