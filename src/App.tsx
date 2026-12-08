@@ -185,7 +185,7 @@ export default function App() {
   });
   const [isSavingDirective, setIsSavingDirective] = useState(false);
 
-  // Gemini Autonomous Runner State (Claude Code replacement)
+  // Legacy hosted Gemini API experiment state (separate from native CLI execution).
   const [isAgentRunning, setIsAgentRunning] = useState(false);
   const [agentCurrentThought, setAgentCurrentThought] = useState<string | null>(null);
   const [agentSummary, setAgentSummary] = useState<string | null>(null);
