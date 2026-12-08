@@ -247,6 +247,13 @@ export async function deployFilesToLocalDirectory(
         rollbackErrors.push(relPath + ': ' + (rollbackError instanceof Error ? rollbackError.message : String(rollbackError)));
       }
     }
+    if (rollbackErrors.length === 0) {
+      try {
+        await deleteFileAtPath(root, `.claude/history/${revisionId}/manifest.json`);
+      } catch (manifestError) {
+        rollbackErrors.push('.claude/history/' + revisionId + '/manifest.json: ' + (manifestError instanceof Error ? manifestError.message : String(manifestError)));
+      }
+    }
     const originalMessage = writeError instanceof Error ? writeError.message : String(writeError);
     if (rollbackErrors.length > 0) {
       throw new Error('ローカル配置に失敗し、自動復旧も一部失敗しました: ' + originalMessage + ' / 復旧失敗: ' + rollbackErrors.join('; '));
