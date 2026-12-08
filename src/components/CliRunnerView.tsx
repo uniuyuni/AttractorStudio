@@ -223,6 +223,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
 
         <label className="block space-y-1.5">
           <span className="text-xs font-medium text-slate-700 dark:text-slate-300">作業フォルダ（絶対パス）</span>
+          <span className="block text-[11px] text-slate-500 dark:text-slate-400">CLIはローカルサーバーから起動するため、ブラウザのフォルダ選択ではなくOS上の絶対パスを指定します。</span>
           <input
             value={cwd}
             onChange={(event) => setCwd(event.target.value)}
