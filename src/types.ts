@@ -1,4 +1,4 @@
-export type WorkspaceView = 'studio' | 'improve' | 'patterns' | 'history';
+export type WorkspaceView = 'studio' | 'improve' | 'patterns' | 'history' | 'clis';
 
 export type ProjectSourceType = 'managed' | 'local_folder' | 'github' | 'server_path';
 
