@@ -44,6 +44,9 @@ test('keeps the prompt as one argument and validates absolute workspaces', () =>
 
 test('maps explicit workspace-write permission to each CLI native mode', () => {
   const fake = installFakeCodex('echo fake-cli');
+  const fakeAgy = path.join(path.dirname(fake.executable), 'agy');
+  fs.writeFileSync(fakeAgy, '#!/bin/sh\\necho fake-agy\\n', 'utf8');
+  fs.chmodSync(fakeAgy, 0o755);
   const fakeClaude = path.join(path.dirname(fake.executable), 'claude');
   fs.writeFileSync(fakeClaude, '#!/bin/sh\\necho fake-claude\\n', 'utf8');
   fs.chmodSync(fakeClaude, 0o755);
