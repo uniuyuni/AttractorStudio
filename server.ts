@@ -564,7 +564,7 @@ ${JSON.stringify(patterns, null, 2)}
 ## 現在の構成ファイル一覧（参考）
 ${currentFiles.map((f) => `- ${f.path}: ${f.summary}`).join('\n')}
 
-必要な新規・更新ファイルを files 配列として返してください（最低でも CLAUDE.md と、今回の目標に特化した SKILL.md や必要な .claude/agents/*.md を含めること）。;
+必要な新規・更新ファイルを files 配列として返してください（最低でも CLAUDE.md と、今回の目標に特化した SKILL.md や必要な .claude/agents/*.md を含めること）。`;
 
       const result = await generateStructuredJson<OrchestrationResult>(prompt, {
         type: Type.OBJECT,
@@ -622,7 +622,7 @@ ${currentFiles.map((f) => `- ${f.path}: ${f.summary}`).join('\n')}
         .join('\n\n')
         .slice(0, 9000);
 
-      const prompt = `あなたは Claude Code の分析係（Analyzer サブエージェント）です。
+      const prompt = あなたは Claude Code の分析係（Analyzer サブエージェント）です。
 Hooks が記録した JSONL 行動ログを解析し、「無駄な手戻り・エラー・重複探索」を削って、次回の実行を最小・最短にする自己改善パッチを生成してください。
 
 ## 目標コンテキスト
@@ -638,12 +638,12 @@ ${JSON.stringify(patterns, null, 2)}
 ${skillFiles}
 
 ## 出力要件
-- `totalSteps`: ログ総数
-- `wastedSteps`: エラーや重複探索など削減できたはずのステップ数
-- `estimatedMinimalSteps`: 最適化後の推定最短ステップ数
-- `bottlenecks`: 具体的なボトルネック箇所と改善策
-- `patternPatch`: 既存パターンの更新(`update`)または新規パターン登録(`create`)
-- `filePatches`: 該当する `SKILL.md` または `CLAUDE.md` の具体的な改善済み全文（最大2ファイル）`;
+- totalSteps: ログ総数
+- wastedSteps: エラーや重複探索など削減できたはずのステップ数
+- estimatedMinimalSteps: 最適化後の推定最短ステップ数
+- bottlenecks: 具体的なボトルネック箇所と改善策
+- patternPatch: 既存パターンの更新(update)または新規パターン登録(create)
+- filePatches: 該当する SKILL.md または CLAUDE.md の具体的な改善済み全文（最大2ファイル）`;
 
       const report = await generateStructuredJson<ImprovementReport>(prompt, {
         type: Type.OBJECT,
