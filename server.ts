@@ -1003,7 +1003,7 @@ ${skillFiles}
       const hasWriteYet = (history || []).some((h) => h.action === 'write_file' || h.action === 'delete_file');
       const stepBudgetLabel = maxSteps <= 0 ? `現在 Step ${stepIndex}（完成まで継続モード）` : `現在 Step ${stepIndex} / 最大 ${maxSteps}`;
 
-      const prompt = あなたは「オーケストレーター（司令塔）」兼「自律実行エンジン」として対象プロジェクトを前進させます。
+      const prompt = `あなたは「オーケストレーター（司令塔）」兼「自律実行エンジン」として対象プロジェクトを前進させます。
 現在の状況に応じて **最適なエージェント編成（formation）** を動的に組み替えながら、タスクを前進させる **次の1アクション** を決定してください。
 
 ## 要求の保持と完了条件（最重要）
