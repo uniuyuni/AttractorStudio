@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type CliId = 'codex' | 'claude' | 'gemini' | 'opencode';
+export type CliId = 'codex' | 'claude' | 'antigravity' | 'opencode';
 export type CliPermissionMode = 'read-only' | 'workspace-write';
 
 export interface CliStatus {
@@ -48,13 +48,13 @@ const CLI_DEFINITIONS: CliDefinition[] = [
     executionNote: 'Claude Code の plan permission mode で起動します。',
   },
   {
-    id: 'gemini',
-    name: 'Gemini CLI',
-    command: 'gemini',
+    id: 'antigravity',
+    name: 'Antigravity CLI',
+    command: 'agy',
     versionArgs: ['--version'],
-    buildArgs: (prompt) => ['--prompt', prompt, '--output-format', 'stream-json'],
-    canExecute: false,
-    executionNote: '検出のみ対応。headless 実行時の権限・承認動作を追加検証中です。',
+    buildArgs: (prompt, permissionMode) => ['-p', prompt, '--output-format', 'stream-json', '--mode', permissionMode === 'workspace-write' ? 'accept-edits' : 'plan'],
+    canExecute: true,
+    executionNote: 'agy -p + stream-json。既定は --mode plan、編集を許可する場合のみ accept-edits を指定します。',
   },
   {
     id: 'opencode',
