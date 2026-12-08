@@ -68,6 +68,7 @@ test('streams stdout/stderr and reports the actual exit code', async () => {
       'codex',
       tempRoot ? path.join(tempRoot, 'workspace') : '',
       'test prompt',
+      'read-only',
       (event, payload) => events.push({ event, payload }),
       resolve,
     );
