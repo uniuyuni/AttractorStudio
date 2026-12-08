@@ -56,7 +56,10 @@ test('maps explicit workspace-write permission to each CLI native mode', () => {
   assert.ok(claude.args.includes('acceptEdits'));
   assert.ok(!claude.args.includes('bypassPermissions'));
 
-  assert.throws(() => buildCliInvocation('gemini', 'test'), /準備中/);
+  const agyReadOnly = buildCliInvocation('antigravity', 'inspect safely');
+  assert.deepEqual(agyReadOnly.args, ['-p', 'inspect safely', '--output-format', 'stream-json', '--mode', 'plan']);
+  const agyWrite = buildCliInvocation('antigravity', 'make a change', 'workspace-write');
+  assert.ok(agyWrite.args.includes('accept-edits'));
   assert.throws(() => buildCliInvocation('opencode', 'test'), /準備中/);
 });
 
