@@ -23,6 +23,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '127.0.0.1';
 
 function isLoopbackCliRequest(req: express.Request): boolean {
   const remote = req.socket.remoteAddress || '';
@@ -1376,8 +1377,8 @@ ${cachedContext || '(なし)'}`;
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Attractor Studio server listening on http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`Attractor Studio server listening on http://${HOST}:${PORT}`);
   });
 }
 
