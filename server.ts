@@ -786,13 +786,34 @@ ${skillFiles}
         targetLabel: string;
       };
 
+      if (!Array.isArray(files)) throw new Error('配置ファイル一覧が不正です。');
+      const seenPaths = new Set<string>();
+      const validatedFiles = files.map((file) => {
+        if (!file || typeof file.path !== 'string' || typeof file.content !== 'string') {
+          throw new Error('ファイルパスまたは内容が不正です。');
+        }
+        const cleanPath = file.path.replace(/\\/g, '/').trim();
+        if (!cleanPath || cleanPath.startsWith('/') || cleanPath.split('/').some((part) => !part || part === '.' || part === '..')) {
+          throw new Error(`不正な相対ファイルパスです: ${file.path}`);
+        }
+        if (cleanPath === '.git' || cleanPath.startsWith('.git/') || cleanPath.startsWith('.claude/history/')) {
+          throw new Error(`保護された管理ディレクトリには配置できません: ${cleanPath}`);
+        }
+        if (file.content.trim().length === 0 && !cleanPath.endsWith('.gitkeep')) {
+          throw new Error(`空のファイル内容 (0KB) は配置できません: ${cleanPath}`);
+        }
+        if (seenPaths.has(cleanPath)) throw new Error(`同じファイルが複数回指定されています: ${cleanPath}`);
+        seenPaths.add(cleanPath);
+        return { ...file, path: cleanPath };
+      });
+
       const targetDir = resolveWorkspaceDir(workspaceId || 'managed-sandbox', sourceType || 'managed', customPath);
       const revisionId = `rev-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       const beforeFiles: Record<string, string | null> = {};
       const afterFiles: Record<string, string> = {};
       const changedPaths: string[] = [];
 
-      for (const file of files) {
+      for (const file of validatedFiles) {
         const absPath = safeResolveWithin(targetDir, file.path);
         const existing = fs.existsSync(absPath) ? fs.readFileSync(absPath, 'utf8') : null;
         if (existing !== file.content) {
