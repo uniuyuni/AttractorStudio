@@ -872,7 +872,7 @@ ${skillFiles}
 
       const historyManifestPath = safeResolveWithin(targetDir, `.claude/history/${rollbackId}/manifest.json`);
       fs.mkdirSync(path.dirname(historyManifestPath), { recursive: true });
-      fs.writeFileSync(historyManifestPath, JSON.stringify(rollbackRecord, null, 2) + '\n', 'utf8');
+      writeFileAtomically(historyManifestPath, JSON.stringify(rollbackRecord, null, 2) + '\n');
 
       res.json({ rollbackRecord });
     } catch (error) {
