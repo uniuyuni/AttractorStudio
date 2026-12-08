@@ -25,6 +25,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
   const [selectedCli, setSelectedCli] = useState<CliId>('codex');
   const [cwd, setCwd] = useState(defaultCwd);
   const [prompt, setPrompt] = useState('');
+  const [allowWorkspaceEdits, setAllowWorkspaceEdits] = useState(false);
   const [output, setOutput] = useState('');
   const [invocation, setInvocation] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +72,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
       const response = await fetch('/api/cli/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cliId: selectedCli, cwd, prompt }),
+        body: JSON.stringify({ cliId: selectedCli, cwd, prompt, permissionMode: allowWorkspaceEdits ? 'workspace-write' : 'read-only' }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -219,7 +220,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
         <div>
           <h3 className="font-semibold text-slate-900 dark:text-slate-100">タスク実行</h3>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            現段階は Codex の read-only sandbox と Claude Code の plan mode のみ実行できます。Gemini CLI と OpenCode は検出までです。
+            Codex と Claude Code に対応。初期状態は読み取り専用です。Gemini CLI と OpenCode は権限動作の検証中のため検出のみです。
           </p>
         </div>
 
@@ -233,6 +234,22 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
             spellCheck={false}
             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2.5 text-sm font-mono text-slate-900 dark:text-slate-100"
           />
+        </label>
+
+        <label className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+          <input
+            type="checkbox"
+            checked={allowWorkspaceEdits}
+            onChange={(event) => setAllowWorkspaceEdits(event.target.checked)}
+            className="mt-0.5"
+            disabled={isRunning || !selected?.canExecute}
+          />
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-slate-800 dark:text-slate-200">指定フォルダ内の編集を許可する</span>
+            <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">
+              オフなら Codex は read-only、Claude Code は plan mode。オンにすると Codex は workspace-write、Claude Code は acceptEdits で起動します。ファイル変更・削除が可能になるため、必要なときだけ有効にしてください。
+            </span>
+          </span>
         </label>
 
         <label className="block space-y-1.5">
@@ -302,7 +319,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400 flex items-start gap-2">
           <CircleHelp className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          CLIの認証情報やグローバル設定は変更しません。Gemini CLI / OpenCode は権限動作の検証が終わるまで実行ボタンを有効にしません。
+          CLIの認証情報やグローバル設定は変更しません。Gemini CLI / OpenCode は権限動作の検証が終わるまで実行ボタンを有効にしません。編集許可は選択した作業フォルダ内に限定する意図ですが、CLI自身の権限設定も適用されます。
         </p>
       </section>
     </div>
