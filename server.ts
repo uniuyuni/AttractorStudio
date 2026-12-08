@@ -622,7 +622,7 @@ ${currentFiles.map((f) => `- ${f.path}: ${f.summary}`).join('\n')}
         .join('\n\n')
         .slice(0, 9000);
 
-      const prompt = あなたは Claude Code の分析係（Analyzer サブエージェント）です。
+      const prompt = `あなたは Claude Code の分析係（Analyzer サブエージェント）です。
 Hooks が記録した JSONL 行動ログを解析し、「無駄な手戻り・エラー・重複探索」を削って、次回の実行を最小・最短にする自己改善パッチを生成してください。
 
 ## 目標コンテキスト
