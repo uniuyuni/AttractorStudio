@@ -534,15 +534,15 @@ ${manifestExcerpt || '(主要マニフェスト未検出)'}`;
 
 ## 厳守すべき仕様と原則
 1. 初期3役割を必ず維持する:
-   - オーケストレーター: `.claude/agents/orchestrator.md`
-   - 行動記録係: Hooks (`.claude/settings.json` + `.claude/hooks/record-action.mjs`) によるゼロトークン JSONL 自動記録
-   - 分析係: `.claude/agents/analyzer.md`
-2. 学習パターンは `.claude/patterns/patterns.json` と `.mcp.json`（`pattern-memory` MCP サーバー）で管理する。
-3. 既存の `CLAUDE.md` がある場合は内容を壊さず尊重・統合し、足りないルールだけを追記する。
-4. タスクに応じた専門スキル（`.claude/skills/<name>/SKILL.md`）または専門サブエージェント（`.claude/agents/<name>.md`）は、目標達成に本当に必要な最小限（1〜2個）だけを追加する。過剰に増やさない。
+   - オーケストレーター: .claude/agents/orchestrator.md
+   - 行動記録係: Hooks (.claude/settings.json + .claude/hooks/record-action.mjs) によるゼロトークン JSONL 自動記録
+   - 分析係: .claude/agents/analyzer.md
+2. 学習パターンは .claude/patterns/patterns.json と .mcp.json（pattern-memory MCP サーバー）で管理する。
+3. 既存の CLAUDE.md がある場合は内容を壊さず尊重・統合し、足りないルールだけを追記する。
+4. タスクに応じた専門スキル（.claude/skills/<name>/SKILL.md）または専門サブエージェント（.claude/agents/<name>.md）は、目標達成に本当に必要な最小限（1〜2個）だけを追加する。過剰に増やさない。
 5. Claude Code 公式フロントマター形式を守る:
-   - `SKILL.md`: `---\\nname: ...\\ndescription: ...\\nallowed-tools: [...]\\n---`
-   - `.claude/agents/*.md`: `---\\nname: ...\\ndescription: ...\\ntools: ...\\nmodel: sonnet\\n---`
+   - SKILL.md: ---\\nname: ...\\ndescription: ...\\nallowed-tools: [...]\\n---
+   - .claude/agents/*.md: ---\\nname: ...\\ndescription: ...\\ntools: ...\\nmodel: sonnet\\n---
 
 ## ユーザー目標
 ${goal}
@@ -564,7 +564,7 @@ ${JSON.stringify(patterns, null, 2)}
 ## 現在の構成ファイル一覧（参考）
 ${currentFiles.map((f) => `- ${f.path}: ${f.summary}`).join('\n')}
 
-必要な新規・更新ファイルを `files` 配列として返してください（最低でも `CLAUDE.md` と、今回の目標に特化した `SKILL.md` や必要な `.claude/agents/*.md` を含めること）。`;
+必要な新規・更新ファイルを files 配列として返してください（最低でも CLAUDE.md と、今回の目標に特化した SKILL.md や必要な .claude/agents/*.md を含めること）。;
 
       const result = await generateStructuredJson<OrchestrationResult>(prompt, {
         type: Type.OBJECT,
