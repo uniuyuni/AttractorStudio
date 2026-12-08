@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
 import { detectInstalledClis, streamCliExecution, validateWorkingDirectory } from './src/server/cliRuntime.ts';
 import { createServer as createViteServer } from 'vite';
@@ -145,12 +146,60 @@ async function generateStructuredJson<T>(contents: string, responseSchema: Recor
 
 function safeResolveWithin(baseDir: string, relPath: string): string {
   const cleanRel = relPath.replace(/^\/+/, '');
-  const resolvedBase = path.resolve(baseDir);
+  const resolvedBase = fs.realpathSync(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, cleanRel);
   if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(resolvedBase + path.sep)) {
-    throw new Error(`不正な相対パスが指定されました: ${relPath}`);
+    throw new Error(\`不正な相対パスが指定されました: \${relPath}\`);
+  }
+
+  let existingAncestor = resolvedTarget;
+  while (!fs.existsSync(existingAncestor)) {
+    const parent = path.dirname(existingAncestor);
+    if (parent === existingAncestor) break;
+    existingAncestor = parent;
+  }
+  const realAncestor = fs.realpathSync(existingAncestor);
+  if (realAncestor !== resolvedBase && !realAncestor.startsWith(resolvedBase + path.sep)) {
+    throw new Error(\`シンボリックリンク経由でワークスペース外へアクセスできません: \${relPath}\`);
+  }
+  if (fs.existsSync(resolvedTarget) && fs.lstatSync(resolvedTarget).isSymbolicLink()) {
+    throw new Error(\`シンボリックリンクへの直接操作は許可されていません: \${relPath}\`);
   }
   return resolvedTarget;
+}
+
+function writeFileAtomically(targetPath: string, content: string): number {
+  const directory = path.dirname(targetPath);
+  fs.mkdirSync(directory, { recursive: true });
+  const existingStat = fs.existsSync(targetPath) ? fs.lstatSync(targetPath) : null;
+  if (existingStat?.isSymbolicLink()) {
+    throw new Error(\`シンボリックリンクへの書き込みは許可されていません: \${targetPath}\`);
+  }
+  const mode = existingStat?.mode ? existingStat.mode & 0o777 : 0o644;
+  const tempPath = path.join(directory, \`.\${path.basename(targetPath)}.\${process.pid}.\${randomUUID()}.tmp\`);
+  let descriptor: number | null = null;
+
+  try {
+    descriptor = fs.openSync(tempPath, 'wx', mode);
+    fs.writeFileSync(descriptor, content, 'utf8');
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = null;
+    fs.renameSync(tempPath, targetPath);
+
+    const expectedBytes = Buffer.byteLength(content, 'utf8');
+    const actualBytes = fs.statSync(targetPath).size;
+    if (actualBytes !== expectedBytes) {
+      throw new Error(\`原子的書き込み後のサイズ検証に失敗しました (expected=\${expectedBytes}, actual=\${actualBytes}): \${targetPath}\`);
+    }
+    return actualBytes;
+  } catch (error) {
+    if (descriptor !== null) {
+      try { fs.closeSync(descriptor); } catch { /* best-effort close */ }
+    }
+    try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { /* best-effort cleanup */ }
+    throw error;
+  }
 }
 
 function parseGitHubRepo(input: string): { owner: string; repo: string } {
@@ -317,7 +366,7 @@ async function fetchGitHubProject(repoInput: string): Promise<{
   for (const [relPath, content] of Object.entries(existingFilesContent)) {
     const target = safeResolveWithin(wsDir, relPath);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, content, 'utf8');
+    writeFileAtomically(target, content);
   }
 
   return {
@@ -766,12 +815,12 @@ ${skillFiles}
 
       const historyManifestPath = safeResolveWithin(targetDir, `.claude/history/${revisionId}/manifest.json`);
       fs.mkdirSync(path.dirname(historyManifestPath), { recursive: true });
-      fs.writeFileSync(historyManifestPath, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+      writeFileAtomically(historyManifestPath, JSON.stringify(snapshot, null, 2) + '\n');
 
       for (const file of files) {
         const absPath = safeResolveWithin(targetDir, file.path);
         fs.mkdirSync(path.dirname(absPath), { recursive: true });
-        fs.writeFileSync(absPath, file.content, 'utf8');
+        writeFileAtomically(absPath, file.content);
       }
 
       res.json({ snapshot, deployedPath: targetDir });
@@ -805,7 +854,7 @@ ${skillFiles}
           if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
         } else {
           fs.mkdirSync(path.dirname(absPath), { recursive: true });
-          fs.writeFileSync(absPath, revertVal, 'utf8');
+          writeFileAtomically(absPath, revertVal);
           restoredAfter[relPath] = revertVal;
         }
       }
@@ -845,7 +894,7 @@ ${skillFiles}
       const targetDir = resolveWorkspaceDir(workspaceId || 'managed-sandbox', sourceType || 'managed', customPath);
       const controlPath = safeResolveWithin(targetDir, '.claude/control/directive.json');
       fs.mkdirSync(path.dirname(controlPath), { recursive: true });
-      fs.writeFileSync(controlPath, JSON.stringify(directive, null, 2) + '\n', 'utf8');
+      writeFileAtomically(controlPath, JSON.stringify(directive, null, 2) + '\n');
 
       res.json({ ok: true, directive });
     } catch (error) {
@@ -1178,7 +1227,7 @@ ${cachedContext || '(なし)'}`;
       if (action === 'save_snapshot' && snapshot) {
         const manifestPath = safeResolveWithin(targetDir, `.claude/history/${sanitizeWorkspaceId(snapshot.revisionId)}/manifest.json`);
         fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-        fs.writeFileSync(manifestPath, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+        writeFileAtomically(manifestPath, JSON.stringify(snapshot, null, 2) + '\n');
         res.json({ ok: true });
         return;
       }
@@ -1257,7 +1306,7 @@ ${cachedContext || '(なし)'}`;
         }
         const prev = fs.existsSync(absTarget) ? fs.readFileSync(absTarget, 'utf8') : null;
         fs.mkdirSync(path.dirname(absTarget), { recursive: true });
-        fs.writeFileSync(absTarget, content, 'utf8');
+        writeFileAtomically(absTarget, content);
         const bytesWritten = fs.statSync(absTarget).size;
         if (content.length > 0 && bytesWritten === 0) {
           throw new Error(`ディスク書き込み後のサイズ検証に失敗しました (0 bytes): ${cleanRel}`);
