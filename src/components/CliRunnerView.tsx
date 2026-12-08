@@ -251,9 +251,9 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
             disabled={isRunning || !selected?.canExecute}
           />
           <span className="min-w-0">
-            <span className="block text-sm font-medium text-slate-800 dark:text-slate-200">指定フォルダ内の編集を許可する</span>
+            <span className="block text-sm font-medium text-slate-800 dark:text-slate-200">CLIの編集権限を有効にする</span>
             <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">
-              オフなら Codex は read-only、Claude Code は plan mode。オンにすると Codex は workspace-write、Claude Code は acceptEdits で起動します。ファイル変更・削除が可能になるため、必要なときだけ有効にしてください。
+              オフなら Codex は read-only、Claude Code は plan mode。オンにすると Codex は workspace-write、Claude Code は acceptEdits で起動し、ファイル変更・削除が可能になります。Claude Codeの追加ディレクトリ等、実際のアクセス範囲は各CLIの設定にも従います。必要なときだけ有効にしてください。
             </span>
           </span>
         </label>
