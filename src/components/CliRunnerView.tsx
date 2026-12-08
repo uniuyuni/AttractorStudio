@@ -33,6 +33,8 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
   const [result, setResult] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   useEffect(() => {
     if (defaultCwd) setCwd(defaultCwd);
   }, [defaultCwd]);
