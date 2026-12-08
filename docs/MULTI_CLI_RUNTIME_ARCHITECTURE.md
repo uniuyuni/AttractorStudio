@@ -237,7 +237,8 @@ The first implementation deliberately exposes execution only for Codex and Claud
 - [ ] Add Gemini CLI and OpenCode restrictive execution adapters.
 - [ ] Add PTY-backed interactive sessions.
 - [ ] Add multi-CLI task graph and handoff/review workflow.
-- [x] Use atomic replacement and byte-size verification for server-side workspace writes.
+- [x] Use atomic replacement and staged/final byte-size verification for server-side workspace writes.
+- [x] Automatically restore pre-deployment contents if a multi-file server or local deployment fails partway; remove the misleading success snapshot after a successful restore.
 - [x] Reject empty/duplicate deployment entries and protect workspace paths from symlink escapes.
 - [x] Validate local-folder deployments before writing; the File System Access API commits writes on stream close.
 - [ ] Add persistent per-file operation audit records and stronger rollback validation.
