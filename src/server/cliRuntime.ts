@@ -33,7 +33,7 @@ const CLI_DEFINITIONS: CliDefinition[] = [
     name: 'Codex CLI',
     command: 'codex',
     versionArgs: ['--version'],
-    buildArgs: (prompt) => ['exec', '--json', '--sandbox', 'read-only', prompt],
+    buildArgs: (prompt) => ['exec', '--json', '--sandbox', 'read-only', '--skip-git-repo-check', prompt],
     canExecute: true,
     executionNote: 'Codex exec の read-only sandbox で起動します。',
   },
