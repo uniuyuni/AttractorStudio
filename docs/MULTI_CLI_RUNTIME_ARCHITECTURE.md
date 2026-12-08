@@ -191,3 +191,50 @@ These are release-blocking requirements for the runtime:
 - No shell is used to construct or execute the command.
 - Fake-executable tests cover success, failure, timeout, cancellation, oversized output, and missing executable.
 - Existing project files are not modified merely by opening the CLI status panel.
+
+
+## 9. Verified CLI compatibility notes (2026-12-08)
+
+The first implementation deliberately exposes execution only for Codex and Claude Code. Gemini CLI and OpenCode are detected but remain disabled for execution until their non-interactive permission behavior is integrated safely.
+
+| CLI | Verified non-interactive entry point | Structured output | Safe mode used by current adapter | Current app support |
+|---|---|---|---|---|
+| Codex CLI | `codex exec` | `--json` JSONL events | `--sandbox read-only` | Detect + execute |
+| Claude Code | `claude -p` | `--output-format stream-json` (with `--verbose`) | `--permission-mode plan` | Detect + execute |
+| Gemini CLI | `gemini -p` / `--prompt` | `--output-format stream-json` | Not enabled | Detect only |
+| OpenCode | `opencode run` | `--format json` | Not enabled | Detect only |
+
+### Adapter-specific cautions
+
+- Codex documents `codex exec` for non-interactive runs, JSONL events through `--json`, and explicit sandbox modes. The current adapter uses read-only sandboxing.
+- Claude Code documents print mode, stream-json output, and a plan permission mode. The current adapter explicitly selects plan mode. Authentication can be queried with `claude auth status`, but the app does not currently run this probe.
+- Gemini CLI documents headless execution and stream-json output. Its Plan Mode documentation describes automatic transition to YOLO mode when leaving plan mode in headless workflows; therefore AttractorStudio does not enable that path as a safety shortcut.
+- OpenCode documents `opencode run --format json`. Its `--auto` flag auto-approves permissions and is explicitly not used. The app defers execution until a reliable restrictive mode can be selected and verified.
+
+### Official references
+
+- Codex CLI: https://learn.chatgpt.com/docs/non-interactive-mode and https://learn.chatgpt.com/docs/developer-commands
+- Claude Code CLI: https://code.claude.com/docs/en/cli-reference
+- Gemini CLI headless mode: https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/headless.md
+- Gemini CLI Plan Mode: https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/plan-mode.md
+- OpenCode CLI: https://opencode.ai/docs/cli/ and https://opencode.ai/docs/cli/commands/
+
+## 10. Implementation status
+
+- [x] Separate feature branch created.
+- [x] Architecture reset documented.
+- [x] Local CLI discovery and version probing.
+- [x] Safe process launch using an adapter registry and `shell: false`.
+- [x] Loopback-only API guard for process execution.
+- [x] Streaming stdout/stderr, bounded output, timeout, and cancellation.
+- [x] Codex read-only adapter.
+- [x] Claude Code plan-mode adapter.
+- [x] Gemini CLI and OpenCode detection (execution intentionally gated).
+- [x] UI for CLI discovery and a single-task runner.
+- [x] Initial process-supervisor tests and CI workflow.
+- [ ] Execute and fix CI checks.
+- [ ] Add explicit CLI authentication diagnostics.
+- [ ] Add Gemini CLI and OpenCode restrictive execution adapters.
+- [ ] Add PTY-backed interactive sessions.
+- [ ] Add multi-CLI task graph and handoff/review workflow.
+- [ ] Harden the existing file deployment and rollback paths.
