@@ -42,6 +42,24 @@ test('keeps the prompt as one argument and validates absolute workspaces', () =>
   assert.throws(() => validateWorkingDirectory('relative/path'), /絶対パス/);
 });
 
+test('maps explicit workspace-write permission to each CLI native mode', () => {
+  const fake = installFakeCodex('echo fake-cli');
+  const fakeClaude = path.join(path.dirname(fake.executable), 'claude');
+  fs.writeFileSync(fakeClaude, '#!/bin/sh\\necho fake-claude\\n', 'utf8');
+  fs.chmodSync(fakeClaude, 0o755);
+
+  const codex = buildCliInvocation('codex', 'make a change', 'workspace-write');
+  assert.ok(codex.args.includes('workspace-write'));
+  assert.ok(!codex.args.includes('--yolo'));
+
+  const claude = buildCliInvocation('claude', 'make a change', 'workspace-write');
+  assert.ok(claude.args.includes('acceptEdits'));
+  assert.ok(!claude.args.includes('bypassPermissions'));
+
+  assert.throws(() => buildCliInvocation('gemini', 'test'), /準備中/);
+  assert.throws(() => buildCliInvocation('opencode', 'test'), /準備中/);
+});
+
 test('streams stdout/stderr and reports the actual exit code', async () => {
   installFakeCodex("printf 'out-line\\n'; printf 'err-line\\n' >&2; exit 7");
   const events: Array<{ event: string; payload: Record<string, unknown> }> = [];
