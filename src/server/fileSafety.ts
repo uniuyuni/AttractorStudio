@@ -41,11 +41,15 @@ export function writeFileAtomically(targetPath: string, content: string): number
     descriptor = fs.openSync(tempPath, 'wx', mode);
     fs.writeFileSync(descriptor, content, 'utf8');
     fs.fsyncSync(descriptor);
+    const expectedBytes = Buffer.byteLength(content, 'utf8');
+    const stagedBytes = fs.fstatSync(descriptor).size;
+    if (stagedBytes !== expectedBytes) {
+      throw new Error('置換前のサイズ検証に失敗しました (expected=' + expectedBytes + ', actual=' + stagedBytes + '): ' + targetPath);
+    }
     fs.closeSync(descriptor);
     descriptor = null;
     fs.renameSync(tempPath, targetPath);
 
-    const expectedBytes = Buffer.byteLength(content, 'utf8');
     const actualBytes = fs.statSync(targetPath).size;
     if (actualBytes !== expectedBytes) {
       throw new Error('原子的書き込み後のサイズ検証に失敗しました (expected=' + expectedBytes + ', actual=' + actualBytes + '): ' + targetPath);
