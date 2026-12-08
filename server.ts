@@ -788,10 +788,31 @@ ${skillFiles}
       fs.mkdirSync(path.dirname(historyManifestPath), { recursive: true });
       writeFileAtomically(historyManifestPath, JSON.stringify(snapshot, null, 2) + '\n');
 
-      for (const file of validatedFiles) {
-        const absPath = safeResolveWithin(targetDir, file.path);
-        fs.mkdirSync(path.dirname(absPath), { recursive: true });
-        writeFileAtomically(absPath, file.content);
+      try {
+        for (const file of validatedFiles) {
+          const absPath = safeResolveWithin(targetDir, file.path);
+          writeFileAtomically(absPath, file.content);
+        }
+      } catch (writeError) {
+        const rollbackErrors: string[] = [];
+        for (const relPath of changedPaths) {
+          try {
+            const absPath = safeResolveWithin(targetDir, relPath);
+            const previous = beforeFiles[relPath];
+            if (previous === null) {
+              if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
+            } else if (typeof previous === 'string') {
+              writeFileAtomically(absPath, previous);
+            }
+          } catch (rollbackError) {
+            rollbackErrors.push(relPath + ': ' + (rollbackError instanceof Error ? rollbackError.message : String(rollbackError)));
+          }
+        }
+        const originalMessage = writeError instanceof Error ? writeError.message : String(writeError);
+        if (rollbackErrors.length > 0) {
+          throw new Error('配置に失敗し、自動復旧も一部失敗しました: ' + originalMessage + ' / 復旧失敗: ' + rollbackErrors.join('; '));
+        }
+        throw new Error('配置に失敗したため、変更前の状態へ自動復旧しました: ' + originalMessage);
       }
 
       res.json({ snapshot, deployedPath: targetDir });
