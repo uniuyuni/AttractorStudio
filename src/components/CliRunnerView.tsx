@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Activity, AlertCircle, CheckCircle2, CircleHelp, Loader2, Play, RefreshCw, Square, Terminal } from 'lucide-react';
 
-type CliId = 'codex' | 'claude' | 'gemini' | 'opencode';
+type CliId = 'codex' | 'claude' | 'antigravity' | 'opencode';
 
 interface CliStatus {
   id: CliId;
@@ -215,7 +215,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
               {selected.canExecute
                 ? selected.id === 'codex'
                   ? allowWorkspaceEdits ? 'Codex exec: workspace-write sandbox' : 'Codex exec: read-only sandbox'
-                  : allowWorkspaceEdits ? 'Claude Code: acceptEdits permission mode' : 'Claude Code: plan permission mode'
+                  : selected.id === 'claude'\n                  ? allowWorkspaceEdits ? 'Claude Code: acceptEdits permission mode' : 'Claude Code: plan permission mode'\n                  : allowWorkspaceEdits ? 'Antigravity: --mode accept-edits' : 'Antigravity: --mode plan'
                 : selected.executionNote}
             </div>
           </div>
@@ -226,7 +226,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
         <div>
           <h3 className="font-semibold text-slate-900 dark:text-slate-100">タスク実行</h3>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Codex と Claude Code に対応。初期状態は読み取り専用です。Gemini CLI と OpenCode は権限動作の検証中のため検出のみです。
+            Codex と Claude Code に対応。初期状態は読み取り専用です。Antigravity CLI は plan mode、編集を許可すると accept-edits mode で起動します。OpenCode は検出のみです。
           </p>
         </div>
 
@@ -325,7 +325,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400 flex items-start gap-2">
           <CircleHelp className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          CLIの認証情報やグローバル設定は変更しません。Gemini CLI / OpenCode は権限動作の検証が終わるまで実行ボタンを有効にしません。編集許可は選択した作業フォルダ内に限定する意図ですが、CLI自身の権限設定も適用されます。
+          CLIの認証情報やグローバル設定は変更しません。OpenCode は権限動作の検証が終わるまで実行ボタンを有効にしません。Antigravity CLI の headless 実行は保存済み認証情報を使用します。編集許可は選択した作業フォルダ内に限定する意図ですが、各CLI自身の権限設定も適用されます。
         </p>
       </section>
     </div>
