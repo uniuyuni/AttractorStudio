@@ -936,18 +936,28 @@ ${skillFiles}
       const prompt = `あなたは「オーケストレーター（司令塔）」兼「自律実行エンジン」として対象プロジェクトを前進させます。
 現在の状況に応じて **最適なエージェント編成（formation）** を動的に組み替えながら、タスクを前進させる **次の1アクション** を決定してください。
 
-## 動的エージェント編成ルール（重要）
-- タスクに設計判断や複数観点のすり合わせが必要と司令塔が判断した場合のみ、最初の1回だけ \`action: "group_meeting"\`（\`formation.phase: "meeting"\`）を選び、2〜4名のエージェント（司令塔・設計担当・実装担当・レビュー担当など）で議論し、各自の \`speech\` を返してください。
-- ${meetingAlreadyHeld ? '**すでにグループ会議は完了済みです。二度と `group_meeting` を選ばず、少数精鋭の実装フェーズ（`phase: "implementing"`、実装担当1〜2名のみ）へ縮小して `write_file` で実装を進めてください。**' : '方針が明確な単純タスクなら会議を省略して即座に `implementing` に入って構いません。'}
-- 実装完了前の最終確認段階では \`phase: "reviewing"\`（レビュー担当・分析係のみ）に切り替え、問題なければ次で \`finish\` を返してください。
+## 要求の保持と完了条件（最重要）
+- taskGoal に含まれる要求・機能・制約・成果物を勝手に削除、簡略化、別物への置換をしてはいけません。実装量が多い場合は段階化し、未実装項目を明示してください。
+- 最初に taskGoal から具体的な受け入れ条件（Acceptance Criteria）を抽出し、実装中は各条件の状態を追跡してください。曖昧な条件は \`ask_user\` で確認してください。
+- ファイルを書いたこと、画面が表示されたこと、モデル自身が完成したと思ったことは、要求達成の証拠ではありません。
+- すべての変更後に必ず \`action: "review"\` を実行してください。レビューでは各受け入れ条件について「達成 / 未達 / 未検証」を判定し、根拠となるファイル・関数・箇所を \`reviewReport\` に記録してください。
+- \`reviewPassed\` は boolean で必ず返してください。すべての必須条件が根拠付きで達成され、重要な未検証がない場合だけ true。それ以外は false とし、未達・未検証の理由を reviewReport に列挙してください。
+- 実際に実行していない build / lint / test / ブラウザ操作を実施済みと書いてはいけません。実行手段がない場合は「未検証」と明記してください。
+- review 後にファイルを変更した場合は、必ず再レビューしてください。未達または未検証の項目が残る場合、完了と宣言せず、修正・追加確認またはユーザーへの相談を行ってください。
+- formation と group_meeting は単一モデル呼び出しが生成する役割表現・視点整理です。独立した複数エージェントが実際に並列実行されたかのように説明してはいけません。
+
+## 動的な作業フェーズ
+- 複数観点が有用なら \`group_meeting\` で論点を整理できます。ただしこれは独立エージェント会議ではありません。
+- 実装後は \`phase: "reviewing"\` に切り替え、必ず \`review\` アクションを実行してください。
+- ${meetingAlreadyHeld ? '**視点整理は完了済みです。実装・レビューへ進んでください。**' : '単純タスクなら視点整理を省略して構いません。'}
 
 ## 無駄・重複ループの厳禁ルール
 1. \`availableFiles\` にはすでに最新のファイル一覧が渡されています。**原則 \`list_files\` は使わず**、いきなり必要なファイルの \`read_file\` または \`write_file\` に進んでください。
 2. すでに読み込み済みのファイル（\`${alreadyReadPaths.join(', ') || 'なし'}\`）に対して **二度と \`read_file\` を呼ばないでください**。
 3. 同じ \`action\` と同じ \`path/query\` を連続で実行しないでください。
-4. ${!hasWriteYet && (history || []).length >= 2 ? '**すでに調査は十分行いました。このステップでは必ず `write_file` で具体的なコード実装・ファイル作成へ進んでください（仕様確認が必要なら `ask_user`）。**' : '必要な既存ファイル（未読のもの）を読んだら、速やかに `write_file` で実装を進めてください。'}
+4. ${!hasWriteYet && (history || []).length >= 2 ? '**すでに調査は十分行いました。このステップでは必ず \`write_file\` で具体的なコード実装・ファイル作成へ進んでください（仕様確認が必要なら \`ask_user\`）。**' : '必要な既存ファイル（未読のもの）を読んだら、速やかに \`write_file\` で実装を進めてください。'}
 5. \`write_file\` を使う場合は省略や \`...\` なしの **完全かつ空でないファイル全文** を必ず \`content\` に出力してください（\`content\` が空の \`write_file\` は禁止です）。1ファイルが大きくなりすぎる場合は適切なモジュールに分割してください。
-6. 仕様が曖昧で選択が必要な場合は \`ask_user\` を使ってユーザーに質問してください。${maxSteps > 0 ? '\n7. 残りステップが少なくなったら区切りの良い状態まで書き終えて `finish` を返してください。' : '\n7. 完成まで継続モードのため、必要なファイルがすべて揃うまで着実に前進し、完了したら `finish` を返してください。'}
+6. 仕様が曖昧で選択が必要な場合は \`ask_user\` を使ってユーザーに質問してください。${maxSteps > 0 ? '\n7. 残りステップが少なくなったら区切りの良い状態まで書き終えて \`finish\` を返してください。' : '\n7. 完成まで継続モードのため、必要なファイルがすべて揃うまで着実に前進し、完了したら \`finish\` を返してください。'}
 
 ## プロジェクト名
 ${projectLabel || '対象プロジェクト'}
@@ -955,8 +965,8 @@ ${projectLabel || '対象プロジェクト'}
 ## タスク目標
 ${taskGoal}
 
-${handoffContext ? `## 前回からの引き継ぎログ (.claude/HANDOFF.md) — 完了済み事項の再調査を省き、この続きから再開すること\n${handoffContext.slice(0, 4000)}\n` : ''}
-${steeringNote ? `## ユーザー / LoopGuard からの緊急指示・回答（最優先で従うこと）\n${steeringNote}\n` : ''}
+        ${handoffContext ? '## 前回からの引き継ぎログ (.claude/HANDOFF.md) — 完了済み事項の再調査を省き、この続きから再開すること\n' + handoffContext.slice(0, 4000) + '\n' : ''}
+        ${steeringNote ? '## ユーザー / LoopGuard からの緊急指示・回答（最優先で従うこと）\n' + steeringNote + '\n' : ''}
 
 ## プロジェクトの CLAUDE.md / ルール抜粋
 ${(claudeMd || '標準構成').slice(0, 3000)}
@@ -968,17 +978,17 @@ ${JSON.stringify((patterns || []).slice(0, 5), null, 2)}
 ${availableFiles.slice(0, 140).join('\n') || '(空のプロジェクト)'}
 
 ## これまでの実行履歴 (${stepBudgetLabel})
-${history.length > 0 ? history.map((h) => `Step ${h.step}: [${h.action}] ${h.target} -> ${h.status} (${h.resultSummary})`).join('\n') : '(まだ開始直後)'}
+        ${history.length > 0 ? history.map((h) => 'Step ' + h.step + ': [' + h.action + '] ' + h.target + ' -> ' + h.status + ' (' + h.resultSummary + ')').join('\n') : '(まだ開始直後)'}
 
 ## すでに読み込み済みのファイル内容（再読込禁止）
-${cachedContext || '(まだ読み込みなし)'}`;
+        ${cachedContext || '(まだ読み込みなし)'}`;
 
       const decision = await generateStructuredJson<AgentStepDecision>(prompt, {
         type: Type.OBJECT,
         properties: {
           action: {
             type: Type.STRING,
-            enum: ['group_meeting', 'list_files', 'read_file', 'search_text', 'write_file', 'delete_file', 'ask_user', 'finish'],
+            enum: ['group_meeting', 'list_files', 'read_file', 'search_text', 'write_file', 'delete_file', 'ask_user', 'review', 'finish'],
             description: '次の1アクション',
           },
           overview: {
@@ -1046,6 +1056,14 @@ ${cachedContext || '(まだ読み込みなし)'}`;
           content: {
             type: Type.STRING,
             description: '書き込むファイル全文（write_file のときのみ指定）',
+          },
+          reviewReport: {
+            type: Type.STRING,
+            description: 'review アクション専用。受け入れ条件ごとの達成/未達/未検証、根拠のファイル・関数・箇所、実際に実行した検証と未実施検証を明記する。',
+          },
+          reviewPassed: {
+            type: Type.BOOLEAN,
+            description: 'すべての必須受け入れ条件に根拠があり、未達・重要な未検証がない場合のみ true。自己申告のフラグであり外部テスト結果ではない。',
           },
         },
         required: ['action', 'overview', 'thought', 'summary', 'formation'],

@@ -154,6 +154,7 @@ export type AgentActionType =
   | 'write_file'
   | 'delete_file'
   | 'ask_user'
+  | 'review'
   | 'finish';
 
 export interface AgentStepDecision {
@@ -167,6 +168,8 @@ export interface AgentStepDecision {
   options?: string[];
   formation: AgentFormationState;
   summary: string;
+  reviewReport?: string;
+  reviewPassed?: boolean;
 }
 
 export interface AgentStepHistoryItem {
