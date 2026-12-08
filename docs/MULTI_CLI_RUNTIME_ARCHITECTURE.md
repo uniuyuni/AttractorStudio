@@ -12,7 +12,7 @@ The application should let the user choose and coordinate tools that are already
 
 - Codex CLI
 - Claude Code CLI
-- Gemini CLI
+- Antigravity CLI (`agy`)
 - OpenCode CLI
 
 The exact supported commands, non-interactive modes, JSON/event output, authentication checks, and permission controls must be verified against each tool's current official documentation before implementing each adapter.
@@ -48,7 +48,7 @@ Audited branch: `fix/explicit-completion-review`.
 ### Not found in audited source
 
 - No process spawning via `child_process`, `spawn`, or `execFile`.
-- No adapters invoking Codex CLI, Claude Code CLI, Gemini CLI, or OpenCode CLI.
+- No adapters invoking Codex CLI, Claude Code CLI, Antigravity CLI, or OpenCode CLI.
 - No CLI discovery/health checks, executable path configuration, CLI selection, process lifecycle, cancellation, or CLI-native event parsing.
 - No genuine multi-CLI task handoff or coordination runtime.
 
@@ -118,7 +118,7 @@ Support a neutral project-level orchestration manifest for AttractorStudio-owned
 
 - `AGENTS.md` for Codex-compatible instructions.
 - `CLAUDE.md` / `.claude/` for Claude Code.
-- `GEMINI.md` / Gemini-specific configuration where applicable.
+- Antigravity CLI settings and project instruction conventions where applicable.
 - OpenCode's supported project configuration and instruction conventions.
 
 The exact conventions must be verified from official docs. Shared instructions should be generated or linked only when the user explicitly requests it, with diffs and backups.
@@ -195,28 +195,28 @@ These are release-blocking requirements for the runtime:
 
 ## 9. Verified CLI compatibility notes (2026-12-08)
 
-The first implementation deliberately exposes execution only for Codex and Claude Code. Gemini CLI and OpenCode are detected but remain disabled for execution until their non-interactive permission behavior is integrated safely.
+The current implementation exposes execution for Codex, Claude Code, and Antigravity CLI (`agy`). OpenCode is detected but remains disabled until its non-interactive permission behavior is integrated safely.
 
 | CLI | Verified non-interactive entry point | Structured output | Safe mode used by current adapter | Current app support |
 |---|---|---|---|---|
 | Codex CLI | `codex exec` | `--json` JSONL events | `--sandbox read-only` by default; explicit opt-in `workspace-write` | Detect + execute |
 | Claude Code | `claude -p` | `--output-format stream-json` (with `--verbose`) | `--permission-mode plan` by default; explicit opt-in `acceptEdits` | Detect + execute |
-| Gemini CLI | `gemini -p` / `--prompt` | `--output-format stream-json` | Not enabled | Detect only |
+| Antigravity CLI | `agy -p` | `--output-format stream-json` | `--mode plan` by default; explicit opt-in `--mode accept-edits` | Detect + execute |
 | OpenCode | `opencode run` | `--format json` | Not enabled | Detect only |
 
 ### Adapter-specific cautions
 
 - Codex documents `codex exec` for non-interactive runs, JSONL events through `--json`, and explicit sandbox modes. The adapter defaults to read-only; a separate user checkbox opts into `workspace-write`. It never enables `--yolo`.
 - Claude Code documents print mode, stream-json output, and permission modes. The adapter defaults to `plan`; a separate user checkbox opts into `acceptEdits`, not `bypassPermissions`. Authentication can be queried with `claude auth status`, but the app does not currently run this probe.
-- Gemini CLI documents headless execution and stream-json output. Its Plan Mode documentation describes automatic transition to YOLO mode when leaving plan mode in headless workflows; therefore AttractorStudio does not enable that path as a safety shortcut.
+- Antigravity CLI documents `agy -p` headless execution and NDJSON `stream-json` output. Since v1.5.7, headless mode may default to `auto`; AttractorStudio therefore pins `--mode plan` by default and uses `--mode accept-edits` only after explicit user opt-in. It never uses `--dangerously-skip-permissions`.
 - OpenCode documents `opencode run --format json`. Its `--auto` flag auto-approves permissions and is explicitly not used. The app defers execution until a reliable restrictive mode can be selected and verified.
 
 ### Official references
 
 - Codex CLI: https://learn.chatgpt.com/docs/non-interactive-mode and https://learn.chatgpt.com/docs/developer-commands
 - Claude Code CLI: https://code.claude.com/docs/en/cli-reference
-- Gemini CLI headless mode: https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/headless.md
-- Gemini CLI Plan Mode: https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/plan-mode.md
+- Antigravity CLI headless mode: https://antigravity.google/docs/cli/headless/
+- Antigravity CLI reference: https://antigravity.google/docs/cli/reference/
 - OpenCode CLI: https://opencode.ai/docs/cli/ and https://opencode.ai/docs/cli/commands/
 
 ## 10. Implementation status
@@ -229,12 +229,12 @@ The first implementation deliberately exposes execution only for Codex and Claud
 - [x] Streaming stdout/stderr, bounded output, timeout, and cancellation.
 - [x] Codex read-only adapter and explicit workspace-write opt-in.
 - [x] Claude Code plan-mode adapter and explicit acceptEdits opt-in.
-- [x] Gemini CLI and OpenCode detection (execution intentionally gated).
+- [x] Antigravity CLI detection and headless execution (explicit plan/accept-edits modes).
 - [x] UI for CLI discovery and a single-task runner.
 - [x] Initial process-supervisor tests and CI workflow.
 - [ ] Execute and fix CI checks (GitHub Actions runs are currently queued; no result available yet).
 - [ ] Add explicit CLI authentication diagnostics.
-- [ ] Add Gemini CLI and OpenCode restrictive execution adapters.
+- [ ] Add OpenCode restrictive execution adapter.
 - [ ] Add PTY-backed interactive sessions.
 - [ ] Add multi-CLI task graph and handoff/review workflow.
 - [x] Use atomic replacement and staged/final byte-size verification for server-side workspace writes.
