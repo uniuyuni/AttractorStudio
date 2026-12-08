@@ -43,7 +43,15 @@ function isLoopbackCliRequest(req: express.Request): boolean {
 
   const origin = req.get('origin');
   const host = req.get('host') || '';
-  return isLocalHost(host) && (!origin || isLocalHost(origin));
+  if (!isLocalHost(host)) return false;
+  if (!origin) return true;
+  try {
+    const originUrl = new URL(origin);
+    const requestUrl = new URL('http://' + host);
+    return isLocalHost(origin) && originUrl.host === requestUrl.host;
+  } catch {
+    return false;
+  }
 }
 const WORKSPACE_ROOT = path.resolve('/tmp/attractor-workspaces');
 
