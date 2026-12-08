@@ -22,7 +22,7 @@ interface CliRunnerViewProps {
 
 export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
   const [statuses, setStatuses] = useState<CliStatus[]>([]);
-  const [selectedCli, setSelectedCli] = useState<CliId>('codex');
+  const [selectedCli, setSelectedCli] = useState<CliId>('antigravity');
   const [cwd, setCwd] = useState(defaultCwd);
   const [prompt, setPrompt] = useState('');
   const [allowWorkspaceEdits, setAllowWorkspaceEdits] = useState(false);
@@ -228,7 +228,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
         <div>
           <h3 className="font-semibold text-slate-900 dark:text-slate-100">タスク実行</h3>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Codex と Claude Code に対応。初期状態は読み取り専用です。Antigravity CLI は plan mode、編集を許可すると accept-edits mode で起動します。OpenCode は検出のみです。
+            Codex、Claude Code、Antigravity CLI に対応。初期状態は読み取り専用です。Antigravity CLI は plan mode、編集を許可すると accept-edits mode で起動します。OpenCode は検出のみです。
           </p>
         </div>
 
