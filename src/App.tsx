@@ -56,6 +56,7 @@ import { StudioView } from './components/StudioView.tsx';
 import { ImproveView } from './components/ImproveView.tsx';
 import { PatternsView } from './components/PatternsView.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
+import { CliRunnerView } from './components/CliRunnerView.tsx';
 
 
 declare const __BUILD_INFO__: {
@@ -1672,6 +1673,7 @@ export default function App() {
                 { id: 'improve', label: 'ライブ監視・改善' },
                 { id: 'patterns', label: 'パターン記憶庫' },
                 { id: 'history', label: '更新履歴' },
+                { id: 'clis', label: 'AI CLI' },
               ] as const
             ).map((item) => (
               <button
@@ -1717,6 +1719,7 @@ export default function App() {
             { id: 'improve', label: 'ライブ監視・改善' },
             { id: 'patterns', label: 'パターン記憶庫' },
             { id: 'history', label: '更新履歴' },
+                { id: 'clis', label: 'AI CLI' },
           ] as const
         ).map((item) => (
           <button
@@ -1989,6 +1992,10 @@ export default function App() {
               onRollback={handleRollback}
               isRollingBack={isRollingBack}
             />
+          )}
+
+          {activeView === 'clis' && (
+            <CliRunnerView defaultCwd={sourceType === 'server_path' ? serverPathInput : ''} />
           )}
         </main>
       </div>
