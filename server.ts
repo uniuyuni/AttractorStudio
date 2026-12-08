@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { detectInstalledClis, streamCliExecution, validateWorkingDirectory } from './src/server/cliRuntime.ts';
 import { createServer as createViteServer } from 'vite';
 import type {
   ActionLogEntry,
@@ -22,6 +23,26 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+
+function isLoopbackCliRequest(req: express.Request): boolean {
+  const remote = req.socket.remoteAddress || '';
+  const isLoopbackAddress = remote === '::1' || remote === '127.0.0.1' ||
+    remote.startsWith('127.') || remote.startsWith('::ffff:127.');
+  if (!isLoopbackAddress) return false;
+
+  const isLocalHost = (value: string) => {
+    try {
+      const hostname = new URL(value.includes('://') ? value : `http://${value}`).hostname;
+      return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1';
+    } catch {
+      return false;
+    }
+  };
+
+  const origin = req.get('origin');
+  const host = req.get('host') || '';
+  return isLocalHost(host) && (!origin || isLocalHost(origin));
+}
 const WORKSPACE_ROOT = path.resolve('/tmp/attractor-workspaces');
 
 function getAiClient(): GoogleGenAI {
@@ -1255,6 +1276,72 @@ ${cachedContext || '(なし)'}`;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'ワークスペース操作に失敗しました。';
       res.status(500).json({ error: message });
+    }
+  });
+
+  // Local-only CLI discovery. Authentication is deliberately left to each installed CLI.
+  app.get('/api/cli/status', async (req, res) => {
+    if (!isLoopbackCliRequest(req)) {
+      res.status(403).json({ error: 'CLI実行機能はローカルPCからのみ利用できます。' });
+      return;
+    }
+    try {
+      res.json({ clis: await detectInstalledClis() });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'CLI検出に失敗しました。' });
+    }
+  });
+
+  // Execute one non-interactive task through a registered adapter. No shell is involved.
+  app.post('/api/cli/run', (req, res) => {
+    if (!isLoopbackCliRequest(req)) {
+      res.status(403).json({ error: 'CLI実行機能はローカルPCからのみ利用できます。' });
+      return;
+    }
+
+    let cwd: string;
+    try {
+      cwd = validateWorkingDirectory(req.body?.cwd);
+      if (typeof req.body?.prompt !== 'string' || !req.body.prompt.trim()) {
+        throw new Error('実行する指示を入力してください。');
+      }
+      if (typeof req.body?.cliId !== 'string') {
+        throw new Error('使用するCLIを選択してください。');
+      }
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : '入力内容を確認してください。' });
+      return;
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const send = (event: string, payload: Record<string, unknown>) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    let execution: { cancel: () => void } | null = null;
+    res.on('close', () => {
+      if (!res.writableEnded) execution?.cancel();
+    });
+
+    try {
+      send('started', { cliId: req.body.cliId, cwd });
+      execution = streamCliExecution(
+        req.body.cliId,
+        cwd,
+        req.body.prompt,
+        (event, payload) => send(event, payload),
+        () => { if (!res.writableEnded) res.end(); },
+      );
+    } catch (error) {
+      send('error', { message: error instanceof Error ? error.message : 'CLIの起動に失敗しました。' });
+      res.end();
     }
   });
 
