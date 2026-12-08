@@ -237,6 +237,8 @@ export function streamCliExecution(
     forceKillTimer = killProcessTree(child);
   }, DEFAULT_TIMEOUT_MS);
 
+  onEvent('started', { executable: invocation.executable, args: invocation.args, cwd: workingDirectory });
+
   try {
     child = spawn(invocation.executable, invocation.args, {
       cwd: workingDirectory,
