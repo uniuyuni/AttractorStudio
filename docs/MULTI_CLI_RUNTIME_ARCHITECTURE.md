@@ -199,15 +199,15 @@ The first implementation deliberately exposes execution only for Codex and Claud
 
 | CLI | Verified non-interactive entry point | Structured output | Safe mode used by current adapter | Current app support |
 |---|---|---|---|---|
-| Codex CLI | `codex exec` | `--json` JSONL events | `--sandbox read-only` | Detect + execute |
-| Claude Code | `claude -p` | `--output-format stream-json` (with `--verbose`) | `--permission-mode plan` | Detect + execute |
+| Codex CLI | `codex exec` | `--json` JSONL events | `--sandbox read-only` by default; explicit opt-in `workspace-write` | Detect + execute |
+| Claude Code | `claude -p` | `--output-format stream-json` (with `--verbose`) | `--permission-mode plan` by default; explicit opt-in `acceptEdits` | Detect + execute |
 | Gemini CLI | `gemini -p` / `--prompt` | `--output-format stream-json` | Not enabled | Detect only |
 | OpenCode | `opencode run` | `--format json` | Not enabled | Detect only |
 
 ### Adapter-specific cautions
 
-- Codex documents `codex exec` for non-interactive runs, JSONL events through `--json`, and explicit sandbox modes. The current adapter uses read-only sandboxing.
-- Claude Code documents print mode, stream-json output, and a plan permission mode. The current adapter explicitly selects plan mode. Authentication can be queried with `claude auth status`, but the app does not currently run this probe.
+- Codex documents `codex exec` for non-interactive runs, JSONL events through `--json`, and explicit sandbox modes. The adapter defaults to read-only; a separate user checkbox opts into `workspace-write`. It never enables `--yolo`.
+- Claude Code documents print mode, stream-json output, and permission modes. The adapter defaults to `plan`; a separate user checkbox opts into `acceptEdits`, not `bypassPermissions`. Authentication can be queried with `claude auth status`, but the app does not currently run this probe.
 - Gemini CLI documents headless execution and stream-json output. Its Plan Mode documentation describes automatic transition to YOLO mode when leaving plan mode in headless workflows; therefore AttractorStudio does not enable that path as a safety shortcut.
 - OpenCode documents `opencode run --format json`. Its `--auto` flag auto-approves permissions and is explicitly not used. The app defers execution until a reliable restrictive mode can be selected and verified.
 
@@ -227,8 +227,8 @@ The first implementation deliberately exposes execution only for Codex and Claud
 - [x] Safe process launch using an adapter registry and `shell: false`.
 - [x] Loopback-only API guard for process execution.
 - [x] Streaming stdout/stderr, bounded output, timeout, and cancellation.
-- [x] Codex read-only adapter.
-- [x] Claude Code plan-mode adapter.
+- [x] Codex read-only adapter and explicit workspace-write opt-in.
+- [x] Claude Code plan-mode adapter and explicit acceptEdits opt-in.
 - [x] Gemini CLI and OpenCode detection (execution intentionally gated).
 - [x] UI for CLI discovery and a single-task runner.
 - [x] Initial process-supervisor tests and CI workflow.
