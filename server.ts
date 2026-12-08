@@ -149,7 +149,7 @@ function safeResolveWithin(baseDir: string, relPath: string): string {
   const resolvedBase = fs.realpathSync(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, cleanRel);
   if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(resolvedBase + path.sep)) {
-    throw new Error(\`不正な相対パスが指定されました: \${relPath}\`);
+    throw new Error(`不正な相対パスが指定されました: ${relPath}`);
   }
 
   let existingAncestor = resolvedTarget;
@@ -160,10 +160,10 @@ function safeResolveWithin(baseDir: string, relPath: string): string {
   }
   const realAncestor = fs.realpathSync(existingAncestor);
   if (realAncestor !== resolvedBase && !realAncestor.startsWith(resolvedBase + path.sep)) {
-    throw new Error(\`シンボリックリンク経由でワークスペース外へアクセスできません: \${relPath}\`);
+    throw new Error(`シンボリックリンク経由でワークスペース外へアクセスできません: ${relPath}`);
   }
   if (fs.existsSync(resolvedTarget) && fs.lstatSync(resolvedTarget).isSymbolicLink()) {
-    throw new Error(\`シンボリックリンクへの直接操作は許可されていません: \${relPath}\`);
+    throw new Error(`シンボリックリンクへの直接操作は許可されていません: ${relPath}`);
   }
   return resolvedTarget;
 }
@@ -173,10 +173,10 @@ function writeFileAtomically(targetPath: string, content: string): number {
   fs.mkdirSync(directory, { recursive: true });
   const existingStat = fs.existsSync(targetPath) ? fs.lstatSync(targetPath) : null;
   if (existingStat?.isSymbolicLink()) {
-    throw new Error(\`シンボリックリンクへの書き込みは許可されていません: \${targetPath}\`);
+    throw new Error(`シンボリックリンクへの書き込みは許可されていません: ${targetPath}`);
   }
   const mode = existingStat?.mode ? existingStat.mode & 0o777 : 0o644;
-  const tempPath = path.join(directory, \`.\${path.basename(targetPath)}.\${process.pid}.\${randomUUID()}.tmp\`);
+  const tempPath = path.join(directory, `.${path.basename(targetPath)}.${process.pid}.${randomUUID()}.tmp`);
   let descriptor: number | null = null;
 
   try {
@@ -190,7 +190,7 @@ function writeFileAtomically(targetPath: string, content: string): number {
     const expectedBytes = Buffer.byteLength(content, 'utf8');
     const actualBytes = fs.statSync(targetPath).size;
     if (actualBytes !== expectedBytes) {
-      throw new Error(\`原子的書き込み後のサイズ検証に失敗しました (expected=\${expectedBytes}, actual=\${actualBytes}): \${targetPath}\`);
+      throw new Error(`原子的書き込み後のサイズ検証に失敗しました (expected=${expectedBytes}, actual=${actualBytes}): ${targetPath}`);
     }
     return actualBytes;
   } catch (error) {
@@ -584,15 +584,15 @@ ${manifestExcerpt || '(主要マニフェスト未検出)'}`;
 
 ## 厳守すべき仕様と原則
 1. 初期3役割を必ず維持する:
-   - オーケストレーター: \`.claude/agents/orchestrator.md\`
-   - 行動記録係: Hooks (\`.claude/settings.json\` + \`.claude/hooks/record-action.mjs\`) によるゼロトークン JSONL 自動記録
-   - 分析係: \`.claude/agents/analyzer.md\`
-2. 学習パターンは \`.claude/patterns/patterns.json\` と \`.mcp.json\`（\`pattern-memory\` MCP サーバー）で管理する。
-3. 既存の \`CLAUDE.md\` がある場合は内容を壊さず尊重・統合し、足りないルールだけを追記する。
-4. タスクに応じた専門スキル（\`.claude/skills/<name>/SKILL.md\`）または専門サブエージェント（\`.claude/agents/<name>.md\`）は、目標達成に本当に必要な最小限（1〜2個）だけを追加する。過剰に増やさない。
+   - オーケストレーター: `.claude/agents/orchestrator.md`
+   - 行動記録係: Hooks (`.claude/settings.json` + `.claude/hooks/record-action.mjs`) によるゼロトークン JSONL 自動記録
+   - 分析係: `.claude/agents/analyzer.md`
+2. 学習パターンは `.claude/patterns/patterns.json` と `.mcp.json`（`pattern-memory` MCP サーバー）で管理する。
+3. 既存の `CLAUDE.md` がある場合は内容を壊さず尊重・統合し、足りないルールだけを追記する。
+4. タスクに応じた専門スキル（`.claude/skills/<name>/SKILL.md`）または専門サブエージェント（`.claude/agents/<name>.md`）は、目標達成に本当に必要な最小限（1〜2個）だけを追加する。過剰に増やさない。
 5. Claude Code 公式フロントマター形式を守る:
-   - \`SKILL.md\`: \`---\\nname: ...\\ndescription: ...\\nallowed-tools: [...]\\n---\`
-   - \`.claude/agents/*.md\`: \`---\\nname: ...\\ndescription: ...\\ntools: ...\\nmodel: sonnet\\n---\`
+   - `SKILL.md`: `---\\nname: ...\\ndescription: ...\\nallowed-tools: [...]\\n---`
+   - `.claude/agents/*.md`: `---\\nname: ...\\ndescription: ...\\ntools: ...\\nmodel: sonnet\\n---`
 
 ## ユーザー目標
 ${goal}
@@ -614,7 +614,7 @@ ${JSON.stringify(patterns, null, 2)}
 ## 現在の構成ファイル一覧（参考）
 ${currentFiles.map((f) => `- ${f.path}: ${f.summary}`).join('\n')}
 
-必要な新規・更新ファイルを \`files\` 配列として返してください（最低でも \`CLAUDE.md\` と、今回の目標に特化した \`SKILL.md\` や必要な \`.claude/agents/*.md\` を含めること）。`;
+必要な新規・更新ファイルを `files` 配列として返してください（最低でも `CLAUDE.md` と、今回の目標に特化した `SKILL.md` や必要な `.claude/agents/*.md` を含めること）。`;
 
       const result = await generateStructuredJson<OrchestrationResult>(prompt, {
         type: Type.OBJECT,
@@ -688,12 +688,12 @@ ${JSON.stringify(patterns, null, 2)}
 ${skillFiles}
 
 ## 出力要件
-- \`totalSteps\`: ログ総数
-- \`wastedSteps\`: エラーや重複探索など削減できたはずのステップ数
-- \`estimatedMinimalSteps\`: 最適化後の推定最短ステップ数
-- \`bottlenecks\`: 具体的なボトルネック箇所と改善策
-- \`patternPatch\`: 既存パターンの更新(\`update\`)または新規パターン登録(\`create\`)
-- \`filePatches\`: 該当する \`SKILL.md\` または \`CLAUDE.md\` の具体的な改善済み全文（最大2ファイル）`;
+- `totalSteps`: ログ総数
+- `wastedSteps`: エラーや重複探索など削減できたはずのステップ数
+- `estimatedMinimalSteps`: 最適化後の推定最短ステップ数
+- `bottlenecks`: 具体的なボトルネック箇所と改善策
+- `patternPatch`: 既存パターンの更新(`update`)または新規パターン登録(`create`)
+- `filePatches`: 該当する `SKILL.md` または `CLAUDE.md` の具体的な改善済み全文（最大2ファイル）`;
 
       const report = await generateStructuredJson<ImprovementReport>(prompt, {
         type: Type.OBJECT,
@@ -1009,26 +1009,26 @@ ${skillFiles}
 
 ## 要求の保持と完了条件（最重要）
 - taskGoal に含まれる要求・機能・制約・成果物を勝手に削除、簡略化、別物への置換をしてはいけません。実装量が多い場合は段階化し、未実装項目を明示してください。
-- 最初に taskGoal から具体的な受け入れ条件（Acceptance Criteria）を抽出し、実装中は各条件の状態を追跡してください。曖昧な条件は \`ask_user\` で確認してください。
+- 最初に taskGoal から具体的な受け入れ条件（Acceptance Criteria）を抽出し、実装中は各条件の状態を追跡してください。曖昧な条件は `ask_user` で確認してください。
 - ファイルを書いたこと、画面が表示されたこと、モデル自身が完成したと思ったことは、要求達成の証拠ではありません。
-- すべての変更後に必ず \`action: "review"\` を実行してください。レビューでは各受け入れ条件について「達成 / 未達 / 未検証」を判定し、根拠となるファイル・関数・箇所を \`reviewReport\` に記録してください。
-- \`reviewPassed\` は boolean で必ず返してください。すべての必須条件が根拠付きで達成され、重要な未検証がない場合だけ true。それ以外は false とし、未達・未検証の理由を reviewReport に列挙してください。
+- すべての変更後に必ず `action: "review"` を実行してください。レビューでは各受け入れ条件について「達成 / 未達 / 未検証」を判定し、根拠となるファイル・関数・箇所を `reviewReport` に記録してください。
+- `reviewPassed` は boolean で必ず返してください。すべての必須条件が根拠付きで達成され、重要な未検証がない場合だけ true。それ以外は false とし、未達・未検証の理由を reviewReport に列挙してください。
 - 実際に実行していない build / lint / test / ブラウザ操作を実施済みと書いてはいけません。実行手段がない場合は「未検証」と明記してください。
 - review 後にファイルを変更した場合は、必ず再レビューしてください。未達または未検証の項目が残る場合、完了と宣言せず、修正・追加確認またはユーザーへの相談を行ってください。
 - formation と group_meeting は単一モデル呼び出しが生成する役割表現・視点整理です。独立した複数エージェントが実際に並列実行されたかのように説明してはいけません。
 
 ## 動的な作業フェーズ
-- 複数観点が有用なら \`group_meeting\` で論点を整理できます。ただしこれは独立エージェント会議ではありません。
-- 実装後は \`phase: "reviewing"\` に切り替え、必ず \`review\` アクションを実行してください。
+- 複数観点が有用なら `group_meeting` で論点を整理できます。ただしこれは独立エージェント会議ではありません。
+- 実装後は `phase: "reviewing"` に切り替え、必ず `review` アクションを実行してください。
 - ${meetingAlreadyHeld ? '**視点整理は完了済みです。実装・レビューへ進んでください。**' : '単純タスクなら視点整理を省略して構いません。'}
 
 ## 無駄・重複ループの厳禁ルール
-1. \`availableFiles\` にはすでに最新のファイル一覧が渡されています。**原則 \`list_files\` は使わず**、いきなり必要なファイルの \`read_file\` または \`write_file\` に進んでください。
-2. すでに読み込み済みのファイル（\`${alreadyReadPaths.join(', ') || 'なし'}\`）に対して **二度と \`read_file\` を呼ばないでください**。
-3. 同じ \`action\` と同じ \`path/query\` を連続で実行しないでください。
-4. ${!hasWriteYet && (history || []).length >= 2 ? '**すでに調査は十分行いました。このステップでは必ず \`write_file\` で具体的なコード実装・ファイル作成へ進んでください（仕様確認が必要なら \`ask_user\`）。**' : '必要な既存ファイル（未読のもの）を読んだら、速やかに \`write_file\` で実装を進めてください。'}
-5. \`write_file\` を使う場合は省略や \`...\` なしの **完全かつ空でないファイル全文** を必ず \`content\` に出力してください（\`content\` が空の \`write_file\` は禁止です）。1ファイルが大きくなりすぎる場合は適切なモジュールに分割してください。
-6. 仕様が曖昧で選択が必要な場合は \`ask_user\` を使ってユーザーに質問してください。${maxSteps > 0 ? '\n7. 残りステップが少なくなったら区切りの良い状態まで書き終えて \`finish\` を返してください。' : '\n7. 完成まで継続モードのため、必要なファイルがすべて揃うまで着実に前進し、完了したら \`finish\` を返してください。'}
+1. `availableFiles` にはすでに最新のファイル一覧が渡されています。**原則 `list_files` は使わず**、いきなり必要なファイルの `read_file` または `write_file` に進んでください。
+2. すでに読み込み済みのファイル（`${alreadyReadPaths.join(', ') || 'なし'}`）に対して **二度と `read_file` を呼ばないでください**。
+3. 同じ `action` と同じ `path/query` を連続で実行しないでください。
+4. ${!hasWriteYet && (history || []).length >= 2 ? '**すでに調査は十分行いました。このステップでは必ず `write_file` で具体的なコード実装・ファイル作成へ進んでください（仕様確認が必要なら `ask_user`）。**' : '必要な既存ファイル（未読のもの）を読んだら、速やかに `write_file` で実装を進めてください。'}
+5. `write_file` を使う場合は省略や `...` なしの **完全かつ空でないファイル全文** を必ず `content` に出力してください（`content` が空の `write_file` は禁止です）。1ファイルが大きくなりすぎる場合は適切なモジュールに分割してください。
+6. 仕様が曖昧で選択が必要な場合は `ask_user` を使ってユーザーに質問してください。${maxSteps > 0 ? '\n7. 残りステップが少なくなったら区切りの良い状態まで書き終えて `finish` を返してください。' : '\n7. 完成まで継続モードのため、必要なファイルがすべて揃うまで着実に前進し、完了したら `finish` を返してください。'}
 
 ## プロジェクト名
 ${projectLabel || '対象プロジェクト'}
@@ -1147,8 +1147,8 @@ ${availableFiles.slice(0, 140).join('\n') || '(空のプロジェクト)'}
           return;
         }
         if (typeof decision.content !== 'string' || decision.content.trim().length === 0) {
-          const repairPrompt = `あなたは先ほど \`${decision.path}\` に対して \`write_file\` を選択しましたが、\`content\` が空でした。
-タスク目標「${taskGoal}」および方針「${decision.thought || decision.summary}」に基づき、\`${decision.path}\` に書き込む完全なファイル全文（コードやHTML/CSS等すべて、省略なし）だけを \`content\` に出力してください。
+          const repairPrompt = `あなたは先ほど `${decision.path}` に対して `write_file` を選択しましたが、`content` が空でした。
+タスク目標「${taskGoal}」および方針「${decision.thought || decision.summary}」に基づき、`${decision.path}` に書き込む完全なファイル全文（コードやHTML/CSS等すべて、省略なし）だけを `content` に出力してください。
 
 参考（読み込み済みファイル）:
 ${cachedContext || '(なし)'}`;
