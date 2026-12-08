@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export type CliId = 'codex' | 'claude' | 'gemini' | 'opencode';
+export type CliPermissionMode = 'read-only' | 'workspace-write';
 
 export interface CliStatus {
   id: CliId;
@@ -22,7 +23,7 @@ interface CliDefinition {
   name: string;
   command: string;
   versionArgs: string[];
-  buildArgs: (prompt: string) => string[];
+  buildArgs: (prompt: string, permissionMode: CliPermissionMode) => string[];
   canExecute: boolean;
   executionNote: string;
 }
@@ -33,7 +34,7 @@ const CLI_DEFINITIONS: CliDefinition[] = [
     name: 'Codex CLI',
     command: 'codex',
     versionArgs: ['--version'],
-    buildArgs: (prompt) => ['exec', '--json', '--sandbox', 'read-only', '--skip-git-repo-check', prompt],
+    buildArgs: (prompt, permissionMode) => ['exec', '--json', '--sandbox', permissionMode, '--skip-git-repo-check', prompt],
     canExecute: true,
     executionNote: 'Codex exec の read-only sandbox で起動します。',
   },
@@ -42,7 +43,7 @@ const CLI_DEFINITIONS: CliDefinition[] = [
     name: 'Claude Code',
     command: 'claude',
     versionArgs: ['--version'],
-    buildArgs: (prompt) => ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'plan', prompt],
+    buildArgs: (prompt, permissionMode) => ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode === 'workspace-write' ? 'acceptEdits' : 'plan', prompt],
     canExecute: true,
     executionNote: 'Claude Code の plan permission mode で起動します。',
   },
@@ -155,7 +156,7 @@ export async function detectInstalledClis(): Promise<CliStatus[]> {
   }));
 }
 
-export function buildCliInvocation(cliId: string, prompt: string): { executable: string; args: string[] } {
+export function buildCliInvocation(cliId: string, prompt: string, permissionMode: CliPermissionMode = 'read-only'): { executable: string; args: string[] } {
   const definition = CLI_DEFINITIONS.find((item) => item.id === cliId);
   if (!definition) throw new Error('未対応のCLIが指定されました。');
   if (!definition.canExecute) throw new Error(`${definition.name} の実行アダプターは現在準備中です。検出のみ利用できます。`);
@@ -165,7 +166,7 @@ export function buildCliInvocation(cliId: string, prompt: string): { executable:
   const executable = findExecutable(definition.command);
   if (!executable) throw new Error(`${definition.name} がPATH上に見つかりません。`);
 
-  return { executable, args: definition.buildArgs(prompt) };
+  return { executable, args: definition.buildArgs(prompt, permissionMode) };
 }
 
 export function validateWorkingDirectory(cwd: unknown): string {
@@ -204,10 +205,11 @@ export function streamCliExecution(
   cliId: string,
   cwd: string,
   prompt: string,
+  permissionMode: CliPermissionMode,
   onEvent: (event: string, payload: Record<string, unknown>) => void,
   onClose: () => void,
 ): { cancel: () => void } {
-  const invocation = buildCliInvocation(cliId, prompt);
+  const invocation = buildCliInvocation(cliId, prompt, permissionMode);
   const workingDirectory = validateWorkingDirectory(cwd);
   let totalOutputBytes = 0;
   let finished = false;
@@ -237,7 +239,7 @@ export function streamCliExecution(
     forceKillTimer = killProcessTree(child);
   }, DEFAULT_TIMEOUT_MS);
 
-  onEvent('started', { executable: invocation.executable, args: invocation.args, cwd: workingDirectory });
+  onEvent('started', { executable: invocation.executable, args: invocation.args, cwd: workingDirectory, permissionMode });
 
   try {
     child = spawn(invocation.executable, invocation.args, {
