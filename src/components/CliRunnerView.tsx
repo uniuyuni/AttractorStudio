@@ -211,7 +211,13 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
           <div className="mt-4 rounded-lg bg-slate-50 dark:bg-slate-900/60 p-3 text-xs text-slate-600 dark:text-slate-400 break-all">
             <div>{selected.message}</div>
             {selected.executablePath && <div className="mt-1 font-mono">{selected.executablePath}</div>}
-            <div className="mt-1">{selected.executionNote}</div>
+            <div className="mt-1">
+              {selected.canExecute
+                ? selected.id === 'codex'
+                  ? allowWorkspaceEdits ? 'Codex exec: workspace-write sandbox' : 'Codex exec: read-only sandbox'
+                  : allowWorkspaceEdits ? 'Claude Code: acceptEdits permission mode' : 'Claude Code: plan permission mode'
+                : selected.executionNote}
+            </div>
           </div>
         )}
       </section>
