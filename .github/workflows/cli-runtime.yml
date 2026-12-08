@@ -25,6 +25,6 @@ jobs:
       - name: Type check
         run: bun run lint
       - name: Runtime tests
-        run: bun run test
+        run: node --import tsx --test src/server/cliRuntime.test.ts src/server/fileSafety.test.ts
       - name: Production build
         run: bun run build
