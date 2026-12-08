@@ -1402,7 +1402,6 @@ ${cachedContext || '(なし)'}`;
     });
 
     try {
-      send('started', { cliId: req.body.cliId, cwd });
       execution = streamCliExecution(
         req.body.cliId,
         cwd,
