@@ -215,7 +215,9 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
               {selected.canExecute
                 ? selected.id === 'codex'
                   ? allowWorkspaceEdits ? 'Codex exec: workspace-write sandbox' : 'Codex exec: read-only sandbox'
-                  : selected.id === 'claude'\n                  ? allowWorkspaceEdits ? 'Claude Code: acceptEdits permission mode' : 'Claude Code: plan permission mode'\n                  : allowWorkspaceEdits ? 'Antigravity: --mode accept-edits' : 'Antigravity: --mode plan'
+                  : selected.id === 'claude'
+                  ? allowWorkspaceEdits ? 'Claude Code: acceptEdits permission mode' : 'Claude Code: plan permission mode'
+                  : allowWorkspaceEdits ? 'Antigravity: --mode accept-edits' : 'Antigravity: --mode plan'
                 : selected.executionNote}
             </div>
           </div>
@@ -253,7 +255,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
           <span className="min-w-0">
             <span className="block text-sm font-medium text-slate-800 dark:text-slate-200">CLIの編集権限を有効にする</span>
             <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">
-              オフなら Codex は read-only、Claude Code は plan mode。オンにすると Codex は workspace-write、Claude Code は acceptEdits で起動し、ファイル変更・削除が可能になります。Claude Codeの追加ディレクトリ等、実際のアクセス範囲は各CLIの設定にも従います。必要なときだけ有効にしてください。
+              オフなら Codex は read-only、Claude Code は plan mode、Antigravity CLI は --mode plan。オンにすると Codex は workspace-write、Claude Code は acceptEdits、Antigravity CLI は --mode accept-edits で起動し、ファイル変更・削除が可能になります。Claude Codeの追加ディレクトリ等、実際のアクセス範囲は各CLIの設定にも従います。必要なときだけ有効にしてください。
             </span>
           </span>
         </label>
