@@ -1003,7 +1003,7 @@ ${skillFiles}
       const hasWriteYet = (history || []).some((h) => h.action === 'write_file' || h.action === 'delete_file');
       const stepBudgetLabel = maxSteps <= 0 ? `現在 Step ${stepIndex}（完成まで継続モード）` : `現在 Step ${stepIndex} / 最大 ${maxSteps}`;
 
-      const prompt = `あなたは「オーケストレーター（司令塔）」兼「自律実行エンジン」として対象プロジェクトを前進させます。
+      const prompt = あなたは「オーケストレーター（司令塔）」兼「自律実行エンジン」として対象プロジェクトを前進させます。
 現在の状況に応じて **最適なエージェント編成（formation）** を動的に組み替えながら、タスクを前進させる **次の1アクション** を決定してください。
 
 ## 要求の保持と完了条件（最重要）
@@ -1023,10 +1023,10 @@ ${skillFiles}
 
 ## 無駄・重複ループの厳禁ルール
 1. availableFiles にはすでに最新のファイル一覧が渡されています。**原則 list_files は使わず**、いきなり必要なファイルの read_file または write_file に進んでください。
-2. すでに読み込み済みのファイル（`${alreadyReadPaths.join(', ') || 'なし'}`）に対して **二度と read_file を呼ばないでください**。
-3. 同じ `action` と同じ path/query を連続で実行しないでください。
+2. すでに読み込み済みのファイル（${alreadyReadPaths.join(', ') || 'なし'}）に対して **二度と read_file を呼ばないでください**。
+3. 同じ action と同じ path/query を連続で実行しないでください。
 4. ${!hasWriteYet && (history || []).length >= 2 ? '**すでに調査は十分行いました。このステップでは必ず write_file で具体的なコード実装・ファイル作成へ進んでください（仕様確認が必要なら ask_user）。**' : '必要な既存ファイル（未読のもの）を読んだら、速やかに write_file で実装を進めてください。'}
-5. write_file を使う場合は省略や `...` なしの **完全かつ空でないファイル全文** を必ず content に出力してください（content が空の write_file は禁止です）。1ファイルが大きくなりすぎる場合は適切なモジュールに分割してください。
+5. write_file を使う場合は省略や ... なしの **完全かつ空でないファイル全文** を必ず content に出力してください（content が空の write_file は禁止です）。1ファイルが大きくなりすぎる場合は適切なモジュールに分割してください。
 6. 仕様が曖昧で選択が必要な場合は ask_user を使ってユーザーに質問してください。${maxSteps > 0 ? '\n7. 残りステップが少なくなったら区切りの良い状態まで書き終えて finish を返してください。' : '\n7. 完成まで継続モードのため、必要なファイルがすべて揃うまで着実に前進し、完了したら finish を返してください。'}
 
 ## プロジェクト名
