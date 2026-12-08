@@ -229,8 +229,29 @@ export async function deployFilesToLocalDirectory(
     JSON.stringify(snapshot, null, 2) + '\n'
   );
 
-  for (const file of validatedFiles) {
-    await writeFileAtPath(root, file.path, file.content);
+  try {
+    for (const file of validatedFiles) {
+      await writeFileAtPath(root, file.path, file.content);
+    }
+  } catch (writeError) {
+    const rollbackErrors: string[] = [];
+    for (const relPath of changedPaths) {
+      try {
+        const previous = beforeFiles[relPath];
+        if (previous === null) {
+          await deleteFileAtPath(root, relPath);
+        } else if (typeof previous === 'string') {
+          await writeFileAtPath(root, relPath, previous);
+        }
+      } catch (rollbackError) {
+        rollbackErrors.push(relPath + ': ' + (rollbackError instanceof Error ? rollbackError.message : String(rollbackError)));
+      }
+    }
+    const originalMessage = writeError instanceof Error ? writeError.message : String(writeError);
+    if (rollbackErrors.length > 0) {
+      throw new Error('ローカル配置に失敗し、自動復旧も一部失敗しました: ' + originalMessage + ' / 復旧失敗: ' + rollbackErrors.join('; '));
+    }
+    throw new Error('ローカル配置に失敗したため、変更前の状態へ自動復旧しました: ' + originalMessage);
   }
 
   return snapshot;
