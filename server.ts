@@ -906,7 +906,7 @@ ${skillFiles}
     }
   });
 
-  // 8. Gemini Autonomous Agent Step (Claude Code replacement when rate-limited)
+  // 8. Legacy hosted Gemini API agent step (not a native CLI adapter).
   app.post('/api/agent/step', async (req, res) => {
     try {
       const {
