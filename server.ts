@@ -1321,6 +1321,7 @@ ${cachedContext || '(なし)'}`;
     }
 
     let cwd: string;
+    let permissionMode: 'read-only' | 'workspace-write' = 'read-only';
     try {
       cwd = validateWorkingDirectory(req.body?.cwd);
       if (typeof req.body?.prompt !== 'string' || !req.body.prompt.trim()) {
@@ -1329,6 +1330,11 @@ ${cachedContext || '(なし)'}`;
       if (typeof req.body?.cliId !== 'string') {
         throw new Error('使用するCLIを選択してください。');
       }
+      const requestedPermission = req.body?.permissionMode ?? 'read-only';
+      if (requestedPermission !== 'read-only' && requestedPermission !== 'workspace-write') {
+        throw new Error('権限モードが不正です。');
+      }
+      permissionMode = requestedPermission;
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : '入力内容を確認してください。' });
       return;
@@ -1356,6 +1362,7 @@ ${cachedContext || '(なし)'}`;
         req.body.cliId,
         cwd,
         req.body.prompt,
+        permissionMode,
         (event, payload) => send(event, payload),
         () => { if (!res.writableEnded) res.end(); },
       );
