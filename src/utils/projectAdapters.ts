@@ -184,12 +184,25 @@ export async function deployFilesToLocalDirectory(
   trigger: RevisionSnapshot['trigger'],
   summary: string
 ): Promise<RevisionSnapshot> {
+  if (!Array.isArray(files)) throw new Error('配置ファイル一覧が不正です。');
+  const seenPaths = new Set<string>();
+  const validatedFiles = files.map((file) => {
+    if (!file || typeof file.content !== 'string') throw new Error('ファイル内容が不正です。');
+    const cleanPath = normalizeSafeRelPath(file.path);
+    if (file.content.trim().length === 0 && !cleanPath.endsWith('.gitkeep')) {
+      throw new Error(`空のファイル内容 (0KB) は配置できません: ${cleanPath}`);
+    }
+    if (seenPaths.has(cleanPath)) throw new Error(`同じファイルが複数回指定されています: ${cleanPath}`);
+    seenPaths.add(cleanPath);
+    return { ...file, path: cleanPath };
+  });
+
   const revisionId = `rev-${new Date().toISOString().replace(/[:.]/g, '-')}`;
   const beforeFiles: Record<string, string | null> = {};
   const afterFiles: Record<string, string> = {};
   const changedPaths: string[] = [];
 
-  for (const file of files) {
+  for (const file of validatedFiles) {
     const existing = await readFileAtPath(root, file.path);
     if (existing !== file.content) {
       beforeFiles[file.path] = existing;
@@ -216,7 +229,7 @@ export async function deployFilesToLocalDirectory(
     JSON.stringify(snapshot, null, 2) + '\n'
   );
 
-  for (const file of files) {
+  for (const file of validatedFiles) {
     await writeFileAtPath(root, file.path, file.content);
   }
 
