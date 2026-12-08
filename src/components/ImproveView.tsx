@@ -653,15 +653,15 @@ export function ImproveView({
 
   return (
     <div className="space-y-6">
-      {/* 0. Gemini Autonomous Runner (Claude Code Replacement Mode) */}
+      {/* Legacy hosted Gemini API experiment; distinct from native CLI execution. */}
       <section className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111827] p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              Gemini 自律実行（Claude Code 代行モード）
+              Gemini API 実験機能（CLI実行とは別）
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Claude Code が制限で利用できない間、このアプリが Gemini を使って対象プロジェクトを直接読み書きし、変更前スナップショットを残しながら作業を進めます。
+              これはインストール済み Gemini CLI や Claude Code を呼び出す機能ではありません。GEMINI_API_KEY を使う旧式のAPIエージェント実験で、対象ファイルを直接変更する可能性があります。通常のCLI実行は「AI CLI」タブを使用してください。
             </p>
           </div>
           <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
@@ -708,7 +708,7 @@ export function ImproveView({
               className="px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 flex items-center justify-center gap-2"
             >
               <Rocket className="w-4 h-4" />
-              Gemini でプロジェクトを進める
+              Gemini API実験を実行
             </button>
           )}
         </div>
@@ -1406,7 +1406,7 @@ export function ImproveView({
         {/* Chronological Step List + Detail & Diff Inspector */}
         {logs.length === 0 ? (
           <div className="p-8 rounded-lg border border-dashed border-slate-300 dark:border-slate-800 text-center text-sm text-slate-500 dark:text-slate-400">
-            ステップ履歴はまだありません。「Gemini でプロジェクトを進める」または「編成変化シミュレーション再生」を実行してください。
+            ステップ履歴はまだありません。「Gemini API実験」または「編成変化シミュレーション再生」を実行してください。
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
