@@ -9,9 +9,11 @@ let root: string | null = null;
 let outside: string | null = null;
 
 function makeRoots() {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'attractor-safe-root-'));
-  outside = fs.mkdtempSync(path.join(os.tmpdir(), 'attractor-safe-outside-'));
-  return { root, outside };
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'attractor-safe-root-'));
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'attractor-safe-outside-'));
+  root = workspace;
+  outside = external;
+  return { root: workspace, outside: external };
 }
 
 afterEach(() => {
