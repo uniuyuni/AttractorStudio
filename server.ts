@@ -838,7 +838,7 @@ ${skillFiles}
       fs.mkdirSync(path.dirname(historyManifestPath), { recursive: true });
       writeFileAtomically(historyManifestPath, JSON.stringify(snapshot, null, 2) + '\n');
 
-      for (const file of files) {
+      for (const file of validatedFiles) {
         const absPath = safeResolveWithin(targetDir, file.path);
         fs.mkdirSync(path.dirname(absPath), { recursive: true });
         writeFileAtomically(absPath, file.content);
