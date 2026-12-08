@@ -232,9 +232,12 @@ The first implementation deliberately exposes execution only for Codex and Claud
 - [x] Gemini CLI and OpenCode detection (execution intentionally gated).
 - [x] UI for CLI discovery and a single-task runner.
 - [x] Initial process-supervisor tests and CI workflow.
-- [ ] Execute and fix CI checks.
+- [ ] Execute and fix CI checks (GitHub Actions runs are currently queued; no result available yet).
 - [ ] Add explicit CLI authentication diagnostics.
 - [ ] Add Gemini CLI and OpenCode restrictive execution adapters.
 - [ ] Add PTY-backed interactive sessions.
 - [ ] Add multi-CLI task graph and handoff/review workflow.
-- [ ] Harden the existing file deployment and rollback paths.
+- [x] Use atomic replacement and byte-size verification for server-side workspace writes.
+- [x] Reject empty/duplicate deployment entries and protect workspace paths from symlink escapes.
+- [x] Validate local-folder deployments before writing; the File System Access API commits writes on stream close.
+- [ ] Add persistent per-file operation audit records and stronger rollback validation.
