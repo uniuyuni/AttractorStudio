@@ -177,23 +177,29 @@ export function validateWorkingDirectory(cwd: unknown): string {
   return resolved;
 }
 
-function killProcessTree(child: ChildProcess): void {
-  if (!child.pid) return;
+function killProcessTree(child: ChildProcess): NodeJS.Timeout | null {
+  if (!child.pid) return null;
   if (process.platform !== 'win32') {
     try {
       process.kill(-child.pid, 'SIGTERM');
       const forceTimer = setTimeout(() => {
-        try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* already exited */ }
+        if (child.exitCode === null && child.signalCode === null) {
+          try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* process group already exited */ }
+        }
       }, 1_500);
       forceTimer.unref();
-      return;
+      return forceTimer;
     } catch {
       // Fall back to killing the direct child.
     }
   }
   child.kill('SIGTERM');
+  const forceTimer = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }, 1_500);
+  forceTimer.unref();
+  return forceTimer;
 }
-
 export function streamCliExecution(
   cliId: string,
   cwd: string,
@@ -205,6 +211,7 @@ export function streamCliExecution(
   const workingDirectory = validateWorkingDirectory(cwd);
   let totalOutputBytes = 0;
   let finished = false;
+  let forceKillTimer: NodeJS.Timeout | null = null;
   let timedOut = false;
   let cancelled = false;
   let child: ChildProcess;
@@ -213,6 +220,7 @@ export function streamCliExecution(
     if (finished) return;
     finished = true;
     clearTimeout(timeout);
+    if (forceKillTimer) clearTimeout(forceKillTimer);
     onEvent('complete', {
       exitCode: code,
       signal,
@@ -226,7 +234,7 @@ export function streamCliExecution(
 
   const timeout = setTimeout(() => {
     timedOut = true;
-    killProcessTree(child);
+    forceKillTimer = killProcessTree(child);
   }, DEFAULT_TIMEOUT_MS);
 
   try {
@@ -247,7 +255,7 @@ export function streamCliExecution(
     totalOutputBytes += chunk.byteLength;
     if (totalOutputBytes > MAX_OUTPUT_BYTES) {
       onEvent('error', { message: '出力が2MBを超えたため、安全のためプロセスを停止します。' });
-      killProcessTree(child);
+      forceKillTimer = killProcessTree(child);
       return;
     }
     onEvent(stream, { chunk: chunk.toString('utf8') });
@@ -261,7 +269,7 @@ export function streamCliExecution(
     cancel: () => {
       if (finished || cancelled) return;
       cancelled = true;
-      killProcessTree(child);
+      forceKillTimer = killProcessTree(child);
     },
   };
 }
