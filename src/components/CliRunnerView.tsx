@@ -96,7 +96,7 @@ export function CliRunnerView({ defaultCwd }: CliRunnerViewProps) {
 
         if (event === 'started') {
           const args = Array.isArray(data.args) ? data.args.map(String) : [];
-          setInvocation([String(data.executable || ''), ...args].join(' '));
+          setInvocation(JSON.stringify([String(data.executable || ''), ...args], null, 2));
         } else if (event === 'stdout' || event === 'stderr') {
           const chunk = typeof data.chunk === 'string' ? data.chunk : '';
           setOutput((current) => (current + (event === 'stderr' ? `[stderr] ${chunk}` : chunk)).slice(-120_000));
