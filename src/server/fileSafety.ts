@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export function safeResolveWithin(baseDir: string, relPath: string): string {
-  const cleanRel = relPath.replace(/^\\/+/, '');
+  const cleanRel = relPath.replace(/^[/]+/, '');
   const resolvedBase = fs.realpathSync(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, cleanRel);
   if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(resolvedBase + path.sep)) {
