@@ -59,3 +59,7 @@ writing into each `--allow-read` folder is refused. Records and `summary.md` lis
 ## Ledger and role defaults
 
 Every finished `loop` adds one line to `data/ledger.jsonl` (task, models, limits, prompt version, pass counts per round, cost split, findings, safety). `studio ledger-add --run RUN_DIR` records an older run. Default models and auth per role are in `config/roles.json`; the reasons are in `docs/model-defaults.md`.
+
+## Self-improvement (first form)
+
+`studio improve --run RUN_DIR... --out DIR` gives a confined improver the records of finished runs and the instruction templates (`builder-first.md`, `builder-next.md`, `auditor.md`). It may edit at most two of them and must cite evidence. Mechanical checks (placeholders intact, bounded size, every edit explained, no stray files) and a confined reviewer in a fresh session then accept or reject each changed file. Nothing is applied: `studio improve-apply --out DIR` copies accepted files into `prompts/` for a person to diff, test and commit. The ledger records the prompt version of every run, so the effect of an adopted change can be read from later runs.

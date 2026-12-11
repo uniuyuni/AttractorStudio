@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
+import { POLICY_FILES } from './improve.ts';
 import { PROMPTS_DIR } from './prompts.ts';
 
 export const DEFAULT_LEDGER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'ledger.jsonl');
@@ -49,10 +50,10 @@ export interface LedgerEntry {
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex').slice(0, 12);
 
-/** Hash of every prompt template, by name and content. */
+/** Hash of the builder/auditor templates (the policy the improver may change), by name and content. */
 export function promptsSha(dir = PROMPTS_DIR): string {
   const h = createHash('sha256');
-  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort()) h.update(f).update('\0').update(fs.readFileSync(path.join(dir, f)));
+  for (const f of [...POLICY_FILES].sort()) h.update(f).update('\0').update(fs.readFileSync(path.join(dir, f)));
   return h.digest('hex').slice(0, 12);
 }
 

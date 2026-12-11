@@ -11,6 +11,8 @@ import { createLoop, loadState, runLoop } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { loadRoles } from './roles.ts';
+import { applyAccepted, checkPolicyEdits, decide, MAX_CHANGES, parseProposal, parseReview, POLICY_FILES, prepareImproveDir, stageForReview, writeResult } from './improve.ts';
+import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
 import type { AuthMode } from './types.ts';
 
@@ -22,6 +24,9 @@ const USAGE = `usage:
               [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
               [--total-min N] [--runs-root DIR] [--id ID] [--ledger F] [--roles F]
               (an existing --id resumes that run; models and auth default to config/roles.json)
+  studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
+              (propose + review edits to prompts/; nothing is applied)
+  studio improve-apply --out DIR                      (copy the accepted files into prompts/; then review and commit)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
   preflight, run and loop also take [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
@@ -30,7 +35,7 @@ const USAGE = `usage:
 
 const OPTIONS = {
   cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
-  ledger: { type: 'string' }, roles: { type: 'string' }, run: { type: 'string' },
+  ledger: { type: 'string' }, roles: { type: 'string' }, run: { type: 'string', multiple: true },
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
@@ -128,9 +133,62 @@ async function main(): Promise<number> {
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
   }
+  if (cmd === 'improve-apply') {
+    const files = applyAccepted(path.resolve(need(v.out, 'out')));
+    console.log(files.length ? 'copied into prompts/: ' + files.join(', ') + '  (review the git diff, run the tests, then commit)' : 'nothing was accepted; prompts/ is unchanged');
+    return 0;
+  }
+  if (cmd === 'improve') {
+    const out = path.resolve(need(v.out, 'out'));
+    const runs = (v.run ?? []).map((r) => path.resolve(r));
+    if (!runs.length) throw new Error('--run is required');
+    const roles = loadRoles(v.roles);
+    const model = v.model ?? roles.audit.model;
+    const auth = authOf(v.auth ?? roles.audit.auth);
+    const budgetUsd = Number(v.budget ?? 3);
+    const ledger = path.resolve(v.ledger ?? DEFAULT_LEDGER);
+    const read = (name: string) => fs.readFileSync(path.join(PROMPTS_DIR, name), 'utf8');
+    const promptDir = path.join(out, 'prompts-sent'); fs.mkdirSync(promptDir, { recursive: true });
+    const launch = async (role: string, workdir: string, prompt: string) => {
+      const promptFile = path.join(promptDir, role + '.txt'); fs.writeFileSync(promptFile, prompt);
+      return runRole({ adapter, auth, exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'improve', role, promptFile, model, budgetUsd, timeoutMs: 30 * 60_000 });
+    };
+    const readJson = (f: string): unknown => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+
+    const impDir = path.join(out, 'improver');
+    prepareImproveDir(impDir, runs, ledger);
+    const a = await launch('improver', impDir, renderTemplate(read('improver.md'), { maxChanges: String(MAX_CHANGES) }));
+    if (a.status === 'preflight-failed') { console.error('PREFLIGHT FAILED (improver); nothing was proposed.'); return 2; }
+    if (a.record.escapes.length || !a.record.secretScan.clean) { console.error('ABORTED (safety): see ' + a.recordPath); return 3; }
+    const { proposal, problems: pp } = parseProposal(readJson(path.join(impDir, 'proposal.json')));
+
+    // The reviewer gets a clean copy of the evidence (not the improver's folder) plus the edited policy and the claim.
+    const revDir = path.join(out, 'reviewer');
+    prepareImproveDir(revDir, runs, ledger);
+    for (const f of POLICY_FILES) if (fs.existsSync(path.join(impDir, 'policy', f))) fs.copyFileSync(path.join(impDir, 'policy', f), path.join(revDir, 'policy', f));
+    for (const f of fs.readdirSync(path.join(impDir, 'policy'))) if (!(POLICY_FILES as readonly string[]).includes(f)) fs.copyFileSync(path.join(impDir, 'policy', f), path.join(revDir, 'policy', f));
+    stageForReview(revDir);
+    const checks = checkPolicyEdits(revDir, proposal ?? { changes: [] });
+    checks.problems.push(...pp);
+    let review: ReturnType<typeof parseReview> = { entries: [], problems: [] };
+    let cost = a.record.costUsd ?? 0;
+    if (proposal && !checks.problems.length && checks.files.some((f) => f.changed)) {
+      fs.writeFileSync(path.join(revDir, 'proposal.json'), JSON.stringify(proposal, null, 2) + '\n');
+      const b = await launch('improve-reviewer', revDir, read('improve-reviewer.md'));
+      if (b.status === 'preflight-failed') { console.error('PREFLIGHT FAILED (reviewer); nothing was accepted.'); return 2; }
+      if (b.record.escapes.length || !b.record.secretScan.clean) { console.error('ABORTED (safety): see ' + b.recordPath); return 3; }
+      cost += b.record.costUsd ?? 0;
+      review = parseReview(readJson(path.join(revDir, 'review.json')));
+      for (const f of POLICY_FILES) fs.copyFileSync(path.join(impDir, 'policy', f), path.join(revDir, 'policy', f)); // the reviewer must not have the last word on the text
+    }
+    const res = decide(checks, proposal, review.entries, review.problems);
+    const file = writeResult(revDir, out, res);
+    console.log('improve: accepted=' + (res.accepted.join(',') || '-') + ' rejected=' + (res.rejected.map((r) => r.file).join(',') || '-') + ' problems=' + res.problems.length + ' cost=$' + cost.toFixed(2) + '\nresult: ' + file);
+    return 0;
+  }
   if (cmd === 'ledger-add') {
     const file = path.resolve(v.ledger ?? DEFAULT_LEDGER);
-    const e = ledgerFromRunDir(path.resolve(need(v.run, 'run')));
+    const e = ledgerFromRunDir(path.resolve(need(v.run?.[0], 'run')));
     upsertLedger(e, file);
     console.log('ledger: ' + e.runId + ' ' + e.outcome + ' (' + e.reason + ') pass=' + e.passCounts.join('>') + ' cost=$' + e.cost.totalUsd + ' -> ' + file);
     return 0;
