@@ -92,3 +92,10 @@ test('parseProposal / parseReview reject malformed input; an empty proposal is v
   assert.equal(parseReview({ files: [{ file: 'a', decision: 'maybe', reasons: 'x' }] }).problems.length, 1);
   assert.equal(parseReview(null).problems.length, 1);
 });
+
+test('the shipped improver and reviewer templates render with exactly the variables the command gives them', async () => {
+  const { renderTemplate } = await import('../src/prompts.ts');
+  const read = (n: string) => fs.readFileSync(path.join(PROMPTS_DIR, n), 'utf8');
+  assert.match(renderTemplate(read('improver.md'), { maxChanges: '2' }), /at most 2 problems/);
+  assert.ok(renderTemplate(read('improve-reviewer.md'), {}).length > 100);
+});
