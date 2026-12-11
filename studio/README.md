@@ -55,3 +55,7 @@ The confinement refuses every read under `/Users`. If the tools a role needs (fo
 that one folder with `--allow-read DIR` (read-only, repeatable; the home folder and its ancestors are rejected) and add
 `--require-cmd NAME` so the preflight proves `NAME --version` works inside the confinement. The preflight also proves that
 writing into each `--allow-read` folder is refused. Records and `summary.md` list what was allowed. Nothing is allowed by default.
+
+## Ledger and role defaults
+
+Every finished `loop` adds one line to `data/ledger.jsonl` (task, models, limits, prompt version, pass counts per round, cost split, findings, safety). `studio ledger-add --run RUN_DIR` records an older run. Default models and auth per role are in `config/roles.json`; the reasons are in `docs/model-defaults.md`.

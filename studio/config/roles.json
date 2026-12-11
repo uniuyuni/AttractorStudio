@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "build": { "cli": "claude", "model": "claude-opus-5-5", "auth": "apiKey" },
+  "audit": { "cli": "claude", "model": "claude-opus-5-5", "auth": "apiKey" },
+  "preflight": { "model": "claude-haiku-5-5" },
+  "rationale": "See docs/model-defaults.md. Change a default only with a ledger entry or an external source to point at."
+}

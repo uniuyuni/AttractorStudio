@@ -9,6 +9,8 @@ import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
 import { createLoop, loadState, runLoop } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
+import { DEFAULT_LEDGER, ledgerFromRunDir, upsertLedger } from './ledger.ts';
+import { loadRoles } from './roles.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
 import type { AuthMode } from './types.ts';
 
@@ -18,14 +20,17 @@ const USAGE = `usage:
              [--auth subscription|apiKey] [--criteria F] [--runs-root DIR] [--id ID]
   studio loop --workdir DIR --spec F --criteria F --model M [--build-model M] [--audit-model M]
               [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
-              [--total-min N] [--runs-root DIR] [--id ID]      (an existing --id resumes that run)
+              [--total-min N] [--runs-root DIR] [--id ID] [--ledger F] [--roles F]
+              (an existing --id resumes that run; models and auth default to config/roles.json)
+  studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
   preflight, run and loop also take [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
   install) and [--require-cmd NAME]... (the preflight must see "NAME --version" work inside the confinement)
   (all take --cli NAME, default "claude")`;
 
 const OPTIONS = {
-  cli: { type: 'string', default: 'claude' }, auth: { type: 'string', default: 'subscription' },
+  cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
+  ledger: { type: 'string' }, roles: { type: 'string' }, run: { type: 'string' },
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
@@ -72,7 +77,7 @@ async function main(): Promise<number> {
   const [cmd, ...rest] = process.argv.slice(2);
   const { values: v } = parseArgs({ args: rest, options: OPTIONS });
   const adapter = getAdapter(v.cli);
-  const common = { adapter, auth: authOf(v.auth), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']) };
+  const common = { adapter, auth: authOf(v.auth ?? 'subscription'), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']) };
 
   if (cmd === 'preflight') {
     const { prepared, result } = await preflightOnly({ ...common, workdir: path.resolve(need(v.workdir, 'workdir')), model: v.model });
@@ -101,7 +106,8 @@ async function main(): Promise<number> {
     const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
     const dir = openRunDir(runsRoot, v.id ?? newRunId());
     if (!loadState(dir)) {
-      const role = (m: string | undefined, a: string | undefined) => ({ model: need(m ?? v.model, 'model'), auth: authOf(a ?? v.auth) });
+      const roles = loadRoles(v.roles);
+      const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => ({ model: m ?? v.model ?? d.model, auth: authOf(a ?? v.auth ?? d.auth) });
       const limits = {
         maxRounds: Number(v['max-rounds'] ?? DEFAULT_LIMITS.maxRounds), maxCostUsd: Number(v['max-cost'] ?? DEFAULT_LIMITS.maxCostUsd),
         maxTotalMs: v['total-min'] ? Number(v['total-min']) * 60_000 : DEFAULT_LIMITS.maxTotalMs,
@@ -112,15 +118,22 @@ async function main(): Promise<number> {
         config: {
           workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
-          build: role(v['build-model'], v['build-auth']), audit: role(v['audit-model'], v['audit-auth']), cli: v.cli,
+          build: role(v['build-model'], v['build-auth'], roles.build), audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,
           allowRead: common.extraReadable, requireCmds: common.requireCmds,
         },
       });
     }
-    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id }));
+    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER) }));
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'ledger-add') {
+    const file = path.resolve(v.ledger ?? DEFAULT_LEDGER);
+    const e = ledgerFromRunDir(path.resolve(need(v.run, 'run')));
+    upsertLedger(e, file);
+    console.log('ledger: ' + e.runId + ' ' + e.outcome + ' (' + e.reason + ') pass=' + e.passCounts.join('>') + ' cost=$' + e.cost.totalUsd + ' -> ' + file);
+    return 0;
   }
   if (cmd === 'record') {
     const outPath = path.resolve(need(v.out, 'out'));

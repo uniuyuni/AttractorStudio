@@ -15,12 +15,14 @@ export interface RealDepsOptions {
   runId: string;
   keyReader?: (service: string) => string;
   log?: (line: string) => void;
+  ledgerFile?: string;
 }
 
 export function realDeps(o: RealDepsOptions): LoopDeps {
   const tmpPrompts = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-prompts-'));
   return {
     now: () => new Date().toISOString(),
+    ledgerFile: o.ledgerFile,
     log: o.log ?? ((l) => console.log(l)),
     async runRole(c) {
       const promptFile = path.join(tmpPrompts, `${c.role}.txt`);

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, type Criteria } from './criteria.ts';
 import { commitAll, ensureRepo, exportSnapshot, restoreTo } from './gitOps.ts';
+import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RunSummary } from './loopState.ts';
 import { auditorPrompt, builderPrompt, PREV_DIR } from './prompts.ts';
@@ -34,6 +35,8 @@ export interface LoopDeps {
   runRole(c: RoleCall): Promise<RoleResult>;
   now(): string;
   log(line: string): void;
+  /** Where to record the finished loop for later learning; absent = do not record. */
+  ledgerFile?: string;
 }
 
 const loopDir = (d: RunDir) => path.join(d.root, 'loop');
@@ -183,7 +186,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       else if (j.action === 'abort') finish({ kind: 'aborted', reason: j.state as 'regression' | 'stalled' | 'limit', detail: j.reason });
     }
   }
-  return { state: s, summaryPath: writeSummary(dir, s, criteria) };
+  const summaryPath = writeSummary(dir, s, criteria);
+  if (deps.ledgerFile && s.final) upsertLedger(ledgerFromRunDir(dir.root), deps.ledgerFile);
+  return { state: s, summaryPath };
 }
 
 function readAndCheck(file: string, criteria: Criteria, known: string[]) {
