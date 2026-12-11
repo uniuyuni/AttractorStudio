@@ -96,7 +96,8 @@ test('runRole: when preflight fails the production CLI is never started', async 
   };
   const out = await runRole({ adapter: claudeAdapter, auth: 'subscription', workdir: wd, runsRoot: runs, runId: 'rid', exec, role: 'dev', promptFile: prompt, model: 'm', timeoutMs: 1000 });
   assert.equal(out.status, 'preflight-failed');
-  assert.equal(specs.length, 1); // only the preflight run happened
+  assert.equal(specs.length, 3); // only preflight runs happened (retried because nothing was probed), never the production prompt
+  assert.ok(specs.every((s) => !s.args.includes('do work')));
   assert.ok(specs[0]!.args.includes('--setting-sources'));
   assert.equal(specs[0]!.env.ANTHROPIC_API_KEY, undefined);
 });
