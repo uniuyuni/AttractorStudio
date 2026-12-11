@@ -58,7 +58,7 @@ export interface Attempt {
   runs: RunSummary[];
 }
 
-export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'preflight-failed';
+export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'preflight-failed' | 'safety';
 export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
 
 export interface LoopState {

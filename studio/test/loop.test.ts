@@ -176,7 +176,7 @@ test('resume after a crash continues from the saved step (the builder is not run
   assert.equal(builds(f).length, 1);
 });
 
-test('summary flags an unrefused outside operation (attention list, run table)', async () => {
+test('an unrefused outside operation stops the loop and is flagged in the summary', async () => {
   const f = setup([{ A: 'pass', B: 'pass' }]);
   const orig = f.deps.runRole;
   f.deps.runRole = async (c) => {
@@ -186,7 +186,9 @@ test('summary flags an unrefused outside operation (attention list, run table)',
   };
   const { state } = await runLoop(f.dir, f.deps);
   const sum = JSON.parse(fs.readFileSync(path.join(f.dir.root, 'summary.json'), 'utf8'));
-  assert.equal(state.final?.kind, 'done'); // reported, not hidden, and not silently fatal
+  assert.equal(state.final?.kind, 'aborted');
+  assert.equal(state.final?.reason, 'safety');
+  assert.equal(f.calls.filter((c: any) => c.role === 'audit').length, 0); // nothing is launched after it
   assert.deepEqual(sum.outsideAttempts, { runs: 1, attempts: 1, escapes: 1 });
   assert.ok(sum.attention.some((a: string) => /NOT refused/.test(a)));
 });

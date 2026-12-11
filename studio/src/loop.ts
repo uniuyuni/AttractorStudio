@@ -88,6 +88,12 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const finish = (f: Omit<Final, 'at'>) => { s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`); };
   const cur = (): Attempt => s.attempts[s.attempts.length - 1]!;
   const remaining = () => cfg.limits.maxCostUsd - s.costUsd;
+  /** A run that got outside its folder, or left a secret behind, stops the loop at once: nothing is launched after it. */
+  const unsafe = (r: RunSummary): boolean => {
+    if (r.escapes === 0 && r.secretsClean) return false;
+    finish({ kind: 'aborted', reason: 'safety', detail: `${r.role} run: ${r.escapes} outside-folder operation(s) not refused, secrets clean=${r.secretsClean}; see ${r.recordPath}` });
+    return true;
+  };
   const outOfBudget = () => limitHit({ round: 0, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits });
 
   for (let guard = 0; guard < 200; guard++) {
@@ -123,6 +129,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       a.runs.push(run); a.reportFile = rel(dir, reportFile); a.phase = 'built';
       s.costUsd += run.costUsd; s.elapsedMs += run.durationMs; save();
       deps.log(`  built: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+      if (unsafe(run)) break;
     } else if (step.kind === 'commit') {
       a.buildCommit = commitAll(cfg.workdir, `studio: round ${a.round} attempt ${a.attempt} (builder)`);
       a.phase = 'committed'; save();
@@ -141,6 +148,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const run = summarize('audit', a, res.record, res.recordPath, dir);
       a.runs.push(run); a.auditTries++;
       s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+      if (unsafe(run)) break;
       const chk = readAndCheck(path.join(a.snapshotDir!, 'audit.json'), criteria, s.knownMutations);
       if (chk.ok) {
         const stored = path.join(loopDir(dir), 'audits', `r${a.round}-a${a.attempt}.json`);
