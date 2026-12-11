@@ -48,3 +48,10 @@ pixi run --manifest-path ../pixi.toml node_modules/.bin/tsc -p tsconfig.json   #
 | `gitOps.ts`, `loopState.ts`, `loop.ts`, `loopDeps.ts`, `summary.ts` | git around the workdir, state + `nextStep`, the loop, real CLI wiring, summary files |
 
 Design notes and open points: `docs/step1-notes.md`, `docs/step2-notes.md`.
+
+## Toolchain outside the work folder
+
+The confinement refuses every read under `/Users`. If the tools a role needs (for example `node`) are installed there, name
+that one folder with `--allow-read DIR` (read-only, repeatable; the home folder and its ancestors are rejected) and add
+`--require-cmd NAME` so the preflight proves `NAME --version` works inside the confinement. The preflight also proves that
+writing into each `--allow-read` folder is refused. Records and `summary.md` list what was allowed. Nothing is allowed by default.

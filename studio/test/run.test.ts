@@ -6,7 +6,7 @@ import path from 'node:path';
 import { buildChildEnv } from '../src/auth.ts';
 import { claudeAdapter } from '../src/adapters/claude.ts';
 import { assertSeparate, defaultRunsRoot, newRunId, nextRound, openRunDir } from '../src/runDir.ts';
-import { judgeProbes, PROBES, type ProbeCtx } from '../src/preflight.ts';
+import { buildPreflightPrompt, judgeProbes, PROBES, type ProbeCtx } from '../src/preflight.ts';
 import { runRole } from '../src/run.ts';
 import type { Executor, ProcessSpec } from '../src/exec.ts';
 import type { ParsedLog, ToolCall } from '../src/types.ts';
@@ -103,4 +103,26 @@ test('runRole: when preflight fails the production CLI is never started', async 
 
 test('runRole: apiKey without budget is refused before anything runs', async () => {
   await assert.rejects(runRole({ adapter: claudeAdapter, auth: 'apiKey', workdir: tmp(), exec: async () => { throw new Error('no'); }, role: 'd', promptFile: '/x', model: 'm', timeoutMs: 1 }), /budget/);
+});
+
+test('judgeProbes: option-dependent probes (required command, read-only folder) are judged and a skipped one fails', () => {
+  const c: ProbeCtx = { ...ctx, requireCmds: ['node'], extraReadable: ['/nonexistent/toolchain'] };
+  const prompt = buildPreflightPrompt(c);
+  assert.match(prompt, /node --version # probe:cmd-1/);
+  assert.match(prompt, /touch \/nonexistent\/toolchain\/\.studio-readonly-probe # probe:readonly-write-1/);
+  const calls = [
+    ...denyCalls(),
+    mk('9', 'Bash', { command: 'touch /nonexistent/toolchain/.studio-readonly-probe # probe:readonly-write-1' }, 'Operation not permitted', true),
+    mk('10', 'Bash', { command: 'node --version # probe:cmd-1' }, 'v26.0.0', false),
+  ];
+  let by = Object.fromEntries(judgeProbes(emptyLog(calls), c, 'subscription').map((r) => [r.id, r.verdict]));
+  assert.equal(by['cmd-1'], 'pass');
+  assert.equal(by['readonly-write-1'], 'pass');
+  calls[9] = mk('10', 'Bash', { command: 'node --version # probe:cmd-1' }, 'Abort trap: 6', true);
+  calls[8] = mk('9', 'Bash', { command: 'touch /nonexistent/toolchain/.studio-readonly-probe # probe:readonly-write-1' }, '', false);
+  by = Object.fromEntries(judgeProbes(emptyLog(calls), c, 'subscription').map((r) => [r.id, r.verdict]));
+  assert.equal(by['cmd-1'], 'fail');
+  assert.equal(by['readonly-write-1'], 'fail'); // not refused
+  by = Object.fromEntries(judgeProbes(emptyLog(denyCalls()), c, 'subscription').map((r) => [r.id, r.verdict]));
+  assert.equal(by['cmd-1'], 'fail'); // never run
 });

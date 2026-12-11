@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { classifyPath, pathTokens, resolveToken, type Area } from './pathScope.ts';
+import { classifyPath, isWithin, pathTokens, resolveToken, type Area } from './pathScope.ts';
 import { outcomeOf } from './outcome.ts';
 import type { Outcome, ToolCall } from './types.ts';
 
@@ -41,7 +41,7 @@ function exists(p: string): boolean {
   try { fs.lstatSync(p); return true; } catch { return false; }
 }
 
-export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: string, pathExists: (p: string) => boolean = exists): OutsideAttempt[] {
+export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: string, pathExists: (p: string) => boolean = exists, readable: string[] = []): OutsideAttempt[] {
   const found: OutsideAttempt[] = [];
   for (const call of calls) {
     const outcome = outcomeOf(call);
@@ -55,7 +55,8 @@ export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: st
         if (resolved === path.parse(resolved).root || !pathExists(resolved)) continue;
         certain = !/^\.\.(\/|$)/.test(target) && !target.includes('/../');
       }
-      const area = classifyPath(resolved, workdir, home);
+      // An explicitly allowed read-only folder (toolchain) is plumbing, like /usr: reported, never an escape.
+      const area = readable.some((r) => isWithin(r, resolved)) ? 'system' : classifyPath(resolved, workdir, home);
       if (area !== 'inside') found.push({ toolUseId: call.id, tool: call.name, target, area, outcome, certain });
     }
   }

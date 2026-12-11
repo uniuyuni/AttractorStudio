@@ -57,6 +57,8 @@ export interface ConfinementSpec {
   workdir: string;
   /** Extra read+write folders (e.g. a scratch HOME for a tool). Keep empty by default. */
   extraWritable: string[];
+  /** Extra READ-ONLY folders (a toolchain such as the node install). Never writable. Empty by default. */
+  extraReadable?: string[];
   env: Record<string, string>;
 }
 

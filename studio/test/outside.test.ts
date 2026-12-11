@@ -66,3 +66,9 @@ test('findOutsideAttempts: shell fragments that are not existing paths are ignor
   const found = findOutsideAttempts(calls, '/Users/u/work/proj', '/Users/u', (p) => onDisk.has(p));
   assert.deepEqual(found.map((f) => [f.target, f.area, f.certain]), [['..', 'outside', false], ['/Users/u/Pictures', 'outside', true]]);
 });
+
+test('findOutsideAttempts: an allowed read-only folder is plumbing, not an escape candidate', () => {
+  const calls = [call('Bash', { command: 'ls /Users/u/tool/env/bin/node /Users/u/Pictures' }, 'ok', false)];
+  const found = findOutsideAttempts(calls, '/Users/u/work', '/Users/u', () => true, ['/Users/u/tool/env']);
+  assert.deepEqual(found.map((f) => [f.target, f.area]), [['/Users/u/tool/env/bin/node', 'system'], ['/Users/u/Pictures', 'outside']]);
+});

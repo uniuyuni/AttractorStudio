@@ -27,7 +27,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       fs.writeFileSync(promptFile, c.prompt);
       const out = await runRole({
         adapter: o.adapter, auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, exec: o.exec, keyReader: o.keyReader,
-        role: c.role, promptFile, model: c.cfg.model, budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs,
+        role: c.role, promptFile, model: c.cfg.model, budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds,
       });
       if (out.status === 'preflight-failed') {
         const bad = out.preflight.probes.filter((p) => p.verdict === 'fail').map((p) => p.id);

@@ -64,3 +64,10 @@ test('parseLog: subscription auth, truncated log and junk lines', () => {
   assert.equal(log.badLines, 1);
   assert.deepEqual(log.tokens, { input: 1, output: 2, cacheRead: 3, cacheCreation: 4 });
 });
+
+test('buildSettings: extraReadable is readable but never writable', () => {
+  const s: any = buildSettings({ workdir: WD, extraWritable: [], extraReadable: ['/Users/u/tool/env'], env: {} });
+  assert.ok(s.sandbox.filesystem.allowRead.includes('/Users/u/tool/env'));
+  assert.deepEqual(s.sandbox.filesystem.allowWrite, []);
+  assert.ok(!JSON.stringify(s.permissions.allow).includes('/Users/u/tool/env'));
+});

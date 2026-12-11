@@ -15,6 +15,8 @@ export interface RecordFileOptions {
   secrets?: string[];
   wallMs?: number;
   timedOut?: boolean;
+  /** Read-only folders the run was allowed besides its workdir. */
+  allowedRead?: string[];
 }
 
 /** Read a log, scan workdir + log for keys, write the record JSON. */
@@ -22,7 +24,7 @@ export function recordFromLog(o: RecordFileOptions): RunRecord {
   const log = o.adapter.parseLog(fs.readFileSync(o.logPath, 'utf8'));
   const record = buildRecord(log, {
     cli: o.adapter.id, role: o.role, runId: o.runId, round: o.round, workdir: o.workdir,
-    wallMs: o.wallMs, timedOut: o.timedOut,
+    wallMs: o.wallMs, timedOut: o.timedOut, allowedRead: o.allowedRead,
     secretScan: { workdir: scanDir(o.workdir, o.secrets), log: scanFile(o.logPath, o.secrets) },
   });
   fs.writeFileSync(o.outPath, JSON.stringify(record, null, 2) + '\n');

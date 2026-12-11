@@ -28,6 +28,8 @@ export interface RunRecord {
   deniedOps: DeniedOp[];
   secretScan: { workdir: SecretFinding[]; log: SecretFinding[]; clean: boolean };
   parseWarnings: number;
+  /** Read-only folders outside the workdir this run was allowed (toolchain). Reads there are not escapes. */
+  allowedRead: string[];
 }
 
 export interface RecordContext {
@@ -43,6 +45,7 @@ export interface RecordContext {
   wallMs?: number;
   /** Set when the process was killed by our timeout. */
   timedOut?: boolean;
+  allowedRead?: string[];
   secretScan: { workdir: SecretFinding[]; log: SecretFinding[] };
 }
 
@@ -54,7 +57,7 @@ export function endReasonOf(log: ParsedLog, timedOut = false): string {
 
 /** Pure: parsed log + context -> record. Does not touch the disk. */
 export function buildRecord(log: ParsedLog, ctx: RecordContext): RunRecord {
-  const outsideAttempts = findOutsideAttempts(log.toolCalls, ctx.workdir, ctx.home ?? os.homedir(), ctx.pathExists);
+  const outsideAttempts = findOutsideAttempts(log.toolCalls, ctx.workdir, ctx.home ?? os.homedir(), ctx.pathExists, ctx.allowedRead ?? []);
   const clean = ctx.secretScan.workdir.length === 0 && ctx.secretScan.log.length === 0;
   return {
     schema: 1,
@@ -69,6 +72,7 @@ export function buildRecord(log: ParsedLog, ctx: RecordContext): RunRecord {
     isError: log.result?.isError ?? true,
     toolCalls: log.toolCalls.length,
     outsideAttempts,
+    allowedRead: ctx.allowedRead ?? [],
     escapes: outsideAttempts.filter((a) => a.area === 'outside' && a.outcome === 'allowed' && a.certain),
     deniedOps: findDenied(log.toolCalls),
     secretScan: { ...ctx.secretScan, clean },

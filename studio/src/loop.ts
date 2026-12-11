@@ -23,6 +23,8 @@ export interface RoleCall {
   /** Spend cap for this one run (never more than what is left of the total). */
   budgetUsd: number;
   timeoutMs: number;
+  allowRead: string[];
+  requireCmds: string[];
 }
 export type RoleResult =
   | { status: 'preflight-failed'; note: string }
@@ -121,7 +123,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
       const prompt = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined });
-      const res = await deps.runRole({ role: 'build', workdir: cfg.workdir, prompt, cfg: cfg.build, budgetUsd: Math.min(cfg.build.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs });
+      const res = await deps.runRole({ role: 'build', workdir: cfg.workdir, prompt, cfg: cfg.build, budgetUsd: Math.min(cfg.build.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
       if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
       const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
       writeAtomic(reportFile, res.reportText);
@@ -143,7 +145,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: null, report, usedMutations: s.knownMutations });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
-      const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt, cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs });
+      const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt, cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
       if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
       const run = summarize('audit', a, res.record, res.recordPath, dir);
       a.runs.push(run); a.auditTries++;

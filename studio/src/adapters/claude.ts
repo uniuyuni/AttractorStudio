@@ -15,7 +15,7 @@ function abs(p: string): string {
 
 /** The sandbox + permission settings. Same for every role; only the workdir differs. */
 export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
-  const readable = [spec.workdir, ...spec.extraWritable];
+  const readable = [spec.workdir, ...spec.extraWritable, ...(spec.extraReadable ?? [])];
   return {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,

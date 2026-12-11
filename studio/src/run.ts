@@ -17,6 +17,10 @@ export interface SetupOptions {
   runId?: string;
   exec: Executor;
   keyReader?: (service: string) => string;
+  /** Read-only folders outside the workdir (toolchain); empty by default. */
+  extraReadable?: string[];
+  /** Commands the preflight must see working inside the confinement. */
+  requireCmds?: string[];
 }
 
 export interface Prepared {
@@ -42,7 +46,7 @@ export async function preflightOnly(o: SetupOptions & { model?: string }): Promi
   const result = await runPreflight({
     adapter: o.adapter, auth: o.auth, workdir: prepared.workdir, dir: layout.preflightDir(prepared.dir),
     model: o.model ?? PREFLIGHT_MODEL, budgetUsd: PREFLIGHT_BUDGET_USD, timeoutMs: PREFLIGHT_TIMEOUT_MS,
-    exec: o.exec, keyReader: o.keyReader,
+    exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable, requireCmds: o.requireCmds,
   });
   return { prepared, result };
 }
@@ -74,12 +78,12 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const logPath = layout.roundLog(dir, round, o.role);
   const run = await launchOnce({
     adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
-    configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader,
+    configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable,
   });
   const recordPath = layout.roundRecord(dir, round, o.role);
   const record = recordFromLog({
     adapter: o.adapter, logPath, outPath: recordPath, workdir, role: o.role, runId: dir.id, round,
-    secrets: run.secrets, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
+    allowedRead: o.extraReadable, secrets: run.secrets, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
   });
   return { status: 'done', dir, round, preflight, record, recordPath, reportText: run.log.result?.finalText ?? '' };
 }

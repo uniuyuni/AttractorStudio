@@ -23,7 +23,7 @@ function record(c: RoleCall, n: number, cost: number, extra: Partial<RunRecord> 
   const rec: RunRecord = {
     schema: 1, role: c.role, runId: 'rid', round: n, cli: 'fake', cliVersion: null, models: [], authMode: 'subscription', authSource: null,
     durationMs: 1000, turns: 3, tokens: { input: 1, output: 2, cacheRead: 3, cacheCreation: 4 }, costUsd: cost, costBasis: 'list', endReason: 'completed',
-    isError: false, toolCalls: 1, outsideAttempts: [], escapes: [], deniedOps: [], secretScan: { workdir: [], log: [], clean: true }, parseWarnings: 0, ...extra,
+    isError: false, toolCalls: 1, outsideAttempts: [], escapes: [], deniedOps: [], secretScan: { workdir: [], log: [], clean: true }, parseWarnings: 0, allowedRead: [], ...extra,
   };
   return { status: 'done', record: rec, recordPath: `/rec/${n}-${c.role}.json`, reportText: c.role === 'build' ? `report ${n}` : '' };
 }

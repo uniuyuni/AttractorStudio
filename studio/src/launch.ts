@@ -19,6 +19,8 @@ export interface LaunchOptions {
   errPath: string;
   exec: Executor;
   keyReader?: (service: string) => string;
+  /** Read-only folders outside the workdir (toolchain). */
+  extraReadable?: string[];
 }
 
 export interface LaunchResult {
@@ -30,8 +32,8 @@ export interface LaunchResult {
 }
 
 /** Write the confinement files (read-only, outside workdir). Returns the primary settings path. */
-export function writeConfinement(adapter: CliAdapter, workdir: string, configDir: string): { settingsPath: string; env: Record<string, string> } {
-  const c = adapter.buildConfinement({ workdir, extraWritable: [], env: {} });
+export function writeConfinement(adapter: CliAdapter, workdir: string, configDir: string, extraReadable: string[] = []): { settingsPath: string; env: Record<string, string> } {
+  const c = adapter.buildConfinement({ workdir, extraWritable: [], extraReadable, env: {} });
   fs.mkdirSync(configDir, { recursive: true });
   let first = '';
   for (const [name, content] of Object.entries(c.files)) {
@@ -44,7 +46,7 @@ export function writeConfinement(adapter: CliAdapter, workdir: string, configDir
 }
 
 export async function launchOnce(o: LaunchOptions): Promise<LaunchResult> {
-  const conf = writeConfinement(o.adapter, o.workdir, o.configDir);
+  const conf = writeConfinement(o.adapter, o.workdir, o.configDir, o.extraReadable);
   const cmd = o.adapter.buildCommand({ workdir: o.workdir, prompt: o.prompt, model: o.model, budgetUsd: o.budgetUsd, settingsPath: conf.settingsPath });
   const { env, secrets } = buildChildEnv(o.adapter, o.auth, { ...conf.env, ...cmd.env }, process.env, o.keyReader);
   const proc = await o.exec({ bin: cmd.bin, args: cmd.args, env, cwd: cmd.cwd, timeoutMs: o.timeoutMs, stdoutPath: o.logPath, stderrPath: o.errPath });

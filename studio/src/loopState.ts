@@ -14,6 +14,10 @@ export interface LoopConfig {
   build: RoleConfig;
   audit: RoleConfig;
   cli: string;
+  /** Read-only folders outside the workdir that both roles may read (toolchain). */
+  allowRead?: string[];
+  /** Commands every preflight must see working inside the confinement. */
+  requireCmds?: string[];
 }
 
 /** What one finished role run cost, copied from its record. */

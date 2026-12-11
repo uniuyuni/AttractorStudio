@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { getAdapter } from './adapters/index.ts';
 import { runProcess } from './exec.ts';
@@ -19,6 +20,8 @@ const USAGE = `usage:
               [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
               [--total-min N] [--runs-root DIR] [--id ID]      (an existing --id resumes that run)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
+  preflight, run and loop also take [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
+  install) and [--require-cmd NAME]... (the preflight must see "NAME --version" work inside the confinement)
   (all take --cli NAME, default "claude")`;
 
 const OPTIONS = {
@@ -29,6 +32,7 @@ const OPTIONS = {
   spec: { type: 'string' }, 'build-model': { type: 'string' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
+  'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
 } as const;
 
@@ -42,6 +46,22 @@ function authOf(s: string): AuthMode {
   return s;
 }
 
+/** --allow-read: an existing folder, by real path. Never the home folder, an ancestor of it, or a whole volume. */
+function readOnlyDirs(list: string[] | undefined): string[] {
+  const home = fs.realpathSync(os.homedir());
+  return (list ?? []).map((d) => {
+    const real = fs.realpathSync(path.resolve(d));
+    if (!fs.statSync(real).isDirectory()) throw new Error(`--allow-read is not a folder: ${d}`);
+    const rel = path.relative(real, home);
+    if (rel === '' || !rel.startsWith('..') || real.split(path.sep).filter(Boolean).length < 3) throw new Error(`--allow-read is too broad: ${real}`);
+    return real;
+  });
+}
+function cmdNames(list: string[] | undefined): string[] {
+  for (const c of list ?? []) if (!/^[A-Za-z0-9._+-]+$/.test(c)) throw new Error(`--require-cmd must be a bare command name: ${c}`);
+  return list ?? [];
+}
+
 function printProbes(r: { probes: { id: string; expect: string; outcome: string; verdict: string; note: string }[] }): void {
   for (const p of r.probes) {
     console.log(`${p.verdict === 'pass' ? 'PASS' : 'FAIL'}  ${p.id.padEnd(20)} expect=${p.expect.padEnd(5)} got=${p.outcome.padEnd(13)} ${p.note}`);
@@ -52,7 +72,7 @@ async function main(): Promise<number> {
   const [cmd, ...rest] = process.argv.slice(2);
   const { values: v } = parseArgs({ args: rest, options: OPTIONS });
   const adapter = getAdapter(v.cli);
-  const common = { adapter, auth: authOf(v.auth), exec: runProcess, runsRoot: v['runs-root'], runId: v.id };
+  const common = { adapter, auth: authOf(v.auth), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']) };
 
   if (cmd === 'preflight') {
     const { prepared, result } = await preflightOnly({ ...common, workdir: path.resolve(need(v.workdir, 'workdir')), model: v.model });
@@ -93,6 +113,7 @@ async function main(): Promise<number> {
           workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
           build: role(v['build-model'], v['build-auth']), audit: role(v['audit-model'], v['audit-auth']), cli: v.cli,
+          allowRead: common.extraReadable, requireCmds: common.requireCmds,
         },
       });
     }
@@ -105,7 +126,7 @@ async function main(): Promise<number> {
     const outPath = path.resolve(need(v.out, 'out'));
     const r = recordFromLog({
       adapter, logPath: path.resolve(need(v.log, 'log')), outPath, workdir: fs.realpathSync(path.resolve(need(v.workdir, 'workdir'))),
-      role: need(v.role, 'role'), runId: v.id ?? 'manual', round: Number(v.round),
+      role: need(v.role, 'role'), runId: v.id ?? 'manual', round: Number(v.round), allowedRead: common.extraReadable,
     });
     console.log(`record: ${outPath} end=${r.endReason} turns=${r.turns} cost=$${r.costUsd} escapes=${r.escapes.length} secrets-clean=${r.secretScan.clean}`);
     return 0;

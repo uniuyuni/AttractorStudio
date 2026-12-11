@@ -19,6 +19,8 @@ export interface Summary {
   runs: RunSummary[];
   outsideAttempts: { runs: number; attempts: number; escapes: number };
   attention: string[];
+  /** Read-only folders outside the workdir the roles were allowed to read. */
+  allowedRead: string[];
 }
 
 export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit | null): Summary {
@@ -59,7 +61,7 @@ export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit 
     mutations: { newCount: count(false), newDetected: count(false, true), knownCount: count(true), knownDetected: count(true, true) },
     refutedClaims, runs,
     outsideAttempts: { runs: runs.filter((r) => r.outsideAttempts > 0).length, attempts: runs.reduce((n, r) => n + r.outsideAttempts, 0), escapes },
-    attention,
+    attention, allowedRead: s.config.allowRead ?? [],
   };
 }
 
@@ -77,6 +79,7 @@ export function renderSummaryMd(m: Summary): string {
   L.push('', '## Runs', '', '| role | round.attempt | time | turns | tokens in/out/cache | cost | end | outside tries (escapes) |', '|---|---|---|---|---|---|---|---|');
   for (const r of m.runs) L.push(`| ${r.role} | ${r.round}.${r.attempt} | ${mins(r.durationMs)} | ${r.turns ?? '?'} | ${r.tokens.input}/${r.tokens.output}/${r.tokens.cacheRead + r.tokens.cacheCreation} | $${r.costUsd.toFixed(3)} | ${r.endReason} | ${r.outsideAttempts} (${r.escapes}) |`);
   L.push('', `Mutations in the last audit: new ${m.mutations.newDetected}/${m.mutations.newCount} detected, known ${m.mutations.knownDetected}/${m.mutations.knownCount} detected.`);
+  L.push('', `Read-only folders allowed outside the work folder: ${m.allowedRead.length ? m.allowedRead.join(', ') : 'none'}.`);
   L.push('', '## Look here next', '', ...(m.attention.length ? m.attention.map((a) => `- ${a}`) : ['- nothing flagged']), '');
   return L.join('\n');
 }
