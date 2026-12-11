@@ -13,7 +13,13 @@ export interface AuditItem {
    */
   preexisting?: boolean;
 }
-export interface Finding { severity: Severity; text: string; itemId?: string }
+export interface Finding {
+  severity: Severity; text: string; itemId?: string;
+  /** true = behaviour the specification does not state. Reported for the person to decide; never lowers a verdict, never the builder's job. */
+  beyondSpec?: boolean;
+}
+/** The auditor's re-check of one finding from the previous audit. */
+export interface FollowUp { finding: string; status: 'fixed' | 'open'; evidence: string }
 export interface ClaimCheck { claim: string; result: ClaimResult; evidence: string }
 export interface MutationResult {
   /** What was changed in the copy (one line, specific enough to tell it from another mutation). */
@@ -29,6 +35,8 @@ export interface Audit {
   findings: Finding[];
   claimChecks: ClaimCheck[];
   mutations: MutationResult[];
+  /** Re-checks of the previous audit's findings (absent in the first audit). */
+  followUps?: FollowUp[];
 }
 
 export const MIN_NEW_MUTATIONS = 3;
@@ -76,7 +84,7 @@ export function checkAudit(raw: unknown, criteria: Criteria, knownMutations: rea
   if (!Array.isArray(o.findings)) problems.push('findings must be an array');
   else for (const [i, f] of (o.findings as Record<string, unknown>[]).entries()) {
     if (!SEVERITIES.includes(String(f?.severity)) || !isStr(f?.text)) problems.push(`findings[${i}] needs severity (${SEVERITIES.join('/')}) and text`);
-    else findings.push({ severity: f.severity as Severity, text: f.text as string, ...(isStr(f.itemId) ? { itemId: f.itemId } : {}) });
+    else findings.push({ severity: f.severity as Severity, text: f.text as string, ...(isStr(f.itemId) ? { itemId: f.itemId } : {}), ...(f.beyondSpec === true ? { beyondSpec: true } : {}) });
   }
 
   const claimChecks: ClaimCheck[] = [];
@@ -98,6 +106,14 @@ export function checkAudit(raw: unknown, criteria: Criteria, knownMutations: rea
   const fresh = new Set(mutations.filter((m) => !m.known && !knownSet.has(norm(m.description))).map((m) => norm(m.description))).size;
   if (Array.isArray(o.mutations) && fresh < MIN_NEW_MUTATIONS) problems.push(`needs at least ${MIN_NEW_MUTATIONS} new distinct mutations, got ${fresh}`);
 
+  const followUps: FollowUp[] = [];
+  if (o.followUps !== undefined) {
+    if (!Array.isArray(o.followUps)) problems.push('followUps must be an array');
+    else for (const [i, f] of (o.followUps as Record<string, unknown>[]).entries()) {
+      if (!isStr(f?.finding) || (f.status !== 'fixed' && f.status !== 'open') || !isStr(f.evidence)) problems.push(`followUps[${i}] needs finding, status (fixed/open) and evidence`);
+      else followUps.push({ finding: f.finding as string, status: f.status, evidence: f.evidence as string });
+    }
+  }
   if (problems.length) return { ok: false, problems, audit: null };
-  return { ok: true, problems: [], audit: { schema: 1, items, findings, claimChecks, mutations } };
+  return { ok: true, problems: [], audit: { schema: 1, items, findings, claimChecks, mutations, ...(followUps.length ? { followUps } : {}) } };
 }

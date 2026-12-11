@@ -13,6 +13,7 @@ Items that passed in the last audit and must keep passing: {{passingIds}}
 {{redoNote}}
 ## Rules for this round
 - Order of work: first every `critical` finding and every required item that is not `pass`; then `major`; `minor` last. A round that fixes only the easy findings and leaves a critical one untouched has failed. Each critical finding and each non-passing required item must end up either fixed or explicitly explained in the report.
+- Findings marked `"beyondSpec": true` are outside the specification and are for the person to decide: do not work on them and do not change behaviour because of them.
 - An item marked `"preexisting": true` passed earlier only because the audit missed the defect; it is yours to fix now.
 - Do NOT break any item that passed last time. Re-run the existing tests before and after your changes.
 - Keep every change as small as possible and tied to a specific finding or non-passing item. No refactors, renames or new features nobody asked for.

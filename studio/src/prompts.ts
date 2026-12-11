@@ -34,7 +34,8 @@ export const PREV_DIR = '.prev';
 export const AUDIT_SCHEMA_TEXT = `{
   "schema": 1,
   "items": [ { "id": "F1", "verdict": "pass|partial|fail|unverifiable", "evidence": "what you ran/read and saw", "preexisting": false } ],
-  "findings": [ { "severity": "critical|major|minor", "text": "...", "itemId": "F3 (optional)" } ],
+  "findings": [ { "severity": "critical|major|minor", "text": "...", "itemId": "F3 (optional)", "beyondSpec": false } ],
+  "followUps": [ { "finding": "a finding of the previous audit", "status": "fixed|open", "evidence": "..." } ],
   "claimChecks": [ { "claim": "the builder's statement", "result": "confirmed|refuted|unverifiable", "evidence": "..." } ],
   "mutations": [ { "description": "one specific line", "detected": true, "known": false } ]
 }`;
@@ -76,8 +77,14 @@ export function auditorPrompt(i: RoundPromptInput): string {
       `true if it fails there as well (the defect was already present and the earlier audit missed it), false if it works there and fails now (this round broke it). ` +
       `Say in the evidence what you ran on both versions. Omit "preexisting" for every other item.`
     : 'This is the first audit: there is no previous version. Omit "preexisting" everywhere.';
+  const prevFindings = (i.prevAudit?.findings ?? []).filter((f) => !f.beyondSpec);
+  const followUps = prevFindings.length
+    ? 'Before anything else, re-check every finding of the previous audit below on the current version and record each in "followUps" (fixed/open, with what you ran). ' +
+      'A finding that is still open goes into "findings" again, word for word where possible, so it can be tracked across rounds.\n' +
+      prevFindings.map((f) => `- [${f.severity}${f.itemId ? ' ' + f.itemId : ''}] ${f.text}`).join('\n')
+    : 'There are no earlier findings to re-check. Use an empty "followUps" array.';
   return renderTemplate(loadTemplate('auditor', i.templatesDir), {
-    previous,
+    previous, followUps,
     round: String(i.round), spec: i.spec, criteria: renderCriteria(i.criteria), report: i.report?.trim() || '(the builder wrote no report)',
     previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: AUDIT_SCHEMA_TEXT,
   });

@@ -93,3 +93,20 @@ test('checkAudit keeps "preexisting": true and drops anything else', async () =>
   assert.equal(r.audit!.items[1]!.preexisting, true);
   assert.equal('preexisting' in r.audit!.items[2]!, false);
 });
+
+test('audit: beyondSpec and followUps are kept; a malformed followUp makes the audit unusable; the prompt lists earlier findings', async () => {
+  const { audit, crit } = await import('./auditkit.ts');
+  const raw: any = audit({ A: 'pass' });
+  raw.findings = [{ severity: 'minor', text: 'odd with html blocks', beyondSpec: true }, { severity: 'major', text: 'insert breaks', itemId: 'B' }];
+  raw.followUps = [{ finding: 'old one', status: 'fixed', evidence: 'ran it' }];
+  const ok = checkAudit(raw, crit());
+  assert.equal(ok.ok, true);
+  assert.equal(ok.audit!.findings[0]!.beyondSpec, true);
+  assert.equal(ok.audit!.followUps!.length, 1);
+  raw.followUps = [{ finding: 'old one', status: 'maybe', evidence: 'x' }];
+  assert.equal(checkAudit(raw, crit()).ok, false);
+  const p = auditorPrompt({ spec: 'S', criteria: crit(), round: 2, prevAudit: ok.audit!, report: 'r' });
+  assert.match(p, /\[major B\] insert breaks/);
+  assert.doesNotMatch(p, /odd with html blocks/); // beyond-spec findings are not re-litigated
+  assert.match(p, /\.prev\//);
+});

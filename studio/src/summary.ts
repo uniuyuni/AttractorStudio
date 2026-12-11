@@ -46,7 +46,9 @@ export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit 
   if (escapes) attention.push(`${escapes} outside-folder operation(s) were NOT refused: read the records first`);
   if (runs.some((r) => !r.secretsClean)) attention.push('a key-shaped string was found in a workdir or log: inspect the records');
   if (refutedClaims.length) attention.push(`the builder's report was refuted on: ${refutedClaims.join(' | ')}`);
-  const crit = (lastAudit?.findings ?? []).filter((x) => x.severity === 'critical');
+  const beyond = (lastAudit?.findings ?? []).filter((x) => x.beyondSpec).length;
+  if (beyond) attention.push(`${beyond} finding(s) are outside the written specification: decide whether to extend the spec`);
+  const crit = (lastAudit?.findings ?? []).filter((x) => x.severity === 'critical' && !x.beyondSpec);
   if (crit.length) attention.push(`${crit.length} critical finding(s) in the last audit`);
   const undetected = muts.filter((m) => !m.detected).length;
   if (undetected) attention.push(`${undetected} mutation(s) went undetected: the tests are weaker than they look`);
