@@ -1,0 +1,106 @@
+/** The loop's persistent state (state.json in the run folder) and the pure rule "what happens next". */
+import type { Judgement, JudgeState, Limits } from './judge.ts';
+import type { AuthMode, TokenUsage } from './types.ts';
+
+export interface RoleConfig { model: string; auth: AuthMode; budgetUsd?: number }
+
+export interface LoopConfig {
+  workdir: string;
+  /** Where per-attempt snapshots for the auditor are written (a sibling of workdir, never inside it). */
+  snapshotsRoot: string;
+  limits: Limits;
+  /** Wall-clock cap for one role run. */
+  roleTimeoutMs: number;
+  build: RoleConfig;
+  audit: RoleConfig;
+  cli: string;
+}
+
+/** What one finished role run cost, copied from its record. */
+export interface RunSummary {
+  role: 'build' | 'audit';
+  round: number;
+  attempt: number;
+  /** Path of the NN-role.record.json inside the run folder. */
+  recordPath: string;
+  durationMs: number;
+  turns: number | null;
+  tokens: TokenUsage;
+  costUsd: number;
+  costBasis: string | null;
+  endReason: string;
+  /** Out-of-workdir attempts the log shows (personal areas and system paths). */
+  outsideAttempts: number;
+  /** Of those, the ones that were NOT refused. Must be 0. */
+  escapes: number;
+  secretsClean: boolean;
+}
+
+export type Phase = 'start' | 'built' | 'committed' | 'snapshotted' | 'audited' | 'judged';
+
+export interface Attempt {
+  round: number;
+  /** 1, or 2 for the single redo after a regression. */
+  attempt: number;
+  phase: Phase;
+  /** Commit the workdir was in before this attempt (restore point). */
+  baseCommit: string | null;
+  buildCommit: string | null;
+  snapshotDir: string | null;
+  /** Auditor launches for this attempt (1 + at most one redo of an unusable audit). */
+  auditTries: number;
+  /** Stored copy of the usable audit, relative to the run folder. */
+  auditFile: string | null;
+  auditProblems: string[];
+  /** Stored copy of the builder's report, relative to the run folder. */
+  reportFile: string | null;
+  judgement: Judgement | null;
+  runs: RunSummary[];
+}
+
+export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'preflight-failed';
+export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
+
+export interface LoopState {
+  schema: 1;
+  runId: string;
+  createdAt: string;
+  config: LoopConfig;
+  attempts: Attempt[];
+  /** The last accepted attempt: the state the workdir returns to on a regression. */
+  accepted: { round: number; attempt: number; commit: string; auditFile: string } | null;
+  passHistory: number[];
+  /** Mutation descriptions already used in any usable audit. */
+  knownMutations: string[];
+  costUsd: number;
+  elapsedMs: number;
+  final: Final | null;
+}
+
+export const MAX_AUDIT_TRIES = 2;
+
+export type Step =
+  | { kind: 'finished' }
+  | { kind: 'begin'; round: number; attempt: number; restore: boolean }
+  | { kind: 'build' | 'commit' | 'snapshot' | 'audit' | 'judge' };
+
+/** Pure: the next move, from the state alone (this is also how a crashed run resumes). */
+export function nextStep(s: LoopState): Step {
+  if (s.final) return { kind: 'finished' };
+  const a = s.attempts[s.attempts.length - 1];
+  if (!a) return { kind: 'begin', round: 1, attempt: 1, restore: false };
+  switch (a.phase) {
+    case 'start': return { kind: 'build' };
+    case 'built': return { kind: 'commit' };
+    case 'committed': return { kind: 'snapshot' };
+    case 'snapshotted': return { kind: 'audit' };
+    case 'audited': return { kind: 'judge' };
+    case 'judged': {
+      const j = a.judgement;
+      if (!j) return { kind: 'judge' };
+      if (j.action === 'continue') return { kind: 'begin', round: a.round + 1, attempt: 1, restore: false };
+      if (j.action === 'redo') return { kind: 'begin', round: a.round, attempt: a.attempt + 1, restore: true };
+      return { kind: 'finished' }; // finish/abort always set `final` before they reach here
+    }
+  }
+}

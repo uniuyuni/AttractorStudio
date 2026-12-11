@@ -1,6 +1,6 @@
 # studio — thin facilitator around a real AI-CLI
 
-Starts a real CLI (first: Claude Code) inside a strict confinement, checks the confinement first, and turns the log into a small record JSON. Step 1 = **launch and record** only.
+Starts a real CLI (first: Claude Code) inside a strict confinement, checks the confinement first, and turns the log into a small record JSON. Step 1 = launch and record. Step 2 = an unattended **build → audit → judge** loop (`loop`).
 
 ## Use
 
@@ -11,6 +11,9 @@ cd studio && pixi run --manifest-path ../pixi.toml npm install      # once (type
 pixi run --manifest-path ../pixi.toml node src/cli.ts preflight --workdir DIR [--auth subscription|apiKey]
 pixi run --manifest-path ../pixi.toml node src/cli.ts run --role NAME --workdir DIR --prompt-file F --model M \
     [--budget USD] [--timeout SEC] [--auth subscription|apiKey] [--criteria F] [--runs-root DIR] [--id ID]
+pixi run --manifest-path ../pixi.toml node src/cli.ts loop --workdir DIR --spec spec.md --criteria criteria.json --model M \
+    [--build-model M] [--audit-model M] [--auth subscription|apiKey] [--build-auth A] [--audit-auth A] \
+    [--max-rounds 3] [--max-cost 15] [--timeout-min 45] [--total-min 270] [--runs-root DIR] [--id ID]   # an existing --id resumes
 pixi run --manifest-path ../pixi.toml node src/cli.ts record --log F --workdir DIR --role NAME --out F
 pixi run --manifest-path ../pixi.toml node --test test/              # unit tests (no CLI is started)
 pixi run --manifest-path ../pixi.toml node_modules/.bin/tsc -p tsconfig.json   # type check
@@ -19,6 +22,15 @@ pixi run --manifest-path ../pixi.toml node_modules/.bin/tsc -p tsconfig.json   #
 - `run` always preflights first with the same settings; a single failed probe means the production CLI is **not** started (exit 2).
 - `--auth apiKey` reads keychain service `anthropic-api-key` at launch, passes it by env only, and requires `--budget`. `subscription` strips any API-key variable from the child env.
 - Records go to `<workdir>-studio-runs/runs/<id>/` (override with `--runs-root`; must not contain / be inside the workdir): `criteria.md`, `config/settings.json`, `preflight/…`, `rounds/NN-<role>.{jsonl,err,record.json}`. Reuse `--id` for later rounds of one effort.
+
+## The loop (step 2)
+
+`loop` = preflight → builder → commit → snapshot → auditor → check → judge → next round, until **done** or an abort (stalled / limit / regression / audit-invalid / preflight-failed). Done and aborted are never mixed up: see `summary.md` / `summary.json` in the run folder.
+
+- Spec and criteria (`trials/mdtoc/` is an example) are copied into `<run>/loop/`. Criteria format: `criteria.json` (`id`, `text`, `required`, `how` per item). The auditor writes `audit.json` (verdict + non-empty evidence for every id, findings, claim checks, mutation results); an unusable audit is redone once.
+- The facilitator (not the CLI) commits the workdir around each round and, for the auditor, exports the round's commit into `<workdir>-studio-snapshots/<id>/…`. The auditor is confined to that snapshot and never sees the original folder or its history. A regression reverts the workdir to the last accepted commit and redoes the round once.
+- Judge rules (`src/judge.ts`, pure): regression > done > stalled > limit > progress/flat. Defaults: 3 rounds, $15, 45 min per run, 4.5 h total. Each run's budget flag = what is left of the $15.
+- Crash-safe: `<run>/loop/state.json` is saved after every step; run `loop` again with the same `--id` and the next step is derived from it (`nextStep`).
 
 ## Layout (`src/`)
 
@@ -30,6 +42,9 @@ pixi run --manifest-path ../pixi.toml node_modules/.bin/tsc -p tsconfig.json   #
 | `preflight.ts` | probe list, prompt, pure `judgeProbes` |
 | `pathScope.ts`, `outcome.ts`, `outsideOps.ts` | out-of-workdir detection, denied/allowed judgement |
 | `secrets.ts`, `record.ts`, `recordFile.ts` | key scan (names only), record building, file I/O |
-| `runDir.ts`, `run.ts`, `cli.ts` | folder rules, orchestration, entry point |
+| `runDir.ts`, `run.ts`, `cli.ts` | folder rules, one-role orchestration, entry point |
+| `criteria.ts`, `audit.ts`, `judge.ts` | criteria format, audit format + validation, round decision (all pure) |
+| `prompts.ts` + `prompts/*.md` | builder (first / later) and auditor templates, `{{var}}` filling |
+| `gitOps.ts`, `loopState.ts`, `loop.ts`, `loopDeps.ts`, `summary.ts` | git around the workdir, state + `nextStep`, the loop, real CLI wiring, summary files |
 
-Design notes and open points: `docs/step1-notes.md`.
+Design notes and open points: `docs/step1-notes.md`, `docs/step2-notes.md`.

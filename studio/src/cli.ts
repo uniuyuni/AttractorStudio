@@ -5,12 +5,19 @@ import { getAdapter } from './adapters/index.ts';
 import { runProcess } from './exec.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
+import { realDeps } from './loopDeps.ts';
+import { createLoop, loadState, runLoop } from './loop.ts';
+import { DEFAULT_LIMITS } from './judge.ts';
+import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
 import type { AuthMode } from './types.ts';
 
 const USAGE = `usage:
   studio preflight --workdir DIR [--auth subscription|apiKey] [--runs-root DIR] [--id ID] [--model M]
   studio run --role NAME --workdir DIR --prompt-file F --model M [--budget USD] [--timeout SEC]
              [--auth subscription|apiKey] [--criteria F] [--runs-root DIR] [--id ID]
+  studio loop --workdir DIR --spec F --criteria F --model M [--build-model M] [--audit-model M]
+              [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
+              [--total-min N] [--runs-root DIR] [--id ID]      (an existing --id resumes that run)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
   (all take --cli NAME, default "claude")`;
 
@@ -19,6 +26,9 @@ const OPTIONS = {
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
+  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'audit-model': { type: 'string' },
+  'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
+  'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
 } as const;
 
@@ -65,6 +75,31 @@ async function main(): Promise<number> {
     const r = out.record;
     console.log(`done round=${out.round} end=${r.endReason} turns=${r.turns} cost=$${r.costUsd} escapes=${r.escapes.length} secrets-clean=${r.secretScan.clean}\nrecord: ${out.recordPath}`);
     return 0;
+  }
+  if (cmd === 'loop') {
+    const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
+    const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
+    const dir = openRunDir(runsRoot, v.id ?? newRunId());
+    if (!loadState(dir)) {
+      const role = (m: string | undefined, a: string | undefined) => ({ model: need(m ?? v.model, 'model'), auth: authOf(a ?? v.auth) });
+      const limits = {
+        maxRounds: Number(v['max-rounds'] ?? DEFAULT_LIMITS.maxRounds), maxCostUsd: Number(v['max-cost'] ?? DEFAULT_LIMITS.maxCostUsd),
+        maxTotalMs: v['total-min'] ? Number(v['total-min']) * 60_000 : DEFAULT_LIMITS.maxTotalMs,
+      };
+      for (const [k, n] of Object.entries(limits)) if (!(n > 0)) throw new Error(`limit ${k} must be a positive number`);
+      createLoop({
+        dir, specFile: path.resolve(need(v.spec, 'spec')), criteriaFile: path.resolve(need(v.criteria, 'criteria')), now: new Date().toISOString(),
+        config: {
+          workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
+          roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
+          build: role(v['build-model'], v['build-auth']), audit: role(v['audit-model'], v['audit-auth']), cli: v.cli,
+        },
+      });
+    }
+    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id }));
+    const f = res.state.final;
+    console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
+    return f?.kind === 'done' ? 0 : 3;
   }
   if (cmd === 'record') {
     const outPath = path.resolve(need(v.out, 'out'));

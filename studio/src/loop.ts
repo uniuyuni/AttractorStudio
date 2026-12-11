@@ -1,0 +1,193 @@
+/**
+ * The unattended loop: build -> commit -> snapshot -> audit -> check -> judge -> next round.
+ * Everything that talks to a CLI goes through `deps.runRole`, so the whole loop runs against a fake in tests.
+ * State is saved after every step; `nextStep(state)` decides what to do, which is also how a crashed run resumes.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { checkAudit, type Audit } from './audit.ts';
+import { readCriteria, type Criteria } from './criteria.ts';
+import { commitAll, ensureRepo, exportSnapshot, restoreTo } from './gitOps.ts';
+import { judge, limitHit, type Judgement } from './judge.ts';
+import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RunSummary } from './loopState.ts';
+import { auditorPrompt, builderPrompt } from './prompts.ts';
+import type { RunRecord } from './record.ts';
+import type { RunDir } from './runDir.ts';
+import { buildSummary, renderSummaryMd } from './summary.ts';
+
+export interface RoleCall {
+  role: 'build' | 'audit';
+  workdir: string;
+  prompt: string;
+  cfg: RoleConfig;
+  /** Spend cap for this one run (never more than what is left of the total). */
+  budgetUsd: number;
+  timeoutMs: number;
+}
+export type RoleResult =
+  | { status: 'preflight-failed'; note: string }
+  | { status: 'done'; record: RunRecord; recordPath: string; reportText: string };
+
+export interface LoopDeps {
+  runRole(c: RoleCall): Promise<RoleResult>;
+  now(): string;
+  log(line: string): void;
+}
+
+const loopDir = (d: RunDir) => path.join(d.root, 'loop');
+const statePath = (d: RunDir) => path.join(loopDir(d), 'state.json');
+const rel = (d: RunDir, p: string) => path.relative(d.root, p);
+
+function writeAtomic(file: string, data: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, file);
+}
+
+export function saveState(d: RunDir, s: LoopState): void { writeAtomic(statePath(d), JSON.stringify(s, null, 2) + '\n'); }
+export function loadState(d: RunDir): LoopState | null {
+  return fs.existsSync(statePath(d)) ? (JSON.parse(fs.readFileSync(statePath(d), 'utf8')) as LoopState) : null;
+}
+
+export interface StartOptions { dir: RunDir; config: LoopConfig; specFile: string; criteriaFile: string; now: string }
+
+/** First start: copy the inputs into the run folder and write the initial state. */
+export function createLoop(o: StartOptions): LoopState {
+  readCriteria(o.criteriaFile); // fail early on a broken criteria file
+  fs.mkdirSync(loopDir(o.dir), { recursive: true });
+  fs.copyFileSync(o.specFile, path.join(loopDir(o.dir), 'spec.md'));
+  fs.copyFileSync(o.criteriaFile, path.join(loopDir(o.dir), 'criteria.json'));
+  const s: LoopState = {
+    schema: 1, runId: o.dir.id, createdAt: o.now, config: o.config, attempts: [], accepted: null,
+    passHistory: [], knownMutations: [], costUsd: 0, elapsedMs: 0, final: null,
+  };
+  saveState(o.dir, s);
+  return s;
+}
+
+function summarize(role: 'build' | 'audit', a: Attempt, rec: RunRecord, recordPath: string, d: RunDir): RunSummary {
+  return {
+    role, round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
+    tokens: rec.tokens, costUsd: rec.costUsd ?? 0, costBasis: rec.costBasis, endReason: rec.endReason,
+    outsideAttempts: rec.outsideAttempts.length, escapes: rec.escapes.length, secretsClean: rec.secretScan.clean,
+  };
+}
+
+export interface LoopResult { state: LoopState; summaryPath: string }
+
+/** Run (or resume) until the loop is done or aborted. */
+export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> {
+  const s = loadState(dir);
+  if (!s) throw new Error(`no loop state in ${dir.root}`);
+  const cfg = s.config;
+  const spec = fs.readFileSync(path.join(loopDir(dir), 'spec.md'), 'utf8');
+  const criteria = readCriteria(path.join(loopDir(dir), 'criteria.json'));
+  const readAudit = (file: string): Audit => JSON.parse(fs.readFileSync(path.join(dir.root, file), 'utf8')) as Audit;
+  const save = () => saveState(dir, s);
+  const finish = (f: Omit<Final, 'at'>) => { s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`); };
+  const cur = (): Attempt => s.attempts[s.attempts.length - 1]!;
+  const remaining = () => cfg.limits.maxCostUsd - s.costUsd;
+  const outOfBudget = () => limitHit({ round: 0, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits });
+
+  for (let guard = 0; guard < 200; guard++) {
+    const step = nextStep(s);
+    if (step.kind === 'finished') break;
+
+    if (step.kind === 'begin') {
+      const prev = s.attempts[s.attempts.length - 1];
+      ensureRepo(cfg.workdir);
+      if (step.restore && prev?.baseCommit) restoreTo(cfg.workdir, prev.baseCommit); // undo the regressed attempt
+      const base = commitAll(cfg.workdir, `studio: before round ${step.round} attempt ${step.attempt}`);
+      s.attempts.push({ round: step.round, attempt: step.attempt, phase: 'start', baseCommit: base, buildCommit: null, snapshotDir: null, auditTries: 0, auditFile: null, auditProblems: [], reportFile: null, judgement: null, runs: [] });
+      save();
+      deps.log(`round ${step.round} attempt ${step.attempt}: start (base ${base.slice(0, 8)})`);
+      continue;
+    }
+
+    const a = cur();
+    if (step.kind === 'build' || step.kind === 'audit') {
+      const limit = outOfBudget();
+      if (limit) { finish({ kind: 'aborted', reason: 'limit', detail: limit }); break; }
+    }
+
+    if (step.kind === 'build') {
+      const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
+      const earlier = s.attempts[s.attempts.length - 2];
+      const prompt = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined });
+      const res = await deps.runRole({ role: 'build', workdir: cfg.workdir, prompt, cfg: cfg.build, budgetUsd: Math.min(cfg.build.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs });
+      if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
+      const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
+      writeAtomic(reportFile, res.reportText);
+      const run = summarize('build', a, res.record, res.recordPath, dir);
+      a.runs.push(run); a.reportFile = rel(dir, reportFile); a.phase = 'built';
+      s.costUsd += run.costUsd; s.elapsedMs += run.durationMs; save();
+      deps.log(`  built: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+    } else if (step.kind === 'commit') {
+      a.buildCommit = commitAll(cfg.workdir, `studio: round ${a.round} attempt ${a.attempt} (builder)`);
+      a.phase = 'committed'; save();
+    } else if (step.kind === 'snapshot') {
+      const snap = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-t${a.auditTries + 1}`);
+      fs.rmSync(snap, { recursive: true, force: true });
+      exportSnapshot(cfg.workdir, a.buildCommit!, snap);
+      a.snapshotDir = snap; a.phase = 'snapshotted'; save();
+    } else if (step.kind === 'audit') {
+      const report = a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
+      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: null, report, usedMutations: s.knownMutations });
+      const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
+      if (fs.existsSync(stale)) fs.unlinkSync(stale);
+      const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt, cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs });
+      if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
+      const run = summarize('audit', a, res.record, res.recordPath, dir);
+      a.runs.push(run); a.auditTries++;
+      s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+      const chk = readAndCheck(path.join(a.snapshotDir!, 'audit.json'), criteria, s.knownMutations);
+      if (chk.ok) {
+        const stored = path.join(loopDir(dir), 'audits', `r${a.round}-a${a.attempt}.json`);
+        writeAtomic(stored, JSON.stringify(chk.audit, null, 2) + '\n');
+        a.auditFile = rel(dir, stored); a.auditProblems = []; a.phase = 'audited';
+        for (const m of chk.audit!.mutations) if (!s.knownMutations.includes(m.description)) s.knownMutations.push(m.description);
+        save();
+        deps.log(`  audited: ${chk.audit!.items.filter((i) => i.verdict === 'pass').length}/${criteria.items.length} pass, $${run.costUsd.toFixed(3)}`);
+      } else {
+        a.auditProblems = chk.problems; save();
+        deps.log(`  audit unusable (${chk.problems.length} problems): ${chk.problems[0]}`);
+        if (a.auditTries >= MAX_AUDIT_TRIES) { finish({ kind: 'aborted', reason: 'audit-invalid', detail: chk.problems.slice(0, 5).join('; ') }); break; }
+        a.phase = 'committed'; save(); // snapshot again (fresh files) and re-run the auditor
+      }
+    } else if (step.kind === 'judge') {
+      const curr = readAudit(a.auditFile!);
+      const prev = s.accepted ? readAudit(s.accepted.auditFile) : null;
+      const j: Judgement = judge({ criteria, curr, prev, round: a.round, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits, passHistory: s.passHistory, redoUsed: a.attempt > 1 });
+      a.judgement = j; a.phase = 'judged';
+      deps.log(`  judged: ${j.state} -> ${j.action} (${j.reason})`);
+      if (j.dropped.length === 0) { // no regression: the round's work is kept even when the loop stops here
+        s.accepted = { round: a.round, attempt: a.attempt, commit: a.buildCommit!, auditFile: a.auditFile! };
+        s.passHistory.push(j.passCount);
+      } else if (a.baseCommit) {
+        restoreTo(cfg.workdir, a.baseCommit); // regressed changes are not kept, whether we redo or give up
+      }
+      save();
+      if (j.action === 'finish') finish({ kind: 'done', reason: 'done', detail: j.reason });
+      else if (j.action === 'abort') finish({ kind: 'aborted', reason: j.state as 'regression' | 'stalled' | 'limit', detail: j.reason });
+    }
+  }
+  return { state: s, summaryPath: writeSummary(dir, s, criteria) };
+}
+
+function readAndCheck(file: string, criteria: Criteria, known: string[]) {
+  if (!fs.existsSync(file)) return { ok: false as const, problems: ['audit.json was not written'], audit: null };
+  let raw: unknown;
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { ok: false as const, problems: [`audit.json is not valid JSON: ${(e as Error).message}`], audit: null }; }
+  return checkAudit(raw, criteria, known);
+}
+
+export function writeSummary(dir: RunDir, s: LoopState, criteria: Criteria): string {
+  const lastFile = s.accepted?.auditFile ?? [...s.attempts].reverse().find((a) => a.auditFile)?.auditFile;
+  const last = lastFile ? (JSON.parse(fs.readFileSync(path.join(dir.root, lastFile), 'utf8')) as Audit) : null;
+  const sum = buildSummary(s, criteria, last);
+  fs.writeFileSync(path.join(dir.root, 'summary.json'), JSON.stringify(sum, null, 2) + '\n');
+  const md = path.join(dir.root, 'summary.md');
+  fs.writeFileSync(md, renderSummaryMd(sum));
+  return md;
+}

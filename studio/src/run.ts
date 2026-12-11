@@ -59,7 +59,7 @@ export interface RunOptions extends SetupOptions {
 
 export type RunOutcome =
   | { status: 'preflight-failed'; dir: RunDir; preflight: PreflightResult }
-  | { status: 'done'; dir: RunDir; round: number; preflight: PreflightResult; record: RunRecord; recordPath: string };
+  | { status: 'done'; dir: RunDir; round: number; preflight: PreflightResult; record: RunRecord; recordPath: string; reportText: string };
 
 /** Preflight with the production settings; launch only if every probe passed. */
 export async function runRole(o: RunOptions): Promise<RunOutcome> {
@@ -81,5 +81,5 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
     adapter: o.adapter, logPath, outPath: recordPath, workdir, role: o.role, runId: dir.id, round,
     secrets: run.secrets, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
   });
-  return { status: 'done', dir, round, preflight, record, recordPath };
+  return { status: 'done', dir, round, preflight, record, recordPath, reportText: run.log.result?.finalText ?? '' };
 }

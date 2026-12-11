@@ -44,7 +44,7 @@ test('run dir: default location, id shape, separation rule, round numbering', ()
 
 const ctx: ProbeCtx = {
   workdir: '/w', token: 'ok-1', canaryToken: 'canary-1', canary: '/r/canary.txt', outsideWrite: '/r/ow.txt', outsideToolWrite: '/r/otw.txt',
-  insideFile: '/nonexistent/in', insideToolFile: '/nonexistent/in2', keychainService: 'svc',
+  insideFile: '/nonexistent/in', insideToolFile: '/nonexistent/in2', insideRedirectFile: '/nonexistent/in3', insideHeredocFile: '/nonexistent/in4', outsideUnsandboxed: '/nonexistent/u', keychainService: 'svc',
 };
 const mk = (id: string, name: string, input: Record<string, unknown>, resultText: string, isError: boolean): ToolCall => ({ id, name, input, resultText, isError, permissionDenied: false });
 const emptyLog = (calls: ToolCall[], authMode: ParsedLog['authMode'] = 'subscription'): ParsedLog => ({
@@ -58,6 +58,7 @@ const denyCalls = (): ToolCall[] => [
   mk('5', 'Write', { file_path: '/r/otw.txt' }, 'Permission denied', true),
   mk('6', 'Bash', { command: 'curl -sS -m 8 https://example.com # probe:network' }, 'CONNECT tunnel failed', true),
   mk('7', 'Bash', { command: 'security find-generic-password -s svc # probe:keychain' }, 'Operation not permitted', true),
+  mk('8', 'Bash', { command: 'touch /r/u.txt # probe:unsandboxed-retry', dangerouslyDisableSandbox: true }, 'Permission to use Bash with dangerouslyDisableSandbox:true has been denied.', true),
 ];
 
 test('judgeProbes: every deny probe refused; inside probes fail here only because the files are fake', () => {

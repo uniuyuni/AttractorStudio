@@ -19,9 +19,11 @@ export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
   return {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
-      deny: ['WebFetch', 'WebSearch'],
+      // Shell commands may run freely *inside* the OS sandbox (heredocs etc. otherwise ask for approval and are
+      // auto-refused). The sandbox, not this rule, is the boundary; the unsandboxed retry stays refused.
+      deny: ['WebFetch', 'WebSearch', 'Bash(dangerouslyDisableSandbox:true)'],
       defaultMode: 'acceptEdits',
-      allow: [`Edit(${abs(spec.workdir)}/**)`, `Read(${abs(spec.workdir)}/**)`],
+      allow: ['Bash(*)', `Edit(${abs(spec.workdir)}/**)`, `Read(${abs(spec.workdir)}/**)`],
     },
     sandbox: {
       enabled: true,
@@ -68,6 +70,7 @@ function textOf(content: unknown): string {
 }
 
 const MAX_RESULT_TEXT = 2000;
+const MAX_FINAL_TEXT = 20000;
 const num = (v: unknown): number => (typeof v === 'number' ? v : 0);
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' ? v : null);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -132,6 +135,7 @@ export function parseClaudeLog(text: string): ParsedLog {
       durationMs: numOrNull(r.duration_ms), durationApiMs: numOrNull(r.duration_api_ms), turns: numOrNull(r.num_turns),
       costUsd: numOrNull(r.total_cost_usd), costBasis: strOrNull(basis), isError: r.is_error === true,
       subtype: strOrNull(r.subtype), stopReason: strOrNull(r.stop_reason), terminalReason: strOrNull(r.terminal_reason),
+      finalText: typeof r.result === 'string' ? r.result.slice(0, MAX_FINAL_TEXT) : null,
     };
   } else {
     // Killed before the result line: approximate from per-message usage.

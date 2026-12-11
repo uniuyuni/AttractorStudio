@@ -45,6 +45,8 @@ export interface ParsedLog {
     subtype: string | null;
     stopReason: string | null;
     terminalReason: string | null;
+    /** The model's final message (its completion report), capped. */
+    finalText: string | null;
   } | null;
   tokens: TokenUsage;
   badLines: number;

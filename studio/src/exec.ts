@@ -9,6 +9,8 @@ export interface ProcessSpec {
   env: Record<string, string>;
   cwd: string;
   timeoutMs: number;
+  /** Wait between SIGTERM and SIGKILL on timeout (default 5000). */
+  killGraceMs?: number;
   stdoutPath: string;
   stderrPath: string;
 }
@@ -30,16 +32,21 @@ export const runProcess: Executor = (spec) =>
     const out = fs.openSync(spec.stdoutPath, 'w');
     const err = fs.openSync(spec.stderrPath, 'w');
     const startedAt = new Date().toISOString();
-    const child = spawn(spec.bin, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['ignore', out, err] });
+    // detached = the child leads its own process group, so a timeout can stop grandchildren too.
+    const child = spawn(spec.bin, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['ignore', out, err], detached: true });
     let timedOut = false;
+    const killGroup = (sig: NodeJS.Signals) => {
+      try { process.kill(-child.pid!, sig); } catch { /* group already gone */ }
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
-      setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+      killGroup('SIGTERM');
+      setTimeout(() => killGroup('SIGKILL'), spec.killGraceMs ?? 5000).unref();
     }, spec.timeoutMs);
     child.on('error', (e) => { clearTimeout(timer); fs.closeSync(out); fs.closeSync(err); reject(e); });
     child.on('close', (exitCode, signal) => {
       clearTimeout(timer);
+      if (timedOut) killGroup('SIGKILL'); // stragglers that outlived the leader
       fs.closeSync(out); fs.closeSync(err);
       resolve({ exitCode, signal, timedOut, startedAt, endedAt: new Date().toISOString() });
     });

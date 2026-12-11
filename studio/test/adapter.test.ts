@@ -14,7 +14,10 @@ test('settings: only the workdir is readable/writable, /Users and /Volumes denie
   assert.equal(s.sandbox.failIfUnavailable, true);
   assert.equal(s.sandbox.allowUnsandboxedCommands, false);
   assert.equal(s.permissions.blockReadsOutsideWorkingDirectories, true);
-  assert.deepEqual(s.permissions.allow, [`Edit(//Users/someone/Work/proj/**)`, `Read(//Users/someone/Work/proj/**)`]);
+  assert.deepEqual(s.permissions.allow, ['Bash(*)', `Edit(//Users/someone/Work/proj/**)`, `Read(//Users/someone/Work/proj/**)`]);
+  // Bash(*) is only safe because the OS sandbox stays on and the unsandboxed retry is refused twice over.
+  assert.ok(s.permissions.deny.includes('Bash(dangerouslyDisableSandbox:true)'));
+  assert.equal(s.sandbox.enabled, true);
 });
 
 test('command: isolation flags are present and the budget flag is optional', () => {
@@ -48,6 +51,7 @@ test('parseLog: tokens, cost, turns, end reason, models, auth', () => {
   assert.equal(log.result?.turns, 3);
   assert.equal(log.result?.terminalReason, 'completed');
   assert.equal(log.result?.costBasis, 'list');
+  assert.equal(log.result?.finalText, 'final report text');
   assert.deepEqual(log.models, ['model-a']);
   assert.equal(log.toolCalls[0]?.isError, false);
 });
