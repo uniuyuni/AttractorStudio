@@ -80,3 +80,17 @@ test('stalled is reported before limit when both hold', () => {
   const j = judge(base({ prev: a, curr: a, round: 3, passHistory: [1, 1] }));
   assert.equal(j.state, 'stalled');
 });
+
+test('a previously passing item that the audit now shows was always broken is not a regression', () => {
+  const prev = audit({ A: 'pass', C: 'pass' });
+  const curr = audit({ B: 'pass', C: 'pass' });
+  curr.items.find((i) => i.id === 'A')!.preexisting = true;
+  const j = judge(base({ prev, curr, round: 2, passHistory: [2] }));
+  assert.deepEqual(j.dropped, []);
+  assert.deepEqual(j.reclassified, ['A']);
+  assert.equal(j.state, 'progress'); // 2 claimed before, really 1; now 2
+  assert.equal(j.action, 'continue');
+  // without the flag the same audit is a regression
+  delete curr.items.find((i) => i.id === 'A')!.preexisting;
+  assert.equal(judge(base({ prev, curr, round: 2, passHistory: [2] })).state, 'regression');
+});

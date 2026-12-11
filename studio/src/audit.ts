@@ -5,7 +5,14 @@ export type Verdict = 'pass' | 'partial' | 'fail' | 'unverifiable';
 export type Severity = 'critical' | 'major' | 'minor';
 export type ClaimResult = 'confirmed' | 'refuted' | 'unverifiable';
 
-export interface AuditItem { id: string; verdict: Verdict; evidence: string }
+export interface AuditItem {
+  id: string; verdict: Verdict; evidence: string;
+  /**
+   * Only for an item that passed in the previous accepted audit and does not pass now: true = the same check also
+   * fails on the previous version (the earlier audit missed it; the builder did not break it), false = it broke now.
+   */
+  preexisting?: boolean;
+}
 export interface Finding { severity: Severity; text: string; itemId?: string }
 export interface ClaimCheck { claim: string; result: ClaimResult; evidence: string }
 export interface MutationResult {
@@ -54,7 +61,7 @@ export function checkAudit(raw: unknown, criteria: Criteria, knownMutations: rea
     if (typeof it !== 'object' || it === null) { problems.push(`items[${i}] is not an object`); continue; }
     if (!VERDICTS.includes(String(it.verdict))) problems.push(`items[${i}] (${String(it.id)}): verdict must be one of ${VERDICTS.join('/')}`);
     if (!isStr(it.evidence)) problems.push(`items[${i}] (${String(it.id)}): evidence is empty`);
-    items.push({ id: String(it.id), verdict: it.verdict as Verdict, evidence: String(it.evidence ?? '') });
+    items.push({ id: String(it.id), verdict: it.verdict as Verdict, evidence: String(it.evidence ?? ''), ...(it.preexisting === true ? { preexisting: true } : {}) });
   }
   const want = new Set(criteria.items.map((c) => c.id));
   const got = new Map<string, number>();

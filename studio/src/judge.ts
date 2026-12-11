@@ -29,8 +29,10 @@ export interface Judgement {
   state: JudgeState;
   action: JudgeAction;
   passCount: number;
-  /** Ids that were pass before and are not now. */
+  /** Ids that were pass before and are not now, because this round broke them. */
   dropped: string[];
+  /** Ids that were pass before and are not now, but the defect was already there (earlier audit missed it). Not a regression. */
+  reclassified: string[];
   /** Required ids that are not pass. */
   missingRequired: string[];
   reason: string;
@@ -47,6 +49,8 @@ export function limitHit(i: Pick<JudgeInput, 'round' | 'costUsd' | 'elapsedMs' |
 
 /**
  * Order matters: regression > done > stalled > limit > progress/flat.
+ * - A previously passing item that fails now only because the audit got sharper (`preexisting`, shown by running
+ *   the same check on the previous version) is NOT a regression: the work is kept and the item goes back on the list.
  * - regression (a previously passing item dropped): redo the round once, then abort.
  *   If cost/time is already spent there is nothing to redo with, so that is `limit`.
  * - done needs every required item pass and no regression. `unverifiable` never counts as pass.
@@ -56,9 +60,12 @@ export function limitHit(i: Pick<JudgeInput, 'round' | 'costUsd' | 'elapsedMs' |
 export function judge(i: JudgeInput): Judgement {
   const pass = new Set(passIds(i.curr));
   const passCount = pass.size;
-  const dropped = i.prev ? passIds(i.prev).filter((id) => !pass.has(id)) : [];
+  const lost = i.prev ? passIds(i.prev).filter((id) => !pass.has(id)) : [];
+  const old = new Set(i.curr.items.filter((it) => it.preexisting === true).map((it) => it.id));
+  const dropped = lost.filter((id) => !old.has(id));
+  const reclassified = lost.filter((id) => old.has(id));
   const missingRequired = i.criteria.items.filter((c) => c.required && !pass.has(c.id)).map((c) => c.id);
-  const out = (state: JudgeState, action: JudgeAction, reason: string): Judgement => ({ state, action, passCount, dropped, missingRequired, reason });
+  const out = (state: JudgeState, action: JudgeAction, reason: string): Judgement => ({ state, action, passCount, dropped, reclassified, missingRequired, reason });
 
   if (dropped.length) {
     const spent = i.costUsd >= i.limits.maxCostUsd || i.elapsedMs >= i.limits.maxTotalMs;
@@ -68,7 +75,8 @@ export function judge(i: JudgeInput): Judgement {
   }
   if (missingRequired.length === 0) return out('done', 'finish', 'every required item passes');
 
-  const prevCount = i.passHistory.length ? i.passHistory[i.passHistory.length - 1]! : 0;
+  // Items the earlier audit passed by mistake never really counted: compare against the corrected number.
+  const prevCount = (i.passHistory.length ? i.passHistory[i.passHistory.length - 1]! : 0) - reclassified.length;
   const rose = passCount > prevCount;
   const prevRose = i.passHistory.length >= 1 && i.passHistory[i.passHistory.length - 1]! > (i.passHistory.length >= 2 ? i.passHistory[i.passHistory.length - 2]! : 0);
   if (!rose && i.passHistory.length >= 1 && !prevRose) return out('stalled', 'abort', 'the pass count did not rise for two rounds in a row');

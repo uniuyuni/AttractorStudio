@@ -28,9 +28,12 @@ export function loadTemplate(name: TemplateName, dir = PROMPTS_DIR): string {
   return fs.readFileSync(path.join(dir, `${name}.md`), 'utf8');
 }
 
+/** Folder inside the auditor's snapshot that holds the previous accepted version. */
+export const PREV_DIR = '.prev';
+
 export const AUDIT_SCHEMA_TEXT = `{
   "schema": 1,
-  "items": [ { "id": "F1", "verdict": "pass|partial|fail|unverifiable", "evidence": "what you ran/read and saw" } ],
+  "items": [ { "id": "F1", "verdict": "pass|partial|fail|unverifiable", "evidence": "what you ran/read and saw", "preexisting": false } ],
   "findings": [ { "severity": "critical|major|minor", "text": "...", "itemId": "F3 (optional)" } ],
   "claimChecks": [ { "claim": "the builder's statement", "result": "confirmed|refuted|unverifiable", "evidence": "..." } ],
   "mutations": [ { "description": "one specific line", "detected": true, "known": false } ]
@@ -65,7 +68,16 @@ export function builderPrompt(i: RoundPromptInput): string {
 
 export function auditorPrompt(i: RoundPromptInput): string {
   const used = i.usedMutations?.length ? i.usedMutations.map((m) => `   - ${m}`).join('\n') : '   (none yet)';
+  const prevPass = i.prevAudit ? passIds(i.prevAudit) : [];
+  const previous = i.prevAudit
+    ? `The previous accepted version of the deliverable is in \`${PREV_DIR}/\` (reference only: never edit it, and leave it out of your working copies). ` +
+      `Items that passed in the previous audit: ${prevPass.join(', ') || '(none)'}.\n` +
+      `For EACH of those items that you are not going to pass now, run the very same check that fails against \`${PREV_DIR}/\` too, and add "preexisting" to that item: ` +
+      `true if it fails there as well (the defect was already present and the earlier audit missed it), false if it works there and fails now (this round broke it). ` +
+      `Say in the evidence what you ran on both versions. Omit "preexisting" for every other item.`
+    : 'This is the first audit: there is no previous version. Omit "preexisting" everywhere.';
   return renderTemplate(loadTemplate('auditor', i.templatesDir), {
+    previous,
     round: String(i.round), spec: i.spec, criteria: renderCriteria(i.criteria), report: i.report?.trim() || '(the builder wrote no report)',
     previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: AUDIT_SCHEMA_TEXT,
   });

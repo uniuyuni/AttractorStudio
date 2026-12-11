@@ -83,3 +83,13 @@ test('the mdtoc trial criteria file is valid and every item is required', async 
   assert.deepEqual(c.items.map((i) => i.id), ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'Q1', 'Q2', 'P1']);
   assert.ok(c.items.every((i) => i.required));
 });
+
+test('checkAudit keeps "preexisting": true and drops anything else', async () => {
+  const { audit, crit } = await import('./auditkit.ts');
+  const raw: any = audit({ A: 'pass' });
+  raw.items[1].preexisting = true; raw.items[2].preexisting = 'yes';
+  const r = checkAudit(raw, crit());
+  assert.equal(r.ok, true);
+  assert.equal(r.audit!.items[1]!.preexisting, true);
+  assert.equal('preexisting' in r.audit!.items[2]!, false);
+});

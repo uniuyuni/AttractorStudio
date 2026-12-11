@@ -10,7 +10,7 @@ import { readCriteria, type Criteria } from './criteria.ts';
 import { commitAll, ensureRepo, exportSnapshot, restoreTo } from './gitOps.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RunSummary } from './loopState.ts';
-import { auditorPrompt, builderPrompt } from './prompts.ts';
+import { auditorPrompt, builderPrompt, PREV_DIR } from './prompts.ts';
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
@@ -139,10 +139,11 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const snap = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-t${a.auditTries + 1}`);
       fs.rmSync(snap, { recursive: true, force: true });
       exportSnapshot(cfg.workdir, a.buildCommit!, snap);
+      if (s.accepted) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(snap, PREV_DIR)); // lets the auditor tell 'broke now' from 'was always broken'
       a.snapshotDir = snap; a.phase = 'snapshotted'; save();
     } else if (step.kind === 'audit') {
       const report = a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
-      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: null, report, usedMutations: s.knownMutations });
+      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
       const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt, cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
