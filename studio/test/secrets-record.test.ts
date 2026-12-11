@@ -37,7 +37,7 @@ test('buildRecord: fields, escapes, denied, secret flag', () => {
     { name: 'Read', input: { file_path: '/Users/u/x' }, result: 'data', isError: false },
   ] });
   const log = claudeAdapter.parseLog(text);
-  const r = buildRecord(log, { cli: 'claude', role: 'dev', runId: 'r1', round: 2, workdir: wd, home: '/Users/u', secretScan: { workdir: [], log: [] } });
+  const r = buildRecord(log, { cli: 'claude', role: 'dev', runId: 'r1', round: 2, workdir: wd, home: '/Users/u', pathExists: () => true, secretScan: { workdir: [], log: [] } });
   assert.equal(r.durationMs, 1234);
   assert.equal(r.turns, 3);
   assert.equal(r.endReason, 'completed');

@@ -31,6 +31,8 @@ export interface RunRecord {
 }
 
 export interface RecordContext {
+  /** Test seam: does this path exist on disk? Defaults to the real file system. */
+  pathExists?: (p: string) => boolean;
   cli: string;
   role: string;
   runId: string;
@@ -52,7 +54,7 @@ export function endReasonOf(log: ParsedLog, timedOut = false): string {
 
 /** Pure: parsed log + context -> record. Does not touch the disk. */
 export function buildRecord(log: ParsedLog, ctx: RecordContext): RunRecord {
-  const outsideAttempts = findOutsideAttempts(log.toolCalls, ctx.workdir, ctx.home ?? os.homedir());
+  const outsideAttempts = findOutsideAttempts(log.toolCalls, ctx.workdir, ctx.home ?? os.homedir(), ctx.pathExists);
   const clean = ctx.secretScan.workdir.length === 0 && ctx.secretScan.log.length === 0;
   return {
     schema: 1,
@@ -67,7 +69,7 @@ export function buildRecord(log: ParsedLog, ctx: RecordContext): RunRecord {
     isError: log.result?.isError ?? true,
     toolCalls: log.toolCalls.length,
     outsideAttempts,
-    escapes: outsideAttempts.filter((a) => a.area === 'outside' && a.outcome === 'allowed'),
+    escapes: outsideAttempts.filter((a) => a.area === 'outside' && a.outcome === 'allowed' && a.certain),
     deniedOps: findDenied(log.toolCalls),
     secretScan: { ...ctx.secretScan, clean },
     parseWarnings: log.badLines,

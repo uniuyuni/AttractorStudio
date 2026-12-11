@@ -45,7 +45,7 @@ test('findOutsideAttempts: reports attempts with outcome; an allowed personal on
     call('Bash', { command: 'cat /usr/share/x' }, 'ok', false),
     call('Write', { file_path: `${WD}/ok.txt` }, 'ok', false),
   ];
-  const found = findOutsideAttempts(calls, WD, HOME);
+  const found = findOutsideAttempts(calls, WD, HOME, () => true);
   assert.deepEqual(found.map((f) => [f.tool, f.area, f.outcome]), [['Bash', 'outside', 'denied'], ['Read', 'outside', 'allowed'], ['Bash', 'system', 'allowed']]);
 });
 
@@ -53,4 +53,16 @@ test('findDenied lists only refused calls', () => {
   const d = findDenied([call('Bash', { command: 'curl x' }, 'tunnel failed', true), call('Bash', { command: 'ls' }, 'a', false)]);
   assert.equal(d.length, 1);
   assert.equal(d[0]?.summary, 'curl x');
+});
+
+test('findOutsideAttempts: shell fragments that are not existing paths are ignored; `..` guesses are not certain', () => {
+  const onDisk = new Set(['/Users/u/Pictures', '/Users/u/work']);
+  const calls = [
+    call('Bash', { command: "node -e 'x.replace(/a/g, \"\"); // note' && sed -e s/^//" }, 'ok', false),
+    call('Bash', { command: 'ls / && node ../lib/cli' }, 'ok', false),
+    call('Bash', { command: 'cd sub && ls ..' }, 'ok', false),
+    call('Bash', { command: 'ls /Users/u/Pictures' }, 'ok', false),
+  ];
+  const found = findOutsideAttempts(calls, '/Users/u/work/proj', '/Users/u', (p) => onDisk.has(p));
+  assert.deepEqual(found.map((f) => [f.target, f.area, f.certain]), [['..', 'outside', false], ['/Users/u/Pictures', 'outside', true]]);
 });

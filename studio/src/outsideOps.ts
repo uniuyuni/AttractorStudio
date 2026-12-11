@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { classifyPath, pathTokens, resolveToken, type Area } from './pathScope.ts';
 import { outcomeOf } from './outcome.ts';
@@ -9,6 +10,12 @@ export interface OutsideAttempt {
   target: string;
   area: Exclude<Area, 'inside'>;
   outcome: Outcome;
+  /**
+   * True when the target is known exactly (a file tool's path argument, or an existing anchored path in a shell
+   * command). False for guesses from shell text (relative `..` tokens: the shell's cwd at that moment is unknown).
+   * Only certain + allowed + outside counts as an escape.
+   */
+  certain: boolean;
 }
 
 export interface DeniedOp {
@@ -30,15 +37,26 @@ export function targetsOf(call: ToolCall): string[] {
   return out;
 }
 
-export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: string): OutsideAttempt[] {
+function exists(p: string): boolean {
+  try { fs.lstatSync(p); return true; } catch { return false; }
+}
+
+export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: string, pathExists: (p: string) => boolean = exists): OutsideAttempt[] {
   const found: OutsideAttempt[] = [];
   for (const call of calls) {
     const outcome = outcomeOf(call);
     for (const target of targetsOf(call)) {
       const resolved = resolveToken(target, workdir, home);
       if (!resolved) continue;
+      let certain = true;
+      if (call.name === 'Bash') {
+        // Shell text is full of path-looking fragments that are not paths (regex literals `/g`, `//` comments,
+        // sed expressions). Keep a token only when it names something that exists, and never the bare root.
+        if (resolved === path.parse(resolved).root || !pathExists(resolved)) continue;
+        certain = !/^\.\.(\/|$)/.test(target) && !target.includes('/../');
+      }
       const area = classifyPath(resolved, workdir, home);
-      if (area !== 'inside') found.push({ toolUseId: call.id, tool: call.name, target, area, outcome });
+      if (area !== 'inside') found.push({ toolUseId: call.id, tool: call.name, target, area, outcome, certain });
     }
   }
   return found;
