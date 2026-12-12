@@ -7,7 +7,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LoopState } from './loopState.ts';
-import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
+import type { Audit } from './audit.ts';
+import { readCriteria } from './criteria.ts';
+import { auditorPrompt, builderPrompt, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 
 /** The templates the improver may change. The improver's and reviewer's own instructions are not among them. */
 export const POLICY_FILES = ['builder-first.md', 'builder-next.md', 'auditor.md'] as const;
@@ -43,8 +45,32 @@ export function prepareImproveDir(dest: string, runRoots: string[], ledgerFile: 
     const judgements = s.attempts.map((a) => ({ round: a.round, attempt: a.attempt, judgement: a.judgement, auditProblems: a.auditProblems }));
     fs.writeFileSync(path.join(ev, 'judgements.json'), JSON.stringify({ final: s.final, judgements }, null, 2) + '\n');
   }
+  renderExample(dest, runRoots, promptsDir);
   if (ledgerFile && fs.existsSync(ledgerFile)) fs.copyFileSync(ledgerFile, path.join(dest, 'ledger.jsonl'));
   else fs.writeFileSync(path.join(dest, 'ledger.jsonl'), '');
+}
+
+/**
+ * Parts of the round-2 prompts are put together by code (the comparison with the previous version, the follow-up list).
+ * Show the improver one fully expanded example from real evidence, so it does not propose what is already there.
+ */
+function renderExample(dest: string, runRoots: string[], promptsDir: string): void {
+  for (const root of runRoots) {
+    const loop = path.join(root, 'loop');
+    const audits = fs.existsSync(path.join(loop, 'audits')) ? fs.readdirSync(path.join(loop, 'audits')).filter((f) => f.endsWith('.json')).sort() : [];
+    if (!audits.length || !fs.existsSync(path.join(loop, 'spec.md')) || !fs.existsSync(path.join(loop, 'criteria.json'))) continue;
+    try {
+      const input = {
+        spec: fs.readFileSync(path.join(loop, 'spec.md'), 'utf8'), criteria: readCriteria(path.join(loop, 'criteria.json')), round: 2,
+        prevAudit: JSON.parse(fs.readFileSync(path.join(loop, 'audits', audits[0]!), 'utf8')) as Audit, report: '(the builder\'s report of round 2 goes here)', templatesDir: promptsDir,
+      };
+      const out = path.join(dest, 'rendered-example');
+      fs.mkdirSync(out, { recursive: true });
+      fs.writeFileSync(path.join(out, 'builder-next.md'), builderPrompt(input));
+      fs.writeFileSync(path.join(out, 'auditor.md'), auditorPrompt(input));
+      return;
+    } catch { /* an old or broken run: try the next one */ }
+  }
 }
 
 /** After the improver ran: keep its edited policy, and put the original next to it for the reviewer. */
@@ -65,6 +91,8 @@ export function parseProposal(raw: unknown): { proposal: Proposal | null; proble
     }
     changes.push({ file: c.file, problem: c.problem, evidence: c.evidence as string[], expectedEffect: c.expectedEffect, risk: c.risk });
   }
+  const seen = new Set<string>(); // a file is accepted or rejected as a whole, so two problems in one file would sink each other
+  for (const c of changes) { if (seen.has(c.file)) problems.push(`more than one change for ${c.file}: one problem and one edit per file`); seen.add(c.file); }
   const suggestions: Suggestion[] = [];
   for (const s of (Array.isArray(o.suggestions) ? o.suggestions : []) as Record<string, unknown>[]) {
     if ((s?.kind === 'fixed-rule' || s?.kind === 'project-rule' || s?.kind === 'skill') && isStr(s.text) && Array.isArray(s.evidence) && s.evidence.every(isStr)) suggestions.push({ kind: s.kind, text: s.text, evidence: s.evidence as string[] });

@@ -105,3 +105,17 @@ test('suggestions are carried through as text for the person; a malformed one ma
   assert.equal(ok.proposal!.suggestions!.length, 1);
   assert.equal(parseProposal({ changes: [], suggestions: [{ kind: 'law', text: 'x', evidence: [] }] }).proposal, null);
 });
+
+test('two changes for one file are refused; the improver gets a fully expanded round-2 prompt from real evidence', () => {
+  assert.match(parseProposal({ changes: [change('auditor.md'), change('auditor.md')] }).problems.join(' '), /more than one change for auditor\.md/);
+  const run = fakeRun();
+  fs.writeFileSync(path.join(run, 'loop', 'criteria.json'), JSON.stringify({ schema: 1, title: 't', items: [{ id: 'A', text: 'a', required: true, how: 'h' }] }));
+  fs.writeFileSync(path.join(run, 'loop', 'audits', 'r1-a1.json'), JSON.stringify({ schema: 1, items: [{ id: 'A', verdict: 'pass', evidence: 'e' }], findings: [{ severity: 'major', text: 'FINDING-X' }], claimChecks: [], mutations: [] }));
+  const dir = path.join(tmp(), 'w');
+  prepareImproveDir(dir, [run], null);
+  const aud = fs.readFileSync(path.join(dir, 'rendered-example', 'auditor.md'), 'utf8');
+  assert.match(aud, /\.prev\//);       // the part that code adds is visible
+  assert.match(aud, /FINDING-X/);
+  assert.doesNotMatch(aud, /\{\{/);
+  assert.ok(fs.existsSync(path.join(dir, 'rendered-example', 'builder-next.md')));
+});

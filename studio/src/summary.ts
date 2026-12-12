@@ -57,7 +57,7 @@ export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit 
   return {
     schema: 1, runId: s.runId,
     outcome: f?.kind === 'done' ? 'done' : 'aborted', reason: f?.reason ?? 'unfinished', detail: f?.detail ?? 'the loop has not finished',
-    totals: { costUsd: round2(s.costUsd), costNote: basis.includes('list') ? 'includes list-price equivalents (subscription), not money charged' : 'as reported by the CLI', elapsedMs: s.elapsedMs, rounds: new Set(s.attempts.map((a) => a.round)).size },
+    totals: { costUsd: round2(s.costUsd), costNote: [s.config.build.auth, s.config.audit.auth].includes('subscription') ? 'includes list-price equivalents for subscription runs, not money charged' : basis.includes('list') ? 'API-key runs: list-price figures reported by the CLI; the bill is on the API account' : 'as reported by the CLI', elapsedMs: s.elapsedMs, rounds: new Set(s.attempts.map((a) => a.round)).size },
     trajectory, remaining,
     findings: (lastAudit?.findings ?? []).map((x) => ({ ...x })),
     mutations: { newCount: count(false), newDetected: count(false, true), knownCount: count(true), knownDetected: count(true, true) },

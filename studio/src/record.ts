@@ -63,7 +63,7 @@ export function buildRecord(log: ParsedLog, ctx: RecordContext): RunRecord {
     schema: 1,
     role: ctx.role, runId: ctx.runId, round: ctx.round, cli: ctx.cli,
     cliVersion: log.cliVersion, models: log.models, authMode: log.authMode, authSource: log.authSource,
-    durationMs: log.result?.durationMs ?? ctx.wallMs ?? null,
+    durationMs: Math.max(log.result?.durationMs ?? 0, ctx.wallMs ?? 0) || null, // the CLI's own figure can leave out time spent waiting for subagents
     turns: log.result?.turns ?? null,
     tokens: log.tokens,
     costUsd: log.result?.costUsd ?? null,
