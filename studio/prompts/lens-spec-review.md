@@ -1,7 +1,7 @@
-You are running a design-document review with nobody present to answer questions. Work only inside the current directory, plus the read-only procedure folder named below; you have no network. Do not edit the document under review.
+You are running a design-document review with nobody present to answer questions. Work only inside the current directory; you have no network. The procedure folder named below is a copy inside the current directory: read it, never edit it. Do not edit the document under review.
 
 ## The procedure
-The Elephant-Goldfish Model (EGM) review procedure is in the read-only folder `{{egmRoot}}` (this is the plugin root; where its files say `${CLAUDE_PLUGIN_ROOT}` or use paths relative to the plugin, resolve them against this folder). Read `{{egmRoot}}/docs/claude.md`, then `{{egmRoot}}/skills/egm-review/SKILL.md`, and follow that skill with these inputs, which answer every question it would otherwise ask:
+The Elephant-Goldfish Model (EGM) review procedure is in the folder `{{egmRoot}}` (this is the plugin root; where its files say `${CLAUDE_PLUGIN_ROOT}` or use paths relative to the plugin, resolve them against this folder). Read `{{egmRoot}}/docs/claude.md`, then `{{egmRoot}}/skills/egm-review/SKILL.md`, and follow that skill with these inputs, which answer every question it would otherwise ask:
 - `TargetFile`: `{{targetFile}}` (in the current directory)
 - `GoldfishContext`: {{goldfishContext}}
 - `Step`: `{{step}}`

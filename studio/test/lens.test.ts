@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { planLens, skillBody, VENDOR_DIR } from '../src/lens.ts';
+import os from 'node:os';
+import { EGM_STAGED, planLens, skillBody, stageLens, VENDOR_DIR } from '../src/lens.ts';
 
 test('vendored procedures are present with their licences and a source note', () => {
   for (const f of ['README.md', 'ponytail/LICENSE', 'ponytail/skills/ponytail-review/SKILL.md', 'egm/LICENSE', 'egm/skills/egm-review/SKILL.md', 'egm/docs/claude.md', 'egm/resources/execution_instructions.md', 'egm/agents/comprehension.md']) {
@@ -23,10 +24,15 @@ test('code-review lens: fixed rules, the vendored procedure as a skill, no extra
   assert.doesNotMatch(p.prompt, /\{\{/);
 });
 
-test('spec-review lens: answers the procedure\'s questions up front and asks for the plugin folder read-only', () => {
-  const p = planLens('spec-review', { target: 'spec.md', context: ['criteria.json'] });
-  assert.equal(p.extraReadable.length, 1);
-  assert.ok(p.extraReadable[0]!.endsWith(path.join('vendor', 'egm')));
+test('spec-review lens: answers the procedure\'s questions up front and stages the procedure inside the workdir', () => {
+  const wd = fs.mkdtempSync(path.join(os.tmpdir(), 'lens-'));
+  const p = planLens('spec-review', { target: 'spec.md', context: ['criteria.json'], workdir: wd });
+  assert.deepEqual(p.extraReadable, []); // subagents read only inside the workdir, so nothing outside is needed
+  assert.equal(p.stage.length, 1);
+  assert.equal(p.stage[0]!.to, path.join(wd, EGM_STAGED));
+  stageLens(p);
+  assert.ok(fs.existsSync(path.join(wd, EGM_STAGED, 'agents', 'zoom_out.md')));
+  assert.ok(p.prompt.includes(path.join(wd, EGM_STAGED)));
   assert.match(p.prompt, /`TargetFile`: `spec\.md`/);
   assert.match(p.prompt, /`criteria\.json`/);
   assert.match(p.prompt, /`Step`: `feature_spec`/);

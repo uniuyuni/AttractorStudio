@@ -21,6 +21,15 @@ export interface LensPlan {
   extraReadable: string[];
   /** File (relative to the workdir) where the lens is told to leave its report, if any. */
   reportFile: string | null;
+  /** Folders to copy into the scratch workdir before the run (subagents can only read inside the workdir). */
+  stage: { from: string; to: string }[];
+}
+
+/** Name of the procedure folder inside the scratch workdir. */
+export const EGM_STAGED = '.egm';
+
+export function stageLens(plan: LensPlan): void {
+  for (const s of plan.stage) { fs.rmSync(s.to, { recursive: true, force: true }); fs.cpSync(s.from, s.to, { recursive: true }); }
 }
 
 export interface LensOptions {
@@ -30,6 +39,8 @@ export interface LensOptions {
   context?: string[];
   /** EGM step preset; `feature_spec` reviews a document that has no implementation plan. */
   step?: string;
+  /** Scratch workdir (absolute); the EGM procedure is staged inside it. */
+  workdir?: string;
   specFile?: string;
   vendorDir?: string;
   promptsDir?: string;
@@ -49,12 +60,13 @@ export function planLens(name: LensName, o: LensOptions = {}): LensPlan {
     const skill: Skill = { name: 'ponytail-review', text: skillBody(fs.readFileSync(path.join(vendor, 'ponytail', 'skills', 'ponytail-review', 'SKILL.md'), 'utf8')) };
     const reportFile = 'code-review-report.md';
     const body = renderTemplate(tpl('lens-code-review.md'), { specFile: o.specFile ?? 'spec.md', reportFile });
-    return { role: 'lens-code-review', prompt: frame(body, { fixed, projectRules: null, skills: [skill] }), extraReadable: [], reportFile };
+    return { role: 'lens-code-review', prompt: frame(body, { fixed, projectRules: null, skills: [skill] }), extraReadable: [], reportFile, stage: [] };
   }
-  const egmRoot = fs.realpathSync(path.join(vendor, 'egm'));
+  const egmSource = fs.realpathSync(path.join(vendor, 'egm'));
+  const egmRoot = path.join(o.workdir ?? '.', EGM_STAGED);
   const ctx = o.context?.length ? o.context.map((c) => `\`${c}\``).join(', ') : 'no additional context';
   const body = renderTemplate(tpl('lens-spec-review.md'), {
     egmRoot, targetFile: o.target ?? 'spec.md', goldfishContext: ctx, step: o.step ?? 'feature_spec', reportDir: 'egm-review',
   });
-  return { role: 'lens-spec-review', prompt: frame(body, { fixed, projectRules: null, skills: [] }), extraReadable: [egmRoot], reportFile: null };
+  return { role: 'lens-spec-review', prompt: frame(body, { fixed, projectRules: null, skills: [] }), extraReadable: [], reportFile: null, stage: [{ from: egmSource, to: egmRoot }] };
 }

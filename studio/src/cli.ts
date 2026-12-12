@@ -12,7 +12,7 @@ import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { loadRoles } from './roles.ts';
 import { frame, loadFixedRules, loadSkill } from './context.ts';
-import { LENSES, planLens, type LensName } from './lens.ts';
+import { LENSES, planLens, stageLens, type LensName } from './lens.ts';
 import { applyAccepted, checkPolicyEdits, decide, MAX_CHANGES, parseProposal, parseReview, POLICY_FILES, prepareImproveDir, stageForReview, writeResult } from './improve.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
@@ -151,7 +151,8 @@ async function main(): Promise<number> {
     const out = path.resolve(need(v.out, 'out'));
     const workdir = path.resolve(need(v.workdir, 'workdir'));
     const roles = loadRoles(v.roles);
-    const plan = planLens(name, { target: v.target, context: v.context, step: v.step });
+    const plan = planLens(name, { target: v.target, context: v.context, step: v.step, workdir });
+    stageLens(plan);
     fs.mkdirSync(out, { recursive: true });
     const promptFile = path.join(out, plan.role + '.prompt.txt'); fs.writeFileSync(promptFile, plan.prompt);
     const res = await runRole({
