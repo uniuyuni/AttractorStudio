@@ -25,7 +25,7 @@ export interface Summary {
 
 export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit | null): Summary {
   const f = s.final;
-  const runs = s.attempts.flatMap((a) => a.runs);
+  const runs = [...(s.lensRuns ?? []), ...s.attempts.flatMap((a) => a.runs)];
   const trajectory = s.attempts.filter((a) => a.judgement).map((a) => ({
     round: a.round, attempt: a.attempt, state: a.judgement!.state, action: a.judgement!.action,
     passCount: a.judgement!.passCount, dropped: a.judgement!.dropped, reason: a.judgement!.reason,

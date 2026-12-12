@@ -18,11 +18,15 @@ export interface LoopConfig {
   allowRead?: string[];
   /** Commands every preflight must see working inside the confinement. */
   requireCmds?: string[];
+  /** Extra reviews with vendored procedures: the specification before round 1, the code beside every audit. Advisory only. */
+  lenses?: { specReview?: boolean; codeReview?: boolean };
 }
 
 /** What one finished role run cost, copied from its record. */
+export type RoleName = 'build' | 'audit' | 'lens-spec-review' | 'lens-code-review';
+
 export interface RunSummary {
-  role: 'build' | 'audit';
+  role: RoleName;
   round: number;
   attempt: number;
   /** Path of the NN-role.record.json inside the run folder. */
@@ -58,6 +62,8 @@ export interface Attempt {
   auditProblems: string[];
   /** Stored copy of the builder's report, relative to the run folder. */
   reportFile: string | null;
+  /** Stored copy of the code-review lens report, relative to the run folder (only when that lens is on). */
+  codeReviewFile?: string | null;
   judgement: Judgement | null;
   runs: RunSummary[];
 }
@@ -66,6 +72,8 @@ export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'a
 export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
 
 export interface LoopState {
+  /** Lens runs that belong to no round (the specification review). */
+  lensRuns?: RunSummary[];
   schema: 1;
   runId: string;
   createdAt: string;

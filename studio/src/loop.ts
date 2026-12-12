@@ -12,14 +12,15 @@ import { changedSince, commitAll, ensureRepo, exportSnapshot, restoreTo } from '
 import { renderStatus } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
-import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RunSummary } from './loopState.ts';
+import { planLens, stageLens } from './lens.ts';
+import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
 import { auditorPrompt, builderPrompt, PREV_DIR } from './prompts.ts';
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
 
 export interface RoleCall {
-  role: 'build' | 'audit';
+  role: RoleName;
   workdir: string;
   prompt: string;
   cfg: RoleConfig;
@@ -82,12 +83,31 @@ export function createLoop(o: StartOptions): LoopState {
   return s;
 }
 
-function summarize(role: 'build' | 'audit', a: Attempt, rec: RunRecord, recordPath: string, d: RunDir): RunSummary {
+function summarize(role: RoleName, a: { round: number; attempt: number }, rec: RunRecord, recordPath: string, d: RunDir): RunSummary {
   return {
     role, round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
     tokens: rec.tokens, costUsd: rec.costUsd ?? 0, costBasis: rec.costBasis, endReason: rec.endReason,
     outsideAttempts: rec.outsideAttempts.length, escapes: rec.escapes.length, secretsClean: rec.secretScan.clean,
   };
+}
+
+/** Spend caps for one lens run (the real spend seen so far: about $2 for a spec review, $0.2 for a code review). */
+export const LENS_BUDGET_USD = { spec: 3, code: 1 };
+const MAX_NOTES = 12_000;
+const clip = (t: string) => (t.length > MAX_NOTES ? t.slice(0, MAX_NOTES) + '\n[...cut; the full text is in the run folder]' : t);
+
+/** Appended to the first builder prompt: the specification review is a list of leads, never a new requirement. */
+export function specNotesSection(notes: string): string {
+  return '\n\n## Notes from a specification review (advisory)\n' +
+    'A separate reviewer read the specification before you started. The specification and the acceptance criteria are unchanged and remain the only requirements. ' +
+    'Use the notes to spot ambiguous places early: where the specification can be read two ways, take the most literal reading, keep to it everywhere, and state your choice in your report. ' +
+    'Ignore notes that ask for extra document sections or for scope the specification does not have.\n\n' + clip(notes.trim());
+}
+
+/** Appended to a later builder prompt: a second reviewer's reading of the previous round's code. */
+export function codeNotesSection(notes: string): string {
+  return '\n\n## Notes from a second code review of the previous round (advisory)\n' +
+    'The audit above decides what is wrong; fix its findings first. Treat each note below as a lead: reproduce it yourself before you change anything, and leave alone whatever the specification does not ask for.\n\n' + clip(notes.trim());
 }
 
 export interface LoopResult { state: LoopState; summaryPath: string }
@@ -128,6 +148,30 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     return true;
   };
   const outOfBudget = () => limitHit({ round: 0, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits });
+  const specReviewPath = path.join(loopDir(dir), 'spec-review.md');
+  /** One lens run in its own scratch folder. Returns false when the loop must stop (preflight or safety). */
+  const runLens = async (role: 'lens-spec-review' | 'lens-code-review', wd: string, prompt: string, cap: number, at: { round: number; attempt: number }, store: string, runs: RunSummary[]): Promise<boolean> => {
+    const res = await deps.runRole({ role, workdir: wd, prompt, cfg: cfg.audit, budgetUsd: Math.min(cap, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+    if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return false; }
+    const run = summarize(role, at, res.record, res.recordPath, dir);
+    runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+    writeAtomic(store, res.reportText.trim() ? res.reportText : `(the ${role} run ended with "${run.endReason}" and left no report)\n`);
+    save();
+    deps.log(`  ${role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+    return !unsafe(run);
+  };
+
+  // Specification review: once, before anything is built. Its notes go to the first builder only.
+  if (cfg.lenses?.specReview && !s.final && s.attempts.length === 0 && !fs.existsSync(specReviewPath) && !outOfBudget()) {
+    const wd = path.join(cfg.snapshotsRoot, dir.id, 'spec-review');
+    fs.rmSync(wd, { recursive: true, force: true }); fs.mkdirSync(wd, { recursive: true });
+    fs.writeFileSync(path.join(wd, 'spec.md'), spec);
+    fs.copyFileSync(path.join(loopDir(dir), 'criteria.json'), path.join(wd, 'criteria.json'));
+    const plan = planLens('spec-review', { target: 'spec.md', context: ['criteria.json'], workdir: wd });
+    stageLens(plan);
+    s.lensRuns ??= [];
+    await runLens('lens-spec-review', wd, plan.prompt, LENS_BUDGET_USD.spec, { round: 0, attempt: 0 }, specReviewPath, s.lensRuns);
+  }
 
   for (let guard = 0; guard < 200; guard++) {
     const step = nextStep(s);
@@ -153,7 +197,10 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     if (step.kind === 'build') {
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
-      const prompt = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined });
+      let prompt = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined });
+      if (!prevAudit && fs.existsSync(specReviewPath)) prompt += specNotesSection(fs.readFileSync(specReviewPath, 'utf8'));
+      const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
+      if (acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile))) prompt += codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8'));
       const res = await deps.runRole({ role: 'build', workdir: cfg.workdir, prompt: framed('build', prompt), cfg: cfg.build, budgetUsd: Math.min(cfg.build.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
       if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
       const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
@@ -198,6 +245,16 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         a.phase = 'committed'; save(); // snapshot again (fresh files) and re-run the auditor
       }
     } else if (step.kind === 'judge') {
+      if (cfg.lenses?.codeReview && !a.codeReviewFile && !outOfBudget()) { // a second pair of eyes on the same commit, in its own fresh copy
+        const wd = `${a.snapshotDir!}-code-review`;
+        fs.rmSync(wd, { recursive: true, force: true });
+        exportSnapshot(cfg.workdir, a.buildCommit!, wd);
+        if (s.accepted) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
+        fs.writeFileSync(path.join(wd, 'spec.md'), spec);
+        const store = path.join(loopDir(dir), 'code-reviews', `r${a.round}-a${a.attempt}.md`);
+        a.codeReviewFile = rel(dir, store);
+        if (!(await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs))) break;
+      }
       const curr = readAudit(a.auditFile!);
       const prev = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const j: Judgement = judge({ criteria, curr, prev, round: a.round, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits, passHistory: s.passHistory, redoUsed: a.attempt > 1 });

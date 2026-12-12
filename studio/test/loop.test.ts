@@ -195,3 +195,38 @@ test('an unrefused outside operation stops the loop and is flagged in the summar
   assert.deepEqual(sum.outsideAttempts, { runs: 1, attempts: 1, escapes: 1 });
   assert.ok(sum.attention.some((a: string) => /NOT refused/.test(a)));
 });
+
+test('lenses: spec review runs once before round 1, code review beside each audit; notes reach the builder as advice', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.lenses = { specReview: true, codeReview: true };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const inner = f.deps.runRole;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'lens-spec-review') {
+      f.calls.push(c);
+      assert.ok(fs.existsSync(path.join(c.workdir, '.egm', 'skills', 'egm-review', 'SKILL.md')), 'procedure is staged inside the lens workdir');
+      assert.equal(fs.readFileSync(path.join(c.workdir, 'spec.md'), 'utf8'), 'SPEC BODY');
+      return { ...record(c, 0, 0.25), reportText: 'SPEC NOTE: anchors are ambiguous' } as RoleResult;
+    }
+    if (c.role === 'lens-code-review') {
+      f.calls.push(c);
+      assert.ok(!fs.existsSync(path.join(c.workdir, 'audit.json')), 'code review gets a fresh copy, not the auditor\'s folder');
+      assert.ok(fs.existsSync(path.join(c.workdir, 'spec.md')));
+      return { ...record(c, 0, 0.25), reportText: 'CODE NOTE: check invalid bytes' } as RoleResult;
+    }
+    return inner(c);
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['lens-spec-review', 'build', 'audit', 'lens-code-review', 'build', 'audit', 'lens-code-review']);
+  const [b1, b2] = builds(f);
+  assert.match(b1!.prompt, /SPEC NOTE: anchors are ambiguous/);
+  assert.match(b1!.prompt, /remain the only requirements/);
+  assert.doesNotMatch(b2!.prompt, /SPEC NOTE/);
+  assert.match(b2!.prompt, /CODE NOTE: check invalid bytes/);
+  assert.equal(state.costUsd, 4 * 0.5 + 3 * 0.25);
+  assert.equal(state.lensRuns?.length, 1);
+  const again = await runLoop(f.dir, f.deps); // a finished run does not review again
+  assert.equal(again.state.costUsd, state.costUsd);
+  for (const c of f.calls.filter((x) => x.role === 'audit')) assert.doesNotMatch(c.prompt, /SPEC NOTE|CODE NOTE/); // the auditor stays independent
+});

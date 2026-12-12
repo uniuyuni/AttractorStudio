@@ -25,6 +25,7 @@ const USAGE = `usage:
   studio loop --workdir DIR --spec F --criteria F --model M [--build-model M] [--audit-model M]
               [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
               [--total-min N] [--runs-root DIR] [--id ID] [--ledger F] [--roles F] [--rules F]
+              [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               (an existing --id resumes that run; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
@@ -42,6 +43,7 @@ const USAGE = `usage:
 const OPTIONS = {
   cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
   ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' },
+  'spec-review': { type: 'boolean' }, 'code-review': { type: 'boolean' },
   lens: { type: 'string' }, target: { type: 'string' }, context: { type: 'string', multiple: true }, step: { type: 'string' }, run: { type: 'string', multiple: true },
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
@@ -137,6 +139,7 @@ async function main(): Promise<number> {
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
           build: role(v['build-model'], v['build-auth'], roles.build), audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,
           allowRead: common.extraReadable, requireCmds: common.requireCmds,
+          lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
         },
       });
     }
