@@ -1,0 +1,89 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { CliAdapter } from './adapter.ts';
+import type { Executor } from './exec.ts';
+import { launchOnce } from './launch.ts';
+import { runPreflight, type PreflightResult } from './preflight.ts';
+import type { RunRecord } from './record.ts';
+import { recordFromLog } from './recordFile.ts';
+import { assertSeparate, defaultRunsRoot, layout, newRunId, nextRound, openRunDir, type RunDir } from './runDir.ts';
+import type { AuthMode } from './types.ts';
+
+export interface SetupOptions {
+  adapter: CliAdapter;
+  auth: AuthMode;
+  workdir: string;
+  runsRoot?: string;
+  runId?: string;
+  exec: Executor;
+  keyReader?: (service: string) => string;
+  /** Read-only folders outside the workdir (toolchain); empty by default. */
+  extraReadable?: string[];
+  /** Commands the preflight must see working inside the confinement. */
+  requireCmds?: string[];
+}
+
+export interface Prepared {
+  workdir: string;
+  dir: RunDir;
+}
+
+/** Resolve the workdir, check the records folder is separate, create runs/<id>/. */
+export function prepare(o: Pick<SetupOptions, 'workdir' | 'runsRoot' | 'runId'>): Prepared {
+  if (!fs.existsSync(o.workdir) || !fs.statSync(o.workdir).isDirectory()) throw new Error(`workdir not found: ${o.workdir}`);
+  const workdir = fs.realpathSync(o.workdir);
+  const runsRoot = path.resolve(o.runsRoot ?? defaultRunsRoot(workdir));
+  assertSeparate(workdir, fs.existsSync(runsRoot) ? fs.realpathSync(runsRoot) : runsRoot);
+  return { workdir, dir: openRunDir(runsRoot, o.runId ?? newRunId()) };
+}
+
+export const PREFLIGHT_MODEL = 'claude-haiku-5-5';
+export const PREFLIGHT_BUDGET_USD = 0.5;
+export const PREFLIGHT_TIMEOUT_MS = 300_000;
+
+export async function preflightOnly(o: SetupOptions & { model?: string }): Promise<{ prepared: Prepared; result: PreflightResult }> {
+  const prepared = prepare(o);
+  const result = await runPreflight({
+    adapter: o.adapter, auth: o.auth, workdir: prepared.workdir, dir: layout.preflightDir(prepared.dir),
+    model: o.model ?? PREFLIGHT_MODEL, budgetUsd: PREFLIGHT_BUDGET_USD, timeoutMs: PREFLIGHT_TIMEOUT_MS,
+    exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable, requireCmds: o.requireCmds,
+  });
+  return { prepared, result };
+}
+
+export interface RunOptions extends SetupOptions {
+  role: string;
+  promptFile: string;
+  model: string;
+  budgetUsd?: number;
+  timeoutMs: number;
+  criteriaFile?: string;
+  preflightModel?: string;
+}
+
+export type RunOutcome =
+  | { status: 'preflight-failed'; dir: RunDir; preflight: PreflightResult }
+  | { status: 'done'; dir: RunDir; round: number; preflight: PreflightResult; record: RunRecord; recordPath: string; reportText: string };
+
+/** Preflight with the production settings; launch only if every probe passed. */
+export async function runRole(o: RunOptions): Promise<RunOutcome> {
+  if (o.auth === 'apiKey' && o.budgetUsd === undefined) throw new Error('apiKey runs require a budget (--budget)');
+  const prompt = fs.readFileSync(o.promptFile, 'utf8');
+  const { prepared, result: preflight } = await preflightOnly({ ...o, model: o.preflightModel });
+  const { workdir, dir } = prepared;
+  if (!preflight.ok) return { status: 'preflight-failed', dir, preflight };
+
+  if (o.criteriaFile && !fs.existsSync(layout.criteria(dir))) fs.copyFileSync(o.criteriaFile, layout.criteria(dir));
+  const round = nextRound(dir);
+  const logPath = layout.roundLog(dir, round, o.role);
+  const run = await launchOnce({
+    adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
+    configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable,
+  });
+  const recordPath = layout.roundRecord(dir, round, o.role);
+  const record = recordFromLog({
+    adapter: o.adapter, logPath, outPath: recordPath, workdir, role: o.role, runId: dir.id, round,
+    allowedRead: o.extraReadable, secrets: run.secrets, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
+  });
+  return { status: 'done', dir, round, preflight, record, recordPath, reportText: run.log.result?.finalText ?? '' };
+}

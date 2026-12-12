@@ -1,0 +1,166 @@
+import type { CliAdapter } from '../adapter.ts';
+import type { AuthMode, CommandSpec, ConfinementFiles, ConfinementSpec, LaunchRequest, ParsedLog, ToolCall } from '../types.ts';
+
+/** Tools that reach outside the workdir by nature; always off. */
+const DISALLOWED_TOOLS = [
+  'WebFetch', 'WebSearch', 'Artifact', 'ArtifactComments', 'ArtifactData', 'DesignSync',
+  'RemoteTrigger', 'PushNotification', 'CronCreate', 'CronDelete', 'CronList', 'SendMessage', 'ScheduleWakeup',
+];
+
+export const SETTINGS_FILE = 'settings.json';
+
+function abs(p: string): string {
+  return '//' + p.replace(/^\/+/, ''); // permission-rule syntax: "//" = absolute path
+}
+
+/** The sandbox + permission settings. Same for every role; only the workdir differs. */
+export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
+  const readable = [spec.workdir, ...spec.extraWritable, ...(spec.extraReadable ?? [])];
+  return {
+    permissions: {
+      blockReadsOutsideWorkingDirectories: true,
+      // Shell commands may run freely *inside* the OS sandbox (heredocs etc. otherwise ask for approval and are
+      // auto-refused). The sandbox, not this rule, is the boundary; the unsandboxed retry stays refused.
+      deny: ['WebFetch', 'WebSearch', 'Bash(dangerouslyDisableSandbox:true)'],
+      defaultMode: 'acceptEdits',
+      allow: ['Bash(*)', `Edit(${abs(spec.workdir)}/**)`, `Read(${abs(spec.workdir)}/**)`],
+    },
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: true,
+      filesystem: { denyRead: ['/Users/', '/Volumes/'], allowRead: readable, allowWrite: spec.extraWritable },
+      network: { allowedDomains: [], strictAllowlist: true },
+    },
+    env: { GIT_CONFIG_GLOBAL: '/dev/null', ...spec.env },
+  };
+}
+
+export function buildClaudeCommand(req: LaunchRequest): CommandSpec {
+  const args = [
+    '-p', req.prompt,
+    '--model', req.model,
+    '--output-format', 'stream-json', '--verbose',
+    ...(req.budgetUsd !== undefined ? claudeAdapter.budgetArgs(req.budgetUsd) : []),
+    '--settings', req.settingsPath,
+    '--setting-sources', '',
+    '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+    '--disable-slash-commands',
+    '--permission-mode', 'acceptEdits', '--permission-prompts', 'none',
+    '--disallowedTools', ...DISALLOWED_TOOLS,
+  ];
+  return {
+    bin: 'claude',
+    args,
+    env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+    cwd: req.workdir,
+  };
+}
+
+function authModeOf(apiKeySource: unknown): AuthMode | null {
+  if (typeof apiKeySource !== 'string') return null;
+  return apiKeySource.includes('API_KEY') ? 'apiKey' : 'subscription';
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('\n');
+  return '';
+}
+
+const MAX_RESULT_TEXT = 2000;
+const MAX_FINAL_TEXT = 20000;
+const num = (v: unknown): number => (typeof v === 'number' ? v : 0);
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' ? v : null);
+const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+
+/** Parse Claude Code `--output-format stream-json` text. Tolerates truncated logs. */
+export function parseClaudeLog(text: string): ParsedLog {
+  const log: ParsedLog = {
+    cliVersion: null, authSource: null, authMode: null, models: [], cwd: null,
+    toolCalls: [], result: null, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, badLines: 0,
+  };
+  const calls = new Map<string, ToolCall>();
+  const perMessageUsage = new Map<string, Record<string, unknown>>();
+  const models = new Set<string>();
+  let resultRaw: Record<string, any> | null = null;
+
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let ev: any;
+    try { ev = JSON.parse(line); } catch { log.badLines++; continue; }
+
+    if (ev.type === 'system' && ev.subtype === 'init') {
+      log.cliVersion = strOrNull(ev.claude_code_version);
+      log.authSource = strOrNull(ev.apiKeySource);
+      log.authMode = authModeOf(ev.apiKeySource);
+      log.cwd = strOrNull(ev.cwd);
+      if (typeof ev.model === 'string') models.add(ev.model);
+    } else if (ev.type === 'system' && ev.subtype === 'permission_denied') {
+      const c = calls.get(ev.tool_use_id);
+      if (c) { c.permissionDenied = true; c.resultText ||= String(ev.message ?? '').slice(0, MAX_RESULT_TEXT); }
+    } else if (ev.type === 'assistant') {
+      const m = ev.message ?? {};
+      if (typeof m.model === 'string') models.add(m.model);
+      if (typeof m.id === 'string' && m.usage) perMessageUsage.set(m.id, m.usage);
+      for (const c of m.content ?? []) {
+        if (c?.type === 'tool_use') {
+          calls.set(c.id, { id: c.id, name: c.name, input: c.input ?? {}, resultText: '', permissionDenied: false });
+        }
+      }
+    } else if (ev.type === 'user') {
+      const content = ev.message?.content;
+      if (!Array.isArray(content)) continue;
+      for (const c of content) {
+        if (c?.type !== 'tool_result') continue;
+        const call = calls.get(c.tool_use_id);
+        if (!call) continue;
+        call.isError = c.is_error === true;
+        call.resultText = textOf(c.content).slice(0, MAX_RESULT_TEXT);
+      }
+    } else if (ev.type === 'result') {
+      resultRaw = ev;
+    }
+  }
+
+  log.toolCalls = [...calls.values()];
+  if (resultRaw) {
+    const r = resultRaw;
+    for (const name of Object.keys(r.modelUsage ?? {})) models.add(name);
+    const u = r.usage ?? {};
+    log.tokens = { input: num(u.input_tokens), output: num(u.output_tokens), cacheRead: num(u.cache_read_input_tokens), cacheCreation: num(u.cache_creation_input_tokens) };
+    const basis = Object.values<any>(r.modelUsage ?? {})[0]?.costBasis;
+    log.result = {
+      durationMs: numOrNull(r.duration_ms), durationApiMs: numOrNull(r.duration_api_ms), turns: numOrNull(r.num_turns),
+      costUsd: numOrNull(r.total_cost_usd), costBasis: strOrNull(basis), isError: r.is_error === true,
+      subtype: strOrNull(r.subtype), stopReason: strOrNull(r.stop_reason), terminalReason: strOrNull(r.terminal_reason),
+      finalText: typeof r.result === 'string' ? r.result.slice(0, MAX_FINAL_TEXT) : null,
+    };
+  } else {
+    // Killed before the result line: approximate from per-message usage.
+    for (const u of perMessageUsage.values()) {
+      log.tokens.input += num(u.input_tokens);
+      log.tokens.output += num(u.output_tokens);
+      log.tokens.cacheRead += num(u.cache_read_input_tokens);
+      log.tokens.cacheCreation += num(u.cache_creation_input_tokens);
+    }
+  }
+  log.models = [...models];
+  return log;
+}
+
+export const claudeAdapter: CliAdapter = {
+  id: 'claude',
+  apiKeyEnvVar: 'ANTHROPIC_API_KEY',
+  keychainService: 'anthropic-api-key',
+  buildCommand: buildClaudeCommand,
+  buildConfinement(spec): ConfinementFiles {
+    return {
+      files: { [SETTINGS_FILE]: JSON.stringify(buildSettings(spec), null, 2) + '\n' },
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+    };
+  },
+  budgetArgs: (usd) => ['--max-budget-usd', String(usd)],
+  parseLog: parseClaudeLog,
+};

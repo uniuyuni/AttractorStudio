@@ -1,0 +1,17 @@
+{
+  "name": "attractor-studio-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thin facilitator that launches a real AI-CLI inside a confinement, and records what happened.",
+  "scripts": {
+    "test": "node --test test/",
+    "typecheck": "tsc -p tsconfig.json",
+    "studio": "node src/cli.ts"
+  },
+  "engines": { "node": ">=24" },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}

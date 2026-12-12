@@ -1,0 +1,232 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import type { Verdict } from '../src/audit.ts';
+import { DEFAULT_LIMITS, type Limits } from '../src/judge.ts';
+import { createLoop, loadState, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
+import type { RunRecord } from '../src/record.ts';
+import { openRunDir } from '../src/runDir.ts';
+import { audit } from './auditkit.ts';
+
+type V = Partial<Record<'A' | 'B' | 'C', Verdict>>;
+/** What the fake auditor writes, in call order: verdicts, or 'bad' (an audit that fails validation). */
+type AuditStep = V | 'bad';
+
+const CRIT = { schema: 1, title: 't', items: [
+  { id: 'A', text: 'a', required: true, how: 'h' }, { id: 'B', text: 'b', required: true, how: 'h' }, { id: 'C', text: 'c', required: false, how: 'h' },
+] };
+
+function record(c: RoleCall, n: number, cost: number, extra: Partial<RunRecord> = {}): RoleResult {
+  const rec: RunRecord = {
+    schema: 1, role: c.role, runId: 'rid', round: n, cli: 'fake', cliVersion: null, models: [], authMode: 'subscription', authSource: null,
+    durationMs: 1000, turns: 3, tokens: { input: 1, output: 2, cacheRead: 3, cacheCreation: 4 }, costUsd: cost, costBasis: 'list', endReason: 'completed',
+    isError: false, toolCalls: 1, outsideAttempts: [], escapes: [], deniedOps: [], secretScan: { workdir: [], log: [], clean: true }, parseWarnings: 0, allowedRead: [], ...extra,
+  };
+  return { status: 'done', record: rec, recordPath: `/rec/${n}-${c.role}.json`, reportText: c.role === 'build' ? `report ${n}` : '' };
+}
+
+interface Fx { dir: ReturnType<typeof openRunDir>; deps: LoopDeps; calls: RoleCall[]; workdir: string; }
+
+function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: number; preflightFailAt?: number; crashOnAuditCall?: number } = {}): Fx {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-loop-'));
+  const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
+  const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
+  fs.writeFileSync(path.join(root, 'spec.md'), 'SPEC BODY');
+  fs.writeFileSync(path.join(root, 'criteria.json'), JSON.stringify(CRIT));
+  createLoop({
+    dir, specFile: path.join(root, 'spec.md'), criteriaFile: path.join(root, 'criteria.json'), now: 't0',
+    config: {
+      workdir, snapshotsRoot: path.join(root, 'work-studio-snapshots'), limits: { ...DEFAULT_LIMITS, ...opts.limits }, roleTimeoutMs: 1000,
+      build: { model: 'b', auth: 'subscription' }, audit: { model: 'a', auth: 'subscription' }, cli: 'fake',
+    },
+  });
+  const calls: RoleCall[] = [];
+  let auditIdx = 0; let n = 0; let auditCalls = 0;
+  const deps: LoopDeps = {
+    now: () => 'tN', log: () => {},
+    async runRole(c) {
+      calls.push(c); n++;
+      if (opts.preflightFailAt === calls.length) return { status: 'preflight-failed', note: 'probe x failed' };
+      if (c.role === 'build') {
+        fs.writeFileSync(path.join(c.workdir, `built-${n}.txt`), c.prompt.length ? 'x' : '');
+        return record(c, n, opts.cost ?? 0.5);
+      }
+      auditCalls++;
+      if (opts.crashOnAuditCall === auditCalls) throw new Error('simulated crash');
+      assert.ok(!fs.existsSync(path.join(c.workdir, '.git')), 'auditor must not see git history');
+      assert.ok(path.relative(workdir, c.workdir).startsWith('..'), 'auditor workdir is not inside the build workdir');
+      const step = steps[auditIdx++] ?? {};
+      const a: any = step === 'bad' ? { ...audit({}), items: [] } : audit(step);
+      fs.writeFileSync(path.join(c.workdir, 'audit.json'), JSON.stringify(a));
+      return record(c, n, opts.cost ?? 0.5);
+    },
+  };
+  return { dir, deps, calls, workdir };
+}
+
+const builds = (f: Fx) => f.calls.filter((c) => c.role === 'build');
+const files = (f: Fx) => fs.readdirSync(f.workdir).filter((x) => x.startsWith('built-')).sort();
+
+test('done in one round', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.equal(state.attempts.length, 1);
+  assert.equal(state.costUsd, 1);
+  const sum = JSON.parse(fs.readFileSync(path.join(f.dir.root, 'summary.json'), 'utf8'));
+  assert.equal(sum.outcome, 'done');
+  const status = fs.readFileSync(path.join(f.workdir, 'STATUS.md'), 'utf8'); // hand-over note, in the work folder and the run folder
+  assert.match(status, /完了/);
+  assert.equal(status, fs.readFileSync(path.join(f.dir.root, 'STATUS.md'), 'utf8'));
+  assert.match(fs.readFileSync(path.join(f.dir.root, 'summary.md'), 'utf8'), /DONE: every required item passes/);
+  // the facilitator's own commits exist in the workdir
+  const log = execFileSync('git', ['log', '--format=%s'], { cwd: f.workdir }).toString();
+  assert.match(log, /round 1 attempt 1 \(builder\)/);
+});
+
+test('progress over two rounds: round 2 prompt carries the previous audit and the do-not-break rule', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }]);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.reason, 'done');
+  assert.deepEqual(state.attempts.map((a) => a.judgement?.state), ['progress', 'done']);
+  assert.equal(builds(f).length, 2);
+  assert.doesNotMatch(builds(f)[0]!.prompt, /Previous audit/);
+  assert.match(builds(f)[1]!.prompt, /Previous audit/);
+  assert.match(builds(f)[1]!.prompt, /Do NOT break any item that passed/);
+  assert.deepEqual(files(f).length, 2);
+});
+
+test('regression: the round is reverted, the dropped item is named, and the single redo can finish', async () => {
+  const f = setup([{ A: 'pass' }, { B: 'pass' } /* A dropped */, { A: 'pass', B: 'pass' }]);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.deepEqual(state.attempts.map((a) => `${a.round}.${a.attempt}:${a.judgement?.state}`), ['1.1:progress', '2.1:regression', '2.2:done']);
+  assert.equal(state.final?.kind, 'done');
+  const redo = builds(f)[2]!;
+  assert.match(redo.prompt, /REDO[\s\S]*\bA\b/);
+  // built-2 (the reverted attempt) is gone; the redo created its own file
+  assert.deepEqual(files(f), ['built-1.txt', 'built-5.txt']);
+});
+
+test('regression twice: aborted (not done), workdir back at the last accepted round', async () => {
+  const f = setup([{ A: 'pass' }, { B: 'pass' }, { B: 'pass' }]);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'aborted');
+  assert.equal(state.final?.reason, 'regression');
+  assert.equal(builds(f).length, 3);
+  assert.deepEqual(files(f), ['built-1.txt']);
+  const sum = JSON.parse(fs.readFileSync(path.join(f.dir.root, 'summary.json'), 'utf8'));
+  assert.equal(sum.outcome, 'aborted');
+  assert.match(fs.readFileSync(path.join(f.dir.root, 'summary.md'), 'utf8'), /ABORTED \(regression\): the work is NOT finished/);
+  assert.deepEqual(sum.remaining.map((r: any) => r.id), ['B', 'C']); // judged against the accepted audit
+});
+
+test('stalled: two rounds without a higher pass count', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass' }, { A: 'pass' }], { limits: { maxRounds: 9 } });
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.reason, 'stalled');
+  assert.equal(state.attempts.length, 3);
+  assert.deepEqual(state.attempts.map((a) => a.judgement?.state), ['progress', 'flat', 'stalled']);
+});
+
+test('limit: round cap, and cost cap checked before a role starts', async () => {
+  const r = setup([{ A: 'pass' }, { A: 'pass', C: 'pass' }, { A: 'pass', B: 'partial', C: 'pass' }], { limits: { maxRounds: 2 } });
+  const res = await runLoop(r.dir, r.deps);
+  assert.equal(res.state.final?.reason, 'limit');
+  assert.equal(res.state.attempts.length, 2);
+  assert.match(res.state.final!.detail, /round 2/);
+  // each run costs 6, cap 10: the build (6) is fine, the audit starts (6 < 10), then the next build must not start
+  const c = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }], { limits: { maxCostUsd: 10 }, cost: 6 });
+  const cr = await runLoop(c.dir, c.deps);
+  assert.equal(cr.state.final?.reason, 'limit');
+  assert.equal(c.calls.length, 2);
+  assert.deepEqual(c.calls.map((x) => x.budgetUsd), [10, 4]); // never more than what is left
+});
+
+test('unusable audit is redone once; two unusable audits abort', async () => {
+  const f = setup(['bad', { A: 'pass', B: 'pass' }]);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.equal(f.calls.filter((c) => c.role === 'audit').length, 2);
+  assert.equal(state.attempts[0]!.auditTries, 2);
+  const g = setup(['bad', 'bad']);
+  const gr = await runLoop(g.dir, g.deps);
+  assert.equal(gr.state.final?.reason, 'audit-invalid');
+  assert.equal(gr.state.final?.kind, 'aborted');
+  assert.match(gr.state.final!.detail, /missing/);
+});
+
+test('preflight failure aborts and leaves a summary; a finished run is not run again', async () => {
+  const f = setup([], { preflightFailAt: 1 });
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.reason, 'preflight-failed');
+  assert.equal(f.calls.length, 1);
+  assert.ok(fs.existsSync(path.join(f.dir.root, 'summary.json')));
+  await runLoop(f.dir, f.deps);
+  assert.equal(f.calls.length, 1);
+});
+
+test('resume after a crash continues from the saved step (the builder is not run again)', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }], { crashOnAuditCall: 1 });
+  await assert.rejects(runLoop(f.dir, f.deps), /simulated crash/);
+  const mid = loadState(f.dir)!;
+  assert.equal(mid.final, null);
+  assert.equal(mid.attempts[0]!.phase, 'snapshotted');
+  const { state } = await runLoop(f.dir, f.deps); // same run id, same folder
+  assert.equal(state.final?.kind, 'done');
+  assert.equal(builds(f).length, 1);
+});
+
+test('an unrefused outside operation stops the loop and is flagged in the summary', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const orig = f.deps.runRole;
+  f.deps.runRole = async (c) => {
+    const r = await orig(c);
+    if (r.status === 'done' && c.role === 'build') { r.record.escapes = [{ area: 'outside', outcome: 'allowed' } as any]; r.record.outsideAttempts = r.record.escapes; }
+    return r;
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  const sum = JSON.parse(fs.readFileSync(path.join(f.dir.root, 'summary.json'), 'utf8'));
+  assert.equal(state.final?.kind, 'aborted');
+  assert.equal(state.final?.reason, 'safety');
+  assert.equal(f.calls.filter((c: any) => c.role === 'audit').length, 0); // nothing is launched after it
+  assert.deepEqual(sum.outsideAttempts, { runs: 1, attempts: 1, escapes: 1 });
+  assert.ok(sum.attention.some((a: string) => /NOT refused/.test(a)));
+});
+
+test('lenses: spec review runs once before round 1, code review beside each audit; notes reach the builder as advice', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.lenses = { specReview: true, codeReview: true };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const inner = f.deps.runRole;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'lens-spec-review') {
+      f.calls.push(c);
+      assert.ok(fs.existsSync(path.join(c.workdir, '.egm', 'skills', 'egm-review', 'SKILL.md')), 'procedure is staged inside the lens workdir');
+      assert.equal(fs.readFileSync(path.join(c.workdir, 'spec.md'), 'utf8'), 'SPEC BODY');
+      return { ...record(c, 0, 0.25), reportText: 'SPEC NOTE: anchors are ambiguous' } as RoleResult;
+    }
+    if (c.role === 'lens-code-review') {
+      f.calls.push(c);
+      assert.ok(!fs.existsSync(path.join(c.workdir, 'audit.json')), 'code review gets a fresh copy, not the auditor\'s folder');
+      assert.ok(fs.existsSync(path.join(c.workdir, 'spec.md')));
+      return { ...record(c, 0, 0.25), reportText: 'CODE NOTE: check invalid bytes' } as RoleResult;
+    }
+    return inner(c);
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['lens-spec-review', 'build', 'audit', 'lens-code-review', 'build', 'audit', 'lens-code-review']);
+  const [b1, b2] = builds(f);
+  assert.match(b1!.prompt, /SPEC NOTE: anchors are ambiguous/);
+  assert.match(b1!.prompt, /remain the only requirements/);
+  assert.doesNotMatch(b2!.prompt, /SPEC NOTE/);
+  assert.match(b2!.prompt, /CODE NOTE: check invalid bytes/);
+  assert.equal(state.costUsd, 4 * 0.5 + 3 * 0.25);
+  assert.equal(state.lensRuns?.length, 1);
+  const again = await runLoop(f.dir, f.deps); // a finished run does not review again
+  assert.equal(again.state.costUsd, state.costUsd);
+  for (const c of f.calls.filter((x) => x.role === 'audit')) assert.doesNotMatch(c.prompt, /SPEC NOTE|CODE NOTE/); // the auditor stays independent
+});

@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { detectInstalledClis, streamCliExecution, validateWorkingDirectory } from './src/server/cliRuntime.ts';
+import { safeResolveWithin, writeFileAtomically } from './src/server/fileSafety.ts';
 import { createServer as createViteServer } from 'vite';
 import type {
   ActionLogEntry,
@@ -22,6 +24,35 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '127.0.0.1';
+
+function isLoopbackCliRequest(req: express.Request): boolean {
+  const remote = req.socket.remoteAddress || '';
+  const isLoopbackAddress = remote === '::1' || remote === '127.0.0.1' ||
+    remote.startsWith('127.') || remote.startsWith('::ffff:127.');
+  if (!isLoopbackAddress) return false;
+
+  const isLocalHost = (value: string) => {
+    try {
+      const hostname = new URL(value.includes('://') ? value : `http://${value}`).hostname;
+      return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1';
+    } catch {
+      return false;
+    }
+  };
+
+  const origin = req.get('origin');
+  const host = req.get('host') || '';
+  if (!isLocalHost(host)) return false;
+  if (!origin) return true;
+  try {
+    const originUrl = new URL(origin);
+    const requestUrl = new URL('http://' + host);
+    return isLocalHost(origin) && originUrl.host === requestUrl.host;
+  } catch {
+    return false;
+  }
+}
 const WORKSPACE_ROOT = path.resolve('/tmp/attractor-workspaces');
 
 function getAiClient(): GoogleGenAI {
@@ -119,16 +150,6 @@ async function generateStructuredJson<T>(contents: string, responseSchema: Recor
     }
   }
   throw lastErr;
-}
-
-function safeResolveWithin(baseDir: string, relPath: string): string {
-  const cleanRel = relPath.replace(/^\/+/, '');
-  const resolvedBase = path.resolve(baseDir);
-  const resolvedTarget = path.resolve(resolvedBase, cleanRel);
-  if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(resolvedBase + path.sep)) {
-    throw new Error(`不正な相対パスが指定されました: ${relPath}`);
-  }
-  return resolvedTarget;
 }
 
 function parseGitHubRepo(input: string): { owner: string; repo: string } {
@@ -295,7 +316,7 @@ async function fetchGitHubProject(repoInput: string): Promise<{
   for (const [relPath, content] of Object.entries(existingFilesContent)) {
     const target = safeResolveWithin(wsDir, relPath);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, content, 'utf8');
+    writeFileAtomically(target, content);
   }
 
   return {
@@ -513,15 +534,15 @@ ${manifestExcerpt || '(主要マニフェスト未検出)'}`;
 
 ## 厳守すべき仕様と原則
 1. 初期3役割を必ず維持する:
-   - オーケストレーター: \`.claude/agents/orchestrator.md\`
-   - 行動記録係: Hooks (\`.claude/settings.json\` + \`.claude/hooks/record-action.mjs\`) によるゼロトークン JSONL 自動記録
-   - 分析係: \`.claude/agents/analyzer.md\`
-2. 学習パターンは \`.claude/patterns/patterns.json\` と \`.mcp.json\`（\`pattern-memory\` MCP サーバー）で管理する。
-3. 既存の \`CLAUDE.md\` がある場合は内容を壊さず尊重・統合し、足りないルールだけを追記する。
-4. タスクに応じた専門スキル（\`.claude/skills/<name>/SKILL.md\`）または専門サブエージェント（\`.claude/agents/<name>.md\`）は、目標達成に本当に必要な最小限（1〜2個）だけを追加する。過剰に増やさない。
+   - オーケストレーター: .claude/agents/orchestrator.md
+   - 行動記録係: Hooks (.claude/settings.json + .claude/hooks/record-action.mjs) によるゼロトークン JSONL 自動記録
+   - 分析係: .claude/agents/analyzer.md
+2. 学習パターンは .claude/patterns/patterns.json と .mcp.json（pattern-memory MCP サーバー）で管理する。
+3. 既存の CLAUDE.md がある場合は内容を壊さず尊重・統合し、足りないルールだけを追記する。
+4. タスクに応じた専門スキル（.claude/skills/<name>/SKILL.md）または専門サブエージェント（.claude/agents/<name>.md）は、目標達成に本当に必要な最小限（1〜2個）だけを追加する。過剰に増やさない。
 5. Claude Code 公式フロントマター形式を守る:
-   - \`SKILL.md\`: \`---\\nname: ...\\ndescription: ...\\nallowed-tools: [...]\\n---\`
-   - \`.claude/agents/*.md\`: \`---\\nname: ...\\ndescription: ...\\ntools: ...\\nmodel: sonnet\\n---\`
+   - SKILL.md: ---\\nname: ...\\ndescription: ...\\nallowed-tools: [...]\\n---
+   - .claude/agents/*.md: ---\\nname: ...\\ndescription: ...\\ntools: ...\\nmodel: sonnet\\n---
 
 ## ユーザー目標
 ${goal}
@@ -543,7 +564,7 @@ ${JSON.stringify(patterns, null, 2)}
 ## 現在の構成ファイル一覧（参考）
 ${currentFiles.map((f) => `- ${f.path}: ${f.summary}`).join('\n')}
 
-必要な新規・更新ファイルを \`files\` 配列として返してください（最低でも \`CLAUDE.md\` と、今回の目標に特化した \`SKILL.md\` や必要な \`.claude/agents/*.md\` を含めること）。`;
+必要な新規・更新ファイルを files 配列として返してください（最低でも CLAUDE.md と、今回の目標に特化した SKILL.md や必要な .claude/agents/*.md を含めること）。`;
 
       const result = await generateStructuredJson<OrchestrationResult>(prompt, {
         type: Type.OBJECT,
@@ -617,12 +638,12 @@ ${JSON.stringify(patterns, null, 2)}
 ${skillFiles}
 
 ## 出力要件
-- \`totalSteps\`: ログ総数
-- \`wastedSteps\`: エラーや重複探索など削減できたはずのステップ数
-- \`estimatedMinimalSteps\`: 最適化後の推定最短ステップ数
-- \`bottlenecks\`: 具体的なボトルネック箇所と改善策
-- \`patternPatch\`: 既存パターンの更新(\`update\`)または新規パターン登録(\`create\`)
-- \`filePatches\`: 該当する \`SKILL.md\` または \`CLAUDE.md\` の具体的な改善済み全文（最大2ファイル）`;
+- totalSteps: ログ総数
+- wastedSteps: エラーや重複探索など削減できたはずのステップ数
+- estimatedMinimalSteps: 最適化後の推定最短ステップ数
+- bottlenecks: 具体的なボトルネック箇所と改善策
+- patternPatch: 既存パターンの更新(update)または新規パターン登録(create)
+- filePatches: 該当する SKILL.md または CLAUDE.md の具体的な改善済み全文（最大2ファイル）`;
 
       const report = await generateStructuredJson<ImprovementReport>(prompt, {
         type: Type.OBJECT,
@@ -715,13 +736,34 @@ ${skillFiles}
         targetLabel: string;
       };
 
+      if (!Array.isArray(files)) throw new Error('配置ファイル一覧が不正です。');
+      const seenPaths = new Set<string>();
+      const validatedFiles = files.map((file) => {
+        if (!file || typeof file.path !== 'string' || typeof file.content !== 'string') {
+          throw new Error('ファイルパスまたは内容が不正です。');
+        }
+        const cleanPath = file.path.replace(/\\/g, '/').trim();
+        if (!cleanPath || cleanPath.startsWith('/') || cleanPath.split('/').some((part) => !part || part === '.' || part === '..')) {
+          throw new Error(`不正な相対ファイルパスです: ${file.path}`);
+        }
+        if (cleanPath === '.git' || cleanPath.startsWith('.git/') || cleanPath.startsWith('.claude/history/')) {
+          throw new Error(`保護された管理ディレクトリには配置できません: ${cleanPath}`);
+        }
+        if (file.content.trim().length === 0 && !cleanPath.endsWith('.gitkeep')) {
+          throw new Error(`空のファイル内容 (0KB) は配置できません: ${cleanPath}`);
+        }
+        if (seenPaths.has(cleanPath)) throw new Error(`同じファイルが複数回指定されています: ${cleanPath}`);
+        seenPaths.add(cleanPath);
+        return { ...file, path: cleanPath };
+      });
+
       const targetDir = resolveWorkspaceDir(workspaceId || 'managed-sandbox', sourceType || 'managed', customPath);
       const revisionId = `rev-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       const beforeFiles: Record<string, string | null> = {};
       const afterFiles: Record<string, string> = {};
       const changedPaths: string[] = [];
 
-      for (const file of files) {
+      for (const file of validatedFiles) {
         const absPath = safeResolveWithin(targetDir, file.path);
         const existing = fs.existsSync(absPath) ? fs.readFileSync(absPath, 'utf8') : null;
         if (existing !== file.content) {
@@ -744,12 +786,40 @@ ${skillFiles}
 
       const historyManifestPath = safeResolveWithin(targetDir, `.claude/history/${revisionId}/manifest.json`);
       fs.mkdirSync(path.dirname(historyManifestPath), { recursive: true });
-      fs.writeFileSync(historyManifestPath, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+      writeFileAtomically(historyManifestPath, JSON.stringify(snapshot, null, 2) + '\n');
 
-      for (const file of files) {
-        const absPath = safeResolveWithin(targetDir, file.path);
-        fs.mkdirSync(path.dirname(absPath), { recursive: true });
-        fs.writeFileSync(absPath, file.content, 'utf8');
+      try {
+        for (const file of validatedFiles) {
+          const absPath = safeResolveWithin(targetDir, file.path);
+          writeFileAtomically(absPath, file.content);
+        }
+      } catch (writeError) {
+        const rollbackErrors: string[] = [];
+        for (const relPath of changedPaths) {
+          try {
+            const absPath = safeResolveWithin(targetDir, relPath);
+            const previous = beforeFiles[relPath];
+            if (previous === null) {
+              if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
+            } else if (typeof previous === 'string') {
+              writeFileAtomically(absPath, previous);
+            }
+          } catch (rollbackError) {
+            rollbackErrors.push(relPath + ': ' + (rollbackError instanceof Error ? rollbackError.message : String(rollbackError)));
+          }
+        }
+        if (rollbackErrors.length === 0) {
+          try {
+            if (fs.existsSync(historyManifestPath)) fs.unlinkSync(historyManifestPath);
+          } catch (manifestError) {
+            rollbackErrors.push('.claude/history/' + revisionId + '/manifest.json: ' + (manifestError instanceof Error ? manifestError.message : String(manifestError)));
+          }
+        }
+        const originalMessage = writeError instanceof Error ? writeError.message : String(writeError);
+        if (rollbackErrors.length > 0) {
+          throw new Error('配置に失敗し、自動復旧も一部失敗しました: ' + originalMessage + ' / 復旧失敗: ' + rollbackErrors.join('; '));
+        }
+        throw new Error('配置に失敗したため、変更前の状態へ自動復旧しました: ' + originalMessage);
       }
 
       res.json({ snapshot, deployedPath: targetDir });
@@ -783,7 +853,7 @@ ${skillFiles}
           if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
         } else {
           fs.mkdirSync(path.dirname(absPath), { recursive: true });
-          fs.writeFileSync(absPath, revertVal, 'utf8');
+          writeFileAtomically(absPath, revertVal);
           restoredAfter[relPath] = revertVal;
         }
       }
@@ -801,7 +871,7 @@ ${skillFiles}
 
       const historyManifestPath = safeResolveWithin(targetDir, `.claude/history/${rollbackId}/manifest.json`);
       fs.mkdirSync(path.dirname(historyManifestPath), { recursive: true });
-      fs.writeFileSync(historyManifestPath, JSON.stringify(rollbackRecord, null, 2) + '\n', 'utf8');
+      writeFileAtomically(historyManifestPath, JSON.stringify(rollbackRecord, null, 2) + '\n');
 
       res.json({ rollbackRecord });
     } catch (error) {
@@ -823,7 +893,7 @@ ${skillFiles}
       const targetDir = resolveWorkspaceDir(workspaceId || 'managed-sandbox', sourceType || 'managed', customPath);
       const controlPath = safeResolveWithin(targetDir, '.claude/control/directive.json');
       fs.mkdirSync(path.dirname(controlPath), { recursive: true });
-      fs.writeFileSync(controlPath, JSON.stringify(directive, null, 2) + '\n', 'utf8');
+      writeFileAtomically(controlPath, JSON.stringify(directive, null, 2) + '\n');
 
       res.json({ ok: true, directive });
     } catch (error) {
@@ -885,7 +955,7 @@ ${skillFiles}
     }
   });
 
-  // 8. Gemini Autonomous Agent Step (Claude Code replacement when rate-limited)
+  // 8. Legacy hosted Gemini API agent step (not a native CLI adapter).
   app.post('/api/agent/step', async (req, res) => {
     try {
       const {
@@ -936,18 +1006,28 @@ ${skillFiles}
       const prompt = `あなたは「オーケストレーター（司令塔）」兼「自律実行エンジン」として対象プロジェクトを前進させます。
 現在の状況に応じて **最適なエージェント編成（formation）** を動的に組み替えながら、タスクを前進させる **次の1アクション** を決定してください。
 
-## 動的エージェント編成ルール（重要）
-- タスクに設計判断や複数観点のすり合わせが必要と司令塔が判断した場合のみ、最初の1回だけ \`action: "group_meeting"\`（\`formation.phase: "meeting"\`）を選び、2〜4名のエージェント（司令塔・設計担当・実装担当・レビュー担当など）で議論し、各自の \`speech\` を返してください。
-- ${meetingAlreadyHeld ? '**すでにグループ会議は完了済みです。二度と `group_meeting` を選ばず、少数精鋭の実装フェーズ（`phase: "implementing"`、実装担当1〜2名のみ）へ縮小して `write_file` で実装を進めてください。**' : '方針が明確な単純タスクなら会議を省略して即座に `implementing` に入って構いません。'}
-- 実装完了前の最終確認段階では \`phase: "reviewing"\`（レビュー担当・分析係のみ）に切り替え、問題なければ次で \`finish\` を返してください。
+## 要求の保持と完了条件（最重要）
+- taskGoal に含まれる要求・機能・制約・成果物を勝手に削除、簡略化、別物への置換をしてはいけません。実装量が多い場合は段階化し、未実装項目を明示してください。
+- 最初に taskGoal から具体的な受け入れ条件（Acceptance Criteria）を抽出し、実装中は各条件の状態を追跡してください。曖昧な条件は ask_user で確認してください。
+- ファイルを書いたこと、画面が表示されたこと、モデル自身が完成したと思ったことは、要求達成の証拠ではありません。
+- すべての変更後に必ず action: "review" を実行してください。レビューでは各受け入れ条件について「達成 / 未達 / 未検証」を判定し、根拠となるファイル・関数・箇所を reviewReport に記録してください。
+- reviewPassed は boolean で必ず返してください。すべての必須条件が根拠付きで達成され、重要な未検証がない場合だけ true。それ以外は false とし、未達・未検証の理由を reviewReport に列挙してください。
+- 実際に実行していない build / lint / test / ブラウザ操作を実施済みと書いてはいけません。実行手段がない場合は「未検証」と明記してください。
+- review 後にファイルを変更した場合は、必ず再レビューしてください。未達または未検証の項目が残る場合、完了と宣言せず、修正・追加確認またはユーザーへの相談を行ってください。
+- formation と group_meeting は単一モデル呼び出しが生成する役割表現・視点整理です。独立した複数エージェントが実際に並列実行されたかのように説明してはいけません。
+
+## 動的な作業フェーズ
+- 複数観点が有用なら group_meeting で論点を整理できます。ただしこれは独立エージェント会議ではありません。
+- 実装後は phase: "reviewing" に切り替え、必ず review アクションを実行してください。
+- ${meetingAlreadyHeld ? '**視点整理は完了済みです。実装・レビューへ進んでください。**' : '単純タスクなら視点整理を省略して構いません。'}
 
 ## 無駄・重複ループの厳禁ルール
-1. \`availableFiles\` にはすでに最新のファイル一覧が渡されています。**原則 \`list_files\` は使わず**、いきなり必要なファイルの \`read_file\` または \`write_file\` に進んでください。
-2. すでに読み込み済みのファイル（\`${alreadyReadPaths.join(', ') || 'なし'}\`）に対して **二度と \`read_file\` を呼ばないでください**。
-3. 同じ \`action\` と同じ \`path/query\` を連続で実行しないでください。
-4. ${!hasWriteYet && (history || []).length >= 2 ? '**すでに調査は十分行いました。このステップでは必ず `write_file` で具体的なコード実装・ファイル作成へ進んでください（仕様確認が必要なら `ask_user`）。**' : '必要な既存ファイル（未読のもの）を読んだら、速やかに `write_file` で実装を進めてください。'}
-5. \`write_file\` を使う場合は省略や \`...\` なしの **完全かつ空でないファイル全文** を必ず \`content\` に出力してください（\`content\` が空の \`write_file\` は禁止です）。1ファイルが大きくなりすぎる場合は適切なモジュールに分割してください。
-6. 仕様が曖昧で選択が必要な場合は \`ask_user\` を使ってユーザーに質問してください。${maxSteps > 0 ? '\n7. 残りステップが少なくなったら区切りの良い状態まで書き終えて `finish` を返してください。' : '\n7. 完成まで継続モードのため、必要なファイルがすべて揃うまで着実に前進し、完了したら `finish` を返してください。'}
+1. availableFiles にはすでに最新のファイル一覧が渡されています。**原則 list_files は使わず**、いきなり必要なファイルの read_file または write_file に進んでください。
+2. すでに読み込み済みのファイル（${alreadyReadPaths.join(', ') || 'なし'}）に対して **二度と read_file を呼ばないでください**。
+3. 同じ action と同じ path/query を連続で実行しないでください。
+4. ${!hasWriteYet && (history || []).length >= 2 ? '**すでに調査は十分行いました。このステップでは必ず write_file で具体的なコード実装・ファイル作成へ進んでください（仕様確認が必要なら ask_user）。**' : '必要な既存ファイル（未読のもの）を読んだら、速やかに write_file で実装を進めてください。'}
+5. write_file を使う場合は省略や ... なしの **完全かつ空でないファイル全文** を必ず content に出力してください（content が空の write_file は禁止です）。1ファイルが大きくなりすぎる場合は適切なモジュールに分割してください。
+6. 仕様が曖昧で選択が必要な場合は ask_user を使ってユーザーに質問してください。${maxSteps > 0 ? '\n7. 残りステップが少なくなったら区切りの良い状態まで書き終えて finish を返してください。' : '\n7. 完成まで継続モードのため、必要なファイルがすべて揃うまで着実に前進し、完了したら finish を返してください。'}
 
 ## プロジェクト名
 ${projectLabel || '対象プロジェクト'}
@@ -955,8 +1035,8 @@ ${projectLabel || '対象プロジェクト'}
 ## タスク目標
 ${taskGoal}
 
-${handoffContext ? `## 前回からの引き継ぎログ (.claude/HANDOFF.md) — 完了済み事項の再調査を省き、この続きから再開すること\n${handoffContext.slice(0, 4000)}\n` : ''}
-${steeringNote ? `## ユーザー / LoopGuard からの緊急指示・回答（最優先で従うこと）\n${steeringNote}\n` : ''}
+        ${handoffContext ? '## 前回からの引き継ぎログ (.claude/HANDOFF.md) — 完了済み事項の再調査を省き、この続きから再開すること\n' + handoffContext.slice(0, 4000) + '\n' : ''}
+        ${steeringNote ? '## ユーザー / LoopGuard からの緊急指示・回答（最優先で従うこと）\n' + steeringNote + '\n' : ''}
 
 ## プロジェクトの CLAUDE.md / ルール抜粋
 ${(claudeMd || '標準構成').slice(0, 3000)}
@@ -968,17 +1048,17 @@ ${JSON.stringify((patterns || []).slice(0, 5), null, 2)}
 ${availableFiles.slice(0, 140).join('\n') || '(空のプロジェクト)'}
 
 ## これまでの実行履歴 (${stepBudgetLabel})
-${history.length > 0 ? history.map((h) => `Step ${h.step}: [${h.action}] ${h.target} -> ${h.status} (${h.resultSummary})`).join('\n') : '(まだ開始直後)'}
+        ${history.length > 0 ? history.map((h) => 'Step ' + h.step + ': [' + h.action + '] ' + h.target + ' -> ' + h.status + ' (' + h.resultSummary + ')').join('\n') : '(まだ開始直後)'}
 
 ## すでに読み込み済みのファイル内容（再読込禁止）
-${cachedContext || '(まだ読み込みなし)'}`;
+        ${cachedContext || '(まだ読み込みなし)'}`;
 
       const decision = await generateStructuredJson<AgentStepDecision>(prompt, {
         type: Type.OBJECT,
         properties: {
           action: {
             type: Type.STRING,
-            enum: ['group_meeting', 'list_files', 'read_file', 'search_text', 'write_file', 'delete_file', 'ask_user', 'finish'],
+            enum: ['group_meeting', 'list_files', 'read_file', 'search_text', 'write_file', 'delete_file', 'ask_user', 'review', 'finish'],
             description: '次の1アクション',
           },
           overview: {
@@ -1047,6 +1127,14 @@ ${cachedContext || '(まだ読み込みなし)'}`;
             type: Type.STRING,
             description: '書き込むファイル全文（write_file のときのみ指定）',
           },
+          reviewReport: {
+            type: Type.STRING,
+            description: 'review アクション専用。受け入れ条件ごとの達成/未達/未検証、根拠のファイル・関数・箇所、実際に実行した検証と未実施検証を明記する。',
+          },
+          reviewPassed: {
+            type: Type.BOOLEAN,
+            description: 'すべての必須受け入れ条件に根拠があり、未達・重要な未検証がない場合のみ true。自己申告のフラグであり外部テスト結果ではない。',
+          },
         },
         required: ['action', 'overview', 'thought', 'summary', 'formation'],
       });
@@ -1058,8 +1146,8 @@ ${cachedContext || '(まだ読み込みなし)'}`;
           return;
         }
         if (typeof decision.content !== 'string' || decision.content.trim().length === 0) {
-          const repairPrompt = `あなたは先ほど \`${decision.path}\` に対して \`write_file\` を選択しましたが、\`content\` が空でした。
-タスク目標「${taskGoal}」および方針「${decision.thought || decision.summary}」に基づき、\`${decision.path}\` に書き込む完全なファイル全文（コードやHTML/CSS等すべて、省略なし）だけを \`content\` に出力してください。
+          const repairPrompt = `あなたは先ほど ${decision.path} に対して write_file を選択しましたが、content が空でした。
+タスク目標「${taskGoal}」および方針「${decision.thought || decision.summary}」に基づき、${decision.path} に書き込む完全なファイル全文（コードやHTML/CSS等すべて、省略なし）だけを content に出力してください。
 
 参考（読み込み済みファイル）:
 ${cachedContext || '(なし)'}`;
@@ -1138,7 +1226,7 @@ ${cachedContext || '(なし)'}`;
       if (action === 'save_snapshot' && snapshot) {
         const manifestPath = safeResolveWithin(targetDir, `.claude/history/${sanitizeWorkspaceId(snapshot.revisionId)}/manifest.json`);
         fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-        fs.writeFileSync(manifestPath, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+        writeFileAtomically(manifestPath, JSON.stringify(snapshot, null, 2) + '\n');
         res.json({ ok: true });
         return;
       }
@@ -1217,7 +1305,7 @@ ${cachedContext || '(なし)'}`;
         }
         const prev = fs.existsSync(absTarget) ? fs.readFileSync(absTarget, 'utf8') : null;
         fs.mkdirSync(path.dirname(absTarget), { recursive: true });
-        fs.writeFileSync(absTarget, content, 'utf8');
+        writeFileAtomically(absTarget, content);
         const bytesWritten = fs.statSync(absTarget).size;
         if (content.length > 0 && bytesWritten === 0) {
           throw new Error(`ディスク書き込み後のサイズ検証に失敗しました (0 bytes): ${cleanRel}`);
@@ -1237,6 +1325,78 @@ ${cachedContext || '(なし)'}`;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'ワークスペース操作に失敗しました。';
       res.status(500).json({ error: message });
+    }
+  });
+
+  // Local-only CLI discovery. Authentication is deliberately left to each installed CLI.
+  app.get('/api/cli/status', async (req, res) => {
+    if (!isLoopbackCliRequest(req)) {
+      res.status(403).json({ error: 'CLI実行機能はローカルPCからのみ利用できます。' });
+      return;
+    }
+    try {
+      res.json({ clis: await detectInstalledClis() });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'CLI検出に失敗しました。' });
+    }
+  });
+
+  // Execute one non-interactive task through a registered adapter. No shell is involved.
+  app.post('/api/cli/run', (req, res) => {
+    if (!isLoopbackCliRequest(req)) {
+      res.status(403).json({ error: 'CLI実行機能はローカルPCからのみ利用できます。' });
+      return;
+    }
+
+    let cwd: string;
+    let permissionMode: 'read-only' | 'workspace-write' = 'read-only';
+    try {
+      cwd = validateWorkingDirectory(req.body?.cwd);
+      if (typeof req.body?.prompt !== 'string' || !req.body.prompt.trim()) {
+        throw new Error('実行する指示を入力してください。');
+      }
+      if (typeof req.body?.cliId !== 'string') {
+        throw new Error('使用するCLIを選択してください。');
+      }
+      const requestedPermission = req.body?.permissionMode ?? 'read-only';
+      if (requestedPermission !== 'read-only' && requestedPermission !== 'workspace-write') {
+        throw new Error('権限モードが不正です。');
+      }
+      permissionMode = requestedPermission;
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : '入力内容を確認してください。' });
+      return;
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const send = (event: string, payload: Record<string, unknown>) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    let execution: { cancel: () => void } | null = null;
+    res.on('close', () => {
+      if (!res.writableEnded) execution?.cancel();
+    });
+
+    try {
+      execution = streamCliExecution(
+        req.body.cliId,
+        cwd,
+        req.body.prompt,
+        permissionMode,
+        (event, payload) => send(event, payload),
+        () => { if (!res.writableEnded) res.end(); },
+      );
+    } catch (error) {
+      send('error', { message: error instanceof Error ? error.message : 'CLIの起動に失敗しました。' });
+      res.end();
     }
   });
 
@@ -1271,8 +1431,8 @@ ${cachedContext || '(なし)'}`;
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Attractor Studio server listening on http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`Attractor Studio server listening on http://${HOST}:${PORT}`);
   });
 }
 
