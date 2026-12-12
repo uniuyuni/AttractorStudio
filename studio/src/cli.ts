@@ -12,6 +12,7 @@ import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { loadRoles } from './roles.ts';
 import { frame, loadFixedRules, loadSkill } from './context.ts';
+import { LENSES, planLens, type LensName } from './lens.ts';
 import { applyAccepted, checkPolicyEdits, decide, MAX_CHANGES, parseProposal, parseReview, POLICY_FILES, prepareImproveDir, stageForReview, writeResult } from './improve.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
@@ -29,6 +30,9 @@ const USAGE = `usage:
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
               (propose + review edits to prompts/; nothing is applied)
   studio improve-apply --out DIR                      (copy the accepted files into prompts/; then review and commit)
+  studio lens --lens code-review|spec-review --workdir DIR --out DIR [--target F] [--context F]... [--step S]
+              [--model M] [--auth A] [--budget USD] [--allow-read DIR]... [--require-cmd NAME]...
+              (one confined review with a vendored procedure; DIR is a scratch copy, the lens only reports)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
   preflight, run and loop also take [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
@@ -37,7 +41,8 @@ const USAGE = `usage:
 
 const OPTIONS = {
   cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
-  ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' }, run: { type: 'string', multiple: true },
+  ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' },
+  lens: { type: 'string' }, target: { type: 'string' }, context: { type: 'string', multiple: true }, step: { type: 'string' }, run: { type: 'string', multiple: true },
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
@@ -139,6 +144,26 @@ async function main(): Promise<number> {
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'lens') {
+    const name = need(v.lens, 'lens') as LensName;
+    if (!LENSES.includes(name)) throw new Error('--lens must be one of: ' + LENSES.join(', '));
+    const out = path.resolve(need(v.out, 'out'));
+    const workdir = path.resolve(need(v.workdir, 'workdir'));
+    const roles = loadRoles(v.roles);
+    const plan = planLens(name, { target: v.target, context: v.context, step: v.step });
+    fs.mkdirSync(out, { recursive: true });
+    const promptFile = path.join(out, plan.role + '.prompt.txt'); fs.writeFileSync(promptFile, plan.prompt);
+    const res = await runRole({
+      adapter, auth: authOf(v.auth ?? roles.audit.auth), exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'lens', role: plan.role, promptFile,
+      model: v.model ?? roles.audit.model, budgetUsd: Number(v.budget ?? 3), timeoutMs: 45 * 60_000,
+      extraReadable: [...common.extraReadable, ...plan.extraReadable], requireCmds: common.requireCmds,
+    });
+    if (res.status === 'preflight-failed') { printProbes(res.preflight); console.error('PREFLIGHT FAILED; the lens was not started.'); return 2; }
+    const report = path.join(out, 'report.md'); fs.writeFileSync(report, res.reportText);
+    const r = res.record;
+    console.log('lens ' + name + ': end=' + r.endReason + ' turns=' + r.turns + ' cost=$' + r.costUsd + ' escapes=' + r.escapes.length + ' secrets-clean=' + r.secretScan.clean + '\nreport: ' + report + '\nrecord: ' + res.recordPath);
+    return r.escapes.length || !r.secretScan.clean ? 3 : 0;
   }
   if (cmd === 'improve-apply') {
     const files = applyAccepted(path.resolve(need(v.out, 'out')));

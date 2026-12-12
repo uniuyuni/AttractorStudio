@@ -71,3 +71,7 @@ Every role prompt is framed with: (1) `rules/fixed.md`, the same for every role 
 ## Hand-over (STATUS.md)
 
 After every step the facilitator rewrites `STATUS.md` in the work folder (not committed) and in the run folder: where the run stands, each criterion with its verdict and evidence, open findings by severity, decisions (including reverted rounds), changed files, cost so far, and how to continue with or without this system. It is built from the stored state, not written by a model, so it is there even when a run is cut off by a spending limit or a lost connection.
+
+## Review lenses (vendored procedures)
+
+`studio lens --lens code-review --workdir COPY --out DIR` runs the ponytail review procedure on a copy of a project (diff against `.prev/` when present). `studio lens --lens spec-review --workdir COPY --target spec.md --out DIR` runs the EGM Goldfish review of a specification with fresh-context subagents. Both procedures are kept unchanged under `vendor/` with their licences (MIT, Apache-2.0); `vendor/README.md` records source and version. A lens is one confined run that only reports.
