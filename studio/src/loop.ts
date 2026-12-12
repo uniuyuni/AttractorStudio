@@ -8,7 +8,8 @@ import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
-import { commitAll, ensureRepo, exportSnapshot, restoreTo } from './gitOps.ts';
+import { changedSince, commitAll, ensureRepo, exportSnapshot, restoreTo } from './gitOps.ts';
+import { renderStatus } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RunSummary } from './loopState.ts';
@@ -101,7 +102,22 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const ctx = loadContext(dir);
   const framed = (role: 'build' | 'audit', prompt: string) => frame(prompt, { fixed: ctx.fixed, projectRules: ctx.projectRules, skills: ctx.skills[role] });
   const readAudit = (file: string): Audit => JSON.parse(fs.readFileSync(path.join(dir.root, file), 'utf8')) as Audit;
-  const save = () => saveState(dir, s);
+  /** Rewrite the hand-over note (work folder + run folder). Never lets a failure here stop the loop. */
+  const handoff = () => {
+    try {
+      const first = s.attempts[0]?.baseCommit;
+      const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
+      const text = renderStatus({
+        state: s, criteria, runRoot: dir.root, now: deps.now(),
+        acceptedAudit: s.accepted ? readAudit(s.accepted.auditFile) : null,
+        acceptedReport: acc?.reportFile ? fs.readFileSync(path.join(dir.root, acc.reportFile), 'utf8') : null,
+        changedFiles: first && fs.existsSync(path.join(cfg.workdir, '.git')) ? changedSince(cfg.workdir, first) : [],
+      });
+      writeAtomic(path.join(dir.root, 'STATUS.md'), text);
+      if (fs.existsSync(cfg.workdir)) writeAtomic(path.join(cfg.workdir, 'STATUS.md'), text);
+    } catch (e) { deps.log(`  (STATUS.md was not updated: ${(e as Error).message})`); }
+  };
+  const save = () => { saveState(dir, s); handoff(); };
   const finish = (f: Omit<Final, 'at'>) => { s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`); };
   const cur = (): Attempt => s.attempts[s.attempts.length - 1]!;
   const remaining = () => cfg.limits.maxCostUsd - s.costUsd;

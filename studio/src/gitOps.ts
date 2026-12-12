@@ -13,7 +13,7 @@ function git(cwd: string, args: string[], input?: Buffer): Buffer {
 const text = (cwd: string, args: string[]) => git(cwd, args).toString('utf8').trim();
 
 /** Files the CLI itself drops into the workdir; never part of the deliverable. */
-const EXCLUDES = ['.claude/', 'audit.json'];
+const EXCLUDES = ['.claude/', 'audit.json', 'STATUS.md'];
 
 /** Make `dir` the root of its own repository (even if it sits inside another one). */
 export function ensureRepo(dir: string): void {
@@ -36,6 +36,13 @@ export function commitAll(dir: string, message: string): string {
 export function restoreTo(dir: string, commit: string): void {
   git(dir, ['reset', '-q', '--hard', commit]);
   git(dir, ['clean', '-q', '-fd']);
+}
+
+/** Files that differ between `from` and the current work tree (tracked changes and new files). */
+export function changedSince(dir: string, from: string): string[] {
+  const tracked = text(dir, ['diff', '--name-only', from]).split('\n');
+  const fresh = text(dir, ['ls-files', '--others', '--exclude-standard']).split('\n');
+  return [...new Set([...tracked, ...fresh].filter(Boolean))].sort();
 }
 
 export function isClean(dir: string): boolean {

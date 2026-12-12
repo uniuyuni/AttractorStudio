@@ -67,3 +67,7 @@ Every finished `loop` adds one line to `data/ledger.jsonl` (task, models, limits
 ## Rules and skills (three layers)
 
 Every role prompt is framed with: (1) `rules/fixed.md`, the same for every role and project, changed only by a person; (2) the project rules given with `loop --rules FILE`; (3) the skills named per role in `config/roles.json` (`skills/<name>.md`). The CLIs run with their own settings, memories and skills switched off, so this is the only way such material reaches a role. The versions in force are stored with the run (`loop/context.json`) and in the ledger. The improver can edit the role instructions only; for the other layers it writes `suggestions`, which are shown to the person and never applied.
+
+## Hand-over (STATUS.md)
+
+After every step the facilitator rewrites `STATUS.md` in the work folder (not committed) and in the run folder: where the run stands, each criterion with its verdict and evidence, open findings by severity, decisions (including reverted rounds), changed files, cost so far, and how to continue with or without this system. It is built from the stored state, not written by a model, so it is there even when a run is cut off by a spending limit or a lost connection.

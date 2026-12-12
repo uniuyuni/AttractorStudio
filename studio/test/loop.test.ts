@@ -78,6 +78,9 @@ test('done in one round', async () => {
   assert.equal(state.costUsd, 1);
   const sum = JSON.parse(fs.readFileSync(path.join(f.dir.root, 'summary.json'), 'utf8'));
   assert.equal(sum.outcome, 'done');
+  const status = fs.readFileSync(path.join(f.workdir, 'STATUS.md'), 'utf8'); // hand-over note, in the work folder and the run folder
+  assert.match(status, /完了/);
+  assert.equal(status, fs.readFileSync(path.join(f.dir.root, 'STATUS.md'), 'utf8'));
   assert.match(fs.readFileSync(path.join(f.dir.root, 'summary.md'), 'utf8'), /DONE: every required item passes/);
   // the facilitator's own commits exist in the workdir
   const log = execFileSync('git', ['log', '--format=%s'], { cwd: f.workdir }).toString();
