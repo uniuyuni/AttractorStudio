@@ -63,3 +63,7 @@ Every finished `loop` adds one line to `data/ledger.jsonl` (task, models, limits
 ## Self-improvement (first form)
 
 `studio improve --run RUN_DIR... --out DIR` gives a confined improver the records of finished runs and the instruction templates (`builder-first.md`, `builder-next.md`, `auditor.md`). It may edit at most two of them and must cite evidence. Mechanical checks (placeholders intact, bounded size, every edit explained, no stray files) and a confined reviewer in a fresh session then accept or reject each changed file. Nothing is applied: `studio improve-apply --out DIR` copies accepted files into `prompts/` for a person to diff, test and commit. The ledger records the prompt version of every run, so the effect of an adopted change can be read from later runs.
+
+## Rules and skills (three layers)
+
+Every role prompt is framed with: (1) `rules/fixed.md`, the same for every role and project, changed only by a person; (2) the project rules given with `loop --rules FILE`; (3) the skills named per role in `config/roles.json` (`skills/<name>.md`). The CLIs run with their own settings, memories and skills switched off, so this is the only way such material reaches a role. The versions in force are stored with the run (`loop/context.json`) and in the ledger. The improver can edit the role instructions only; for the other layers it writes `suggestions`, which are shown to the person and never applied.

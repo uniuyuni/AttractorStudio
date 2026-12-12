@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { Audit } from './audit.ts';
+import { contextVersion } from './context.ts';
 import type { Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
 import { POLICY_FILES } from './improve.ts';
@@ -28,6 +29,8 @@ export interface LedgerEntry {
     limits: { maxRounds: number; maxCostUsd: number; maxTotalMs: number };
     /** Hash of prompts/*.md: tells runs under different instruction texts apart. */
     promptsSha: string;
+    /** Versions of the fixed rules, the project rules and the skills in force (absent for runs before these existed). */
+    context?: { fixedSha: string; rulesSha: string | null; skills: { build: string[]; audit: string[] } };
   };
   outcome: 'done' | 'aborted' | 'unfinished';
   reason: string;
@@ -58,7 +61,7 @@ export function promptsSha(dir = PROMPTS_DIR): string {
 }
 
 /** Pure: everything comes from the arguments. */
-export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Audit | null, specText: string, prompts: string): LedgerEntry {
+export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Audit | null, specText: string, prompts: string, context?: LedgerEntry['config']['context']): LedgerEntry {
   const runs = s.attempts.flatMap((a) => a.runs);
   const judged = s.attempts.filter((a) => a.judgement);
   const sum = (role: 'build' | 'audit', f: (r: (typeof runs)[number]) => number) => runs.filter((r) => r.role === role).reduce((n, r) => n + f(r), 0);
@@ -71,7 +74,7 @@ export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Au
     config: {
       cli: s.config.cli,
       build: { model: s.config.build.model, auth: s.config.build.auth }, audit: { model: s.config.audit.model, auth: s.config.audit.auth },
-      limits: s.config.limits, promptsSha: prompts,
+      limits: s.config.limits, promptsSha: prompts, ...(context ? { context } : {}),
     },
     outcome: s.final ? s.final.kind : 'unfinished', reason: s.final?.reason ?? 'unfinished',
     rounds: new Set(s.attempts.map((a) => a.round)).size,
@@ -111,5 +114,8 @@ export function ledgerFromRunDir(runRoot: string, prompts?: string): LedgerEntry
   const criteria = JSON.parse(fs.readFileSync(path.join(loop, 'criteria.json'), 'utf8')) as Criteria;
   const lastFile = s.accepted?.auditFile ?? [...s.attempts].reverse().find((a) => a.auditFile)?.auditFile;
   const last = lastFile ? (JSON.parse(fs.readFileSync(path.join(runRoot, lastFile), 'utf8')) as Audit) : null;
-  return buildLedgerEntry(s, criteria, last, fs.readFileSync(path.join(loop, 'spec.md'), 'utf8'), prompts ?? promptsSha());
+  const ctxFile = path.join(loop, 'context.json');
+  const c = fs.existsSync(ctxFile) ? JSON.parse(fs.readFileSync(ctxFile, 'utf8')) : null;
+  const context = c ? contextVersion(c.fixed, c.projectRules, c.skills) : undefined;
+  return buildLedgerEntry(s, criteria, last, fs.readFileSync(path.join(loop, 'spec.md'), 'utf8'), prompts ?? promptsSha(), context);
 }

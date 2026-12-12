@@ -99,3 +99,9 @@ test('the shipped improver and reviewer templates render with exactly the variab
   assert.match(renderTemplate(read('improver.md'), { maxChanges: '2' }), /at most 2 problems/);
   assert.ok(renderTemplate(read('improve-reviewer.md'), {}).length > 100);
 });
+
+test('suggestions are carried through as text for the person; a malformed one makes the proposal unusable', () => {
+  const ok = parseProposal({ changes: [], suggestions: [{ kind: 'skill', text: 'when flat for a round, step back and list assumptions', evidence: ['evidence/r1/judgements.json'] }] });
+  assert.equal(ok.proposal!.suggestions!.length, 1);
+  assert.equal(parseProposal({ changes: [], suggestions: [{ kind: 'law', text: 'x', evidence: [] }] }).proposal, null);
+});

@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url';
 import type { AuthMode } from './types.ts';
 
 export interface RoleDefault { cli: string; model: string; auth: AuthMode }
-export interface Roles { schema: 1; build: RoleDefault; audit: RoleDefault; preflight: { model: string } }
+export interface Roles {
+  schema: 1; build: RoleDefault; audit: RoleDefault; preflight: { model: string };
+  /** Names of skills (skills/<name>.md) given to each role. */
+  skills: { build: string[]; audit: string[] };
+}
 
 export const DEFAULT_ROLES_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'config', 'roles.json');
 
@@ -20,8 +24,14 @@ export function parseRoles(raw: unknown): Roles {
     if (r?.auth !== 'subscription' && r?.auth !== 'apiKey') errs.push(`${k}.auth must be subscription or apiKey`);
   }
   if (typeof o.preflight?.model !== 'string' || !o.preflight.model) errs.push('preflight.model is required');
+  const names = (v: unknown, k: string): string[] => {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) { errs.push(`skills.${k} must be a list of names`); return []; }
+    return v as string[];
+  };
+  const skills = { build: names(o.skills?.build, 'build'), audit: names(o.skills?.audit, 'audit') };
   if (errs.length) throw new Error('roles: ' + errs.join('; '));
-  return { schema: 1, build: o.build, audit: o.audit, preflight: { model: o.preflight.model } };
+  return { schema: 1, build: o.build, audit: o.audit, preflight: { model: o.preflight.model }, skills };
 }
 
 export function loadRoles(file?: string): Roles {

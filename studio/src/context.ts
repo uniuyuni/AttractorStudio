@@ -1,0 +1,57 @@
+/**
+ * The three layers every role prompt is framed with:
+ *   1. fixed rules   (rules/fixed.md)       - same for every role and project; only a person changes them
+ *   2. project rules (given per run)        - this project's conventions
+ *   3. skills        (skills/<name>.md)     - procedures chosen per role
+ * The CLIs are started with their own settings, memories and skills switched off, so this is the only way such
+ * material reaches a role, and it reaches every vendor's CLI the same way.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const FIXED_RULES_FILE = path.join(ROOT, 'rules', 'fixed.md');
+export const SKILLS_DIR = path.join(ROOT, 'skills');
+
+export interface Skill { name: string; text: string }
+export interface RoleContext {
+  fixed: string;
+  /** null = this run has no project rules. */
+  projectRules: string | null;
+  skills: Skill[];
+}
+
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+export function loadSkill(name: string, dir = SKILLS_DIR): Skill {
+  if (!SKILL_NAME.test(name)) throw new Error(`skill name must be lower-case letters, digits and hyphens: ${name}`);
+  const file = path.join(dir, `${name}.md`);
+  if (!fs.existsSync(file)) throw new Error(`skill not found: ${name} (looked for ${file})`);
+  return { name, text: fs.readFileSync(file, 'utf8').trim() };
+}
+
+export function loadFixedRules(file = FIXED_RULES_FILE): string {
+  const text = fs.readFileSync(file, 'utf8').trim();
+  if (!text) throw new Error('rules/fixed.md is empty');
+  return text;
+}
+
+/** Pure. The fixed rules come first and are restated last, so nothing in between can displace them. */
+export function frame(rolePrompt: string, c: RoleContext): string {
+  const parts = ['# Fixed rules', c.fixed];
+  if (c.projectRules?.trim()) parts.push('# Project rules (this project\'s own conventions)', c.projectRules.trim());
+  for (const s of c.skills) parts.push(`# Skill: ${s.name} (a procedure to use where it fits)`, s.text);
+  parts.push('# Your role and task', rolePrompt.trim());
+  parts.push('# Reminder', 'The fixed rules at the top apply to everything above.');
+  return parts.join('\n\n') + '\n';
+}
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12);
+
+/** What was in force, for the ledger: enough to tell runs under different rules apart. */
+export function contextVersion(fixed: string, projectRules: string | null, skills: { build: Skill[]; audit: Skill[] }) {
+  const v = (list: Skill[]) => list.map((s) => `${s.name}@${sha(s.text)}`);
+  return { fixedSha: sha(fixed), rulesSha: projectRules?.trim() ? sha(projectRules.trim()) : null, skills: { build: v(skills.build), audit: v(skills.audit) } };
+}

@@ -11,6 +11,7 @@ import { createLoop, loadState, runLoop } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { loadRoles } from './roles.ts';
+import { frame, loadFixedRules, loadSkill } from './context.ts';
 import { applyAccepted, checkPolicyEdits, decide, MAX_CHANGES, parseProposal, parseReview, POLICY_FILES, prepareImproveDir, stageForReview, writeResult } from './improve.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
@@ -22,8 +23,9 @@ const USAGE = `usage:
              [--auth subscription|apiKey] [--criteria F] [--runs-root DIR] [--id ID]
   studio loop --workdir DIR --spec F --criteria F --model M [--build-model M] [--audit-model M]
               [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
-              [--total-min N] [--runs-root DIR] [--id ID] [--ledger F] [--roles F]
-              (an existing --id resumes that run; models and auth default to config/roles.json)
+              [--total-min N] [--runs-root DIR] [--id ID] [--ledger F] [--roles F] [--rules F]
+              (an existing --id resumes that run; models, auth and skills default to config/roles.json;
+               --rules is this project's rules file, given to both roles)
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
               (propose + review edits to prompts/; nothing is applied)
   studio improve-apply --out DIR                      (copy the accepted files into prompts/; then review and commit)
@@ -35,7 +37,7 @@ const USAGE = `usage:
 
 const OPTIONS = {
   cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
-  ledger: { type: 'string' }, roles: { type: 'string' }, run: { type: 'string', multiple: true },
+  ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' }, run: { type: 'string', multiple: true },
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
@@ -118,7 +120,12 @@ async function main(): Promise<number> {
         maxTotalMs: v['total-min'] ? Number(v['total-min']) * 60_000 : DEFAULT_LIMITS.maxTotalMs,
       };
       for (const [k, n] of Object.entries(limits)) if (!(n > 0)) throw new Error(`limit ${k} must be a positive number`);
+      const context = {
+        fixed: loadFixedRules(), projectRules: v.rules ? fs.readFileSync(path.resolve(v.rules), 'utf8') : null,
+        skills: { build: roles.skills.build.map((n) => loadSkill(n)), audit: roles.skills.audit.map((n) => loadSkill(n)) },
+      };
       createLoop({
+        context,
         dir, specFile: path.resolve(need(v.spec, 'spec')), criteriaFile: path.resolve(need(v.criteria, 'criteria')), now: new Date().toISOString(),
         config: {
           workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
@@ -150,7 +157,7 @@ async function main(): Promise<number> {
     const read = (name: string) => fs.readFileSync(path.join(PROMPTS_DIR, name), 'utf8');
     const promptDir = path.join(out, 'prompts-sent'); fs.mkdirSync(promptDir, { recursive: true });
     const launch = async (role: string, workdir: string, prompt: string) => {
-      const promptFile = path.join(promptDir, role + '.txt'); fs.writeFileSync(promptFile, prompt);
+      const promptFile = path.join(promptDir, role + '.txt'); fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), projectRules: null, skills: [] }));
       return runRole({ adapter, auth, exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'improve', role, promptFile, model, budgetUsd, timeoutMs: 30 * 60_000 });
     };
     const readJson = (f: string): unknown => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };

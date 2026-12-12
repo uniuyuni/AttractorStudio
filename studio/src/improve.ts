@@ -16,7 +16,9 @@ export const MAX_CHANGES = 2;
 export const MAX_SIZE_CHANGE = 0.3;
 
 export interface ProposedChange { file: string; problem: string; evidence: string[]; expectedEffect: string; risk: string }
-export interface Proposal { changes: ProposedChange[]; noChangeReason?: string }
+/** An idea the improver may not act on itself: a change to the fixed rules, a project rule, or a new skill. For the person. */
+export interface Suggestion { kind: 'fixed-rule' | 'project-rule' | 'skill'; text: string; evidence: string[] }
+export interface Proposal { changes: ProposedChange[]; noChangeReason?: string; suggestions?: Suggestion[] }
 export interface ReviewEntry { file: string; decision: 'accept' | 'reject'; reasons: string }
 
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
@@ -63,7 +65,12 @@ export function parseProposal(raw: unknown): { proposal: Proposal | null; proble
     }
     changes.push({ file: c.file, problem: c.problem, evidence: c.evidence as string[], expectedEffect: c.expectedEffect, risk: c.risk });
   }
-  return { proposal: problems.length ? null : { changes, ...(isStr(o.noChangeReason) ? { noChangeReason: o.noChangeReason } : {}) }, problems };
+  const suggestions: Suggestion[] = [];
+  for (const s of (Array.isArray(o.suggestions) ? o.suggestions : []) as Record<string, unknown>[]) {
+    if ((s?.kind === 'fixed-rule' || s?.kind === 'project-rule' || s?.kind === 'skill') && isStr(s.text) && Array.isArray(s.evidence) && s.evidence.every(isStr)) suggestions.push({ kind: s.kind, text: s.text, evidence: s.evidence as string[] });
+    else problems.push('each suggestion needs kind (fixed-rule/project-rule/skill), text and evidence');
+  }
+  return { proposal: problems.length ? null : { changes, ...(isStr(o.noChangeReason) ? { noChangeReason: o.noChangeReason } : {}), ...(suggestions.length ? { suggestions } : {}) }, problems };
 }
 
 export function parseReview(raw: unknown): { entries: ReviewEntry[]; problems: string[] } {

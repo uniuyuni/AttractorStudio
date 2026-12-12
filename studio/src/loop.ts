@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, type Criteria } from './criteria.ts';
+import { frame, loadFixedRules, type Skill } from './context.ts';
 import { commitAll, ensureRepo, exportSnapshot, restoreTo } from './gitOps.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
@@ -55,7 +56,15 @@ export function loadState(d: RunDir): LoopState | null {
   return fs.existsSync(statePath(d)) ? (JSON.parse(fs.readFileSync(statePath(d), 'utf8')) as LoopState) : null;
 }
 
-export interface StartOptions { dir: RunDir; config: LoopConfig; specFile: string; criteriaFile: string; now: string }
+/** The rules and skills in force for a run; stored with the run so a resume uses the same text. */
+export interface LoopContext { fixed: string; projectRules: string | null; skills: { build: Skill[]; audit: Skill[] } }
+const contextPath = (d: RunDir) => path.join(loopDir(d), 'context.json');
+export function loadContext(d: RunDir): LoopContext {
+  if (fs.existsSync(contextPath(d))) return JSON.parse(fs.readFileSync(contextPath(d), 'utf8')) as LoopContext;
+  return { fixed: loadFixedRules(), projectRules: null, skills: { build: [], audit: [] } };
+}
+
+export interface StartOptions { dir: RunDir; config: LoopConfig; specFile: string; criteriaFile: string; now: string; context?: LoopContext }
 
 /** First start: copy the inputs into the run folder and write the initial state. */
 export function createLoop(o: StartOptions): LoopState {
@@ -63,6 +72,7 @@ export function createLoop(o: StartOptions): LoopState {
   fs.mkdirSync(loopDir(o.dir), { recursive: true });
   fs.copyFileSync(o.specFile, path.join(loopDir(o.dir), 'spec.md'));
   fs.copyFileSync(o.criteriaFile, path.join(loopDir(o.dir), 'criteria.json'));
+  writeAtomic(contextPath(o.dir), JSON.stringify(o.context ?? { fixed: loadFixedRules(), projectRules: null, skills: { build: [], audit: [] } }, null, 2) + '\n');
   const s: LoopState = {
     schema: 1, runId: o.dir.id, createdAt: o.now, config: o.config, attempts: [], accepted: null,
     passHistory: [], knownMutations: [], costUsd: 0, elapsedMs: 0, final: null,
@@ -88,6 +98,8 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const cfg = s.config;
   const spec = fs.readFileSync(path.join(loopDir(dir), 'spec.md'), 'utf8');
   const criteria = readCriteria(path.join(loopDir(dir), 'criteria.json'));
+  const ctx = loadContext(dir);
+  const framed = (role: 'build' | 'audit', prompt: string) => frame(prompt, { fixed: ctx.fixed, projectRules: ctx.projectRules, skills: ctx.skills[role] });
   const readAudit = (file: string): Audit => JSON.parse(fs.readFileSync(path.join(dir.root, file), 'utf8')) as Audit;
   const save = () => saveState(dir, s);
   const finish = (f: Omit<Final, 'at'>) => { s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`); };
@@ -126,7 +138,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
       const prompt = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined });
-      const res = await deps.runRole({ role: 'build', workdir: cfg.workdir, prompt, cfg: cfg.build, budgetUsd: Math.min(cfg.build.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+      const res = await deps.runRole({ role: 'build', workdir: cfg.workdir, prompt: framed('build', prompt), cfg: cfg.build, budgetUsd: Math.min(cfg.build.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
       if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
       const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
       writeAtomic(reportFile, res.reportText);
@@ -149,7 +161,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
-      const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt, cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+      const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
       if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
       const run = summarize('audit', a, res.record, res.recordPath, dir);
       a.runs.push(run); a.auditTries++;
