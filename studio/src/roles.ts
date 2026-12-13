@@ -7,6 +7,8 @@ import type { AuthMode } from './types.ts';
 export interface RoleDefault { cli: string; model: string; auth: AuthMode }
 export interface Roles {
   schema: 1; build: RoleDefault; audit: RoleDefault; preflight: { model: string };
+  /** When present, the build step is split: `build` plans, `coder` writes the code. */
+  coder?: RoleDefault;
   /** Names of skills (skills/<name>.md) given to each role. */
   skills: { build: string[]; audit: string[] };
 }
@@ -18,7 +20,8 @@ export function parseRoles(raw: unknown): Roles {
   const errs: string[] = [];
   if (typeof o !== 'object' || o === null) throw new Error('roles: not a JSON object');
   if (o.schema !== 1) errs.push('schema must be 1');
-  for (const k of ['build', 'audit'] as const) {
+  for (const k of ['build', 'audit', 'coder'] as const) {
+    if (k === 'coder' && o.coder === undefined) continue;
     const r = o[k];
     if (typeof r?.cli !== 'string' || typeof r?.model !== 'string' || !r.model) errs.push(`${k} needs cli and model`);
     if (r?.auth !== 'subscription' && r?.auth !== 'apiKey') errs.push(`${k}.auth must be subscription or apiKey`);
@@ -31,7 +34,7 @@ export function parseRoles(raw: unknown): Roles {
   };
   const skills = { build: names(o.skills?.build, 'build'), audit: names(o.skills?.audit, 'audit') };
   if (errs.length) throw new Error('roles: ' + errs.join('; '));
-  return { schema: 1, build: o.build, audit: o.audit, preflight: { model: o.preflight.model }, skills };
+  return { schema: 1, build: o.build, audit: o.audit, ...(o.coder ? { coder: o.coder } : {}), preflight: { model: o.preflight.model }, skills };
 }
 
 export function loadRoles(file?: string): Roles {

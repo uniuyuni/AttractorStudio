@@ -64,7 +64,7 @@ export function promptsSha(dir = PROMPTS_DIR): string {
 export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Audit | null, specText: string, prompts: string, context?: LedgerEntry['config']['context']): LedgerEntry {
   const runs = s.attempts.flatMap((a) => a.runs);
   const judged = s.attempts.filter((a) => a.judgement);
-  const BUILD_ROLES = ['build', 'plan', 'code', 'review'];
+  const BUILD_ROLES = ['build', 'plan', 'code', 'fix'];
   const sum = (role: 'build' | 'audit', f: (r: (typeof runs)[number]) => number) => runs.filter((r) => (role === 'build' ? BUILD_ROLES.includes(r.role) : r.role === role)).reduce((n, r) => n + f(r), 0);
   const r2 = (n: number) => Math.round(n * 1000) / 1000;
   const fs_ = lastAudit?.findings ?? [];

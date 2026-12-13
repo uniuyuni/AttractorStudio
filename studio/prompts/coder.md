@@ -3,12 +3,12 @@
 ---
 
 ## Your part of this round: CODER
-The work above is done by two people this round. A LEAD made the design decisions and wrote the work order below; the lead will review what you write. You write the code and the tests.
+The work above is done by two people this round. A LEAD made the design decisions and wrote the work order below; an independent reviewer will read what you write. You write the code and the tests.
 
 - Follow the work order. Do not redesign, and do not add what it does not ask for.
 - Where the work order is wrong, impossible or silent, do the closest correct thing that the instructions above allow, and say exactly where and why in your report.
 - Run the tests yourself before you finish, and report the real result.
-- Your final message is a report to the lead: what you changed (files), what you ran and saw, every deviation from the work order, and anything you could not do.
+- Your final message is a report: what you changed (files), what you ran and saw, every deviation from the work order, and anything you could not do.
 
 ## The lead's work order
 {{plan}}

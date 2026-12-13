@@ -240,27 +240,41 @@ test('a role run that was cut off (log without a record) is called out in the su
   assert.ok(sum.attention.some((a: string) => /08-build/.test(a) && /NOT in the total/.test(a)));
 });
 
-test('split build: the lead plans, the coder writes with that plan, the lead reviews; the review is the report the auditor gets', async () => {
-  const f = setup([{ A: 'pass', B: 'pass' }]);
-  const st = loadState(f.dir)!; st.config.coder = { model: 'c', auth: 'subscription' };
-  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
-  const inner = f.deps.runRole;
-  f.deps.runRole = async (c) => {
-    if (c.role === 'plan') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'PLAN: two modules' } as RoleResult; }
-    if (c.role === 'code') { f.calls.push(c); fs.writeFileSync(path.join(c.workdir, 'built-code.txt'), 'x'); return { ...record(c, 0, 0.25), reportText: 'CODER: done, 3 tests' } as RoleResult; }
-    if (c.role === 'review') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'REVIEW: fixed one test' } as RoleResult; }
-    return inner(c);
+test('split build: lead plans, coder writes, an independent review reads a clean copy, the coder answers it; the auditor gets the coder\'s final report', async () => {
+  const run = async (reviewText: string) => {
+    const f = setup([{ A: 'pass', B: 'pass' }]);
+    const st = loadState(f.dir)!; st.config.coder = { model: 'c', auth: 'subscription' };
+    fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+    const inner = f.deps.runRole;
+    f.deps.runRole = async (c) => {
+      if (c.role === 'plan') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'PLAN: two modules' } as RoleResult; }
+      if (c.role === 'code') { f.calls.push(c); fs.writeFileSync(path.join(c.workdir, 'built-code.txt'), 'x'); return { ...record(c, 0, 0.25), reportText: 'CODER: done, 3 tests' } as RoleResult; }
+      if (c.role === 'lens-code-review') {
+        f.calls.push(c);
+        assert.ok(fs.existsSync(path.join(c.workdir, 'built-code.txt')), 'the reviewer sees what the coder wrote');
+        assert.ok(!fs.existsSync(path.join(c.workdir, '.git')) && path.relative(f.workdir, c.workdir).startsWith('..'), 'in a clean copy outside the work folder');
+        assert.doesNotMatch(c.prompt, /PLAN: two modules|CODER: done/); // independent: neither the plan nor the coder's story
+        return { ...record(c, 0, 0.25), reportText: reviewText } as RoleResult;
+      }
+      if (c.role === 'fix') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'CODER: fixed the review item' } as RoleResult; }
+      return inner(c);
+    };
+    const { state } = await runLoop(f.dir, f.deps);
+    assert.equal(state.final?.kind, 'done');
+    return { f, state };
   };
-  const { state } = await runLoop(f.dir, f.deps);
-  assert.equal(state.final?.kind, 'done');
-  assert.deepEqual(f.calls.map((c) => [c.role, c.cfg.model]), [['plan', 'b'], ['code', 'c'], ['review', 'b'], ['audit', 'a']]);
-  const [plan, code, review, aud] = f.calls;
+  const a = await run('**Must fix:**\n1. markers in inline code\nVerdict: fix 1 first.');
+  assert.deepEqual(a.f.calls.map((c) => [c.role, c.cfg.model]), [['plan', 'b'], ['code', 'c'], ['lens-code-review', 'a'], ['fix', 'c'], ['audit', 'a']]);
+  const [plan, code, , fix, aud] = a.f.calls;
   assert.match(plan!.prompt, /SPEC BODY/); assert.match(plan!.prompt, /LEAD, planning only/);
-  assert.match(code!.prompt, /PLAN: two modules/); assert.match(code!.prompt, /SPEC BODY/);
-  assert.match(review!.prompt, /PLAN: two modules/); assert.match(review!.prompt, /CODER: done, 3 tests/); assert.match(review!.prompt, /git diff [0-9a-f]{40}/);
-  assert.match(aud!.prompt, /REVIEW: fixed one test/);
-  assert.doesNotMatch(aud!.prompt, /PLAN: two modules/);
-  for (const c of [plan, code, review]) assert.doesNotMatch(c!.prompt, /\{\{/);
-  assert.equal(state.costUsd, 3 * 0.25 + 0.5);
-  assert.ok(fs.existsSync(path.join(f.dir.root, 'loop', 'reports', 'r1-a1-plan.md')));
+  assert.match(code!.prompt, /PLAN: two modules/);
+  assert.match(fix!.prompt, /markers in inline code/); assert.match(fix!.prompt, /PLAN: two modules/); assert.match(fix!.prompt, /CODER: done, 3 tests/);
+  assert.match(aud!.prompt, /CODER: fixed the review item/);
+  for (const c of [plan, code, fix]) assert.doesNotMatch(c!.prompt, /\{\{/);
+  assert.equal(a.state.costUsd, 4 * 0.25 + 0.5);
+  assert.ok(fs.existsSync(path.join(a.f.dir.root, 'loop', 'reports', 'r1-a1-review.md')));
+  // a clean review: no second pass, the coder's first report goes to the auditor
+  const b = await run('Looks good. Ship.');
+  assert.deepEqual(b.f.calls.map((c) => c.role), ['plan', 'code', 'lens-code-review', 'audit']);
+  assert.match(b.f.calls[3]!.prompt, /CODER: done, 3 tests/);
 });

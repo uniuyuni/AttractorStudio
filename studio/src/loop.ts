@@ -110,7 +110,12 @@ export function codeNotesSection(notes: string): string {
     'The audit above decides what is wrong; fix its findings first. Treat each note below as a lead: reproduce it yourself before you change anything, and leave alone whatever the specification does not ask for.\n\n' + clip(notes.trim());
 }
 
-const loadPart = (name: 'lead-plan' | 'coder' | 'lead-review') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
+const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
+
+/** The review procedure's headings for things to change; a review without them ("Looks good") needs no second pass. */
+export function reviewAsksForFixes(review: string): boolean {
+  return /\b(must|should)[ -]fix\b/i.test(review);
+}
 
 export interface LoopResult { state: LoopState; summaryPath: string }
 
@@ -203,32 +208,56 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       if (!prevAudit && fs.existsSync(specReviewPath)) prompt += specNotesSection(fs.readFileSync(specReviewPath, 'utf8'));
       const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
       if (acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile))) prompt += codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8'));
-      // One builder, or (when a coder model is set) lead plans -> coder writes -> lead reviews and corrects.
-      const parts: { role: RoleName; rc: RoleConfig; text: (plan: string, coderReport: string) => string }[] = cfg.coder
-        ? [
-          { role: 'plan', rc: cfg.build, text: () => renderTemplate(loadPart('lead-plan'), { task: prompt }) },
-          { role: 'code', rc: cfg.coder, text: (plan) => renderTemplate(loadPart('coder'), { task: prompt, plan }) },
-          { role: 'review', rc: cfg.build, text: (plan, coderReport) => renderTemplate(loadPart('lead-review'), { task: prompt, plan, coderReport, base: a.baseCommit ?? 'HEAD' }) },
-        ]
-        : [{ role: 'build', rc: cfg.build, text: () => prompt }];
-      const said: string[] = [];
+      // One builder, or (when a coder is configured): the lead plans -> the coder writes -> a reviewer who saw neither
+      // the plan nor the coder's reasoning reads the result in a fresh copy -> the coder answers the review.
       let stop = false;
-      for (const p of parts) {
-        const over = p.role !== parts[0]!.role ? outOfBudget() : null;
-        if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); stop = true; break; }
-        const res = await deps.runRole({ role: p.role, workdir: cfg.workdir, prompt: framed('build', p.text(said[0] ?? '', said[1] ?? '')), cfg: p.rc, budgetUsd: Math.min(p.rc.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
-        if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); stop = true; break; }
-        const run = summarize(p.role, a, res.record, res.recordPath, dir);
+      /** One run in the work folder; null = the loop must stop. */
+      const part = async (role: RoleName, rc: RoleConfig, text: string): Promise<string | null> => {
+        const over = a.runs.some((r) => r.round === a.round) ? outOfBudget() : null; // the step's first run was already checked
+        if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
+        const res = await deps.runRole({ role, workdir: cfg.workdir, prompt: framed('build', text), cfg: rc, budgetUsd: Math.min(rc.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+        if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
+        const run = summarize(role, a, res.record, res.recordPath, dir);
         a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
-        said.push(res.reportText.trim() || `(the ${p.role} run ended with "${run.endReason}" and said nothing)`);
-        if (p.role !== 'build') writeAtomic(path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-${p.role}.md`), said[said.length - 1]!);
+        const out = res.reportText.trim() || `(the ${role} run ended with "${run.endReason}" and said nothing)`;
+        if (role !== 'build') writeAtomic(path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-${role}.md`), out);
         save();
-        deps.log(`  ${p.role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
-        if (unsafe(run)) { stop = true; break; }
+        deps.log(`  ${role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+        return unsafe(run) ? null : out;
+      };
+      let finalReport: string | null;
+      if (!cfg.coder) {
+        finalReport = await part('build', cfg.build, prompt);
+      } else {
+        finalReport = null;
+        const plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: prompt }));
+        const coded = plan === null ? null : await part('code', cfg.coder, renderTemplate(loadPart('coder'), { task: prompt, plan }));
+        if (plan !== null && coded !== null) {
+          finalReport = coded;
+          const over = outOfBudget();
+          if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); stop = true; }
+          else {
+            // The review happens on a clean copy of what the coder left, with the previous accepted version beside it.
+            const coderCommit = commitAll(cfg.workdir, `studio: round ${a.round} attempt ${a.attempt} (coder, before review)`);
+            const wd = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-review`);
+            fs.rmSync(wd, { recursive: true, force: true });
+            exportSnapshot(cfg.workdir, coderCommit, wd);
+            if (s.accepted) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
+            fs.writeFileSync(path.join(wd, 'spec.md'), spec);
+            const store = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-review.md`);
+            if (!(await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs))) stop = true;
+            else {
+              const review = fs.readFileSync(store, 'utf8');
+              if (reviewAsksForFixes(review)) {
+                finalReport = await part('fix', cfg.coder, renderTemplate(loadPart('coder-fix'), { task: prompt, plan, coderReport: coded, review: clip(review) }));
+              }
+            }
+          }
+        }
       }
-      if (stop) break;
+      if (stop || finalReport === null) break;
       const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
-      writeAtomic(reportFile, said[said.length - 1]!); // the last voice (the builder, or the reviewing lead) is the report the auditor checks
+      writeAtomic(reportFile, finalReport); // the last voice of the build step is the report the auditor checks
       a.reportFile = rel(dir, reportFile); a.phase = 'built'; save();
     } else if (step.kind === 'commit') {
       a.buildCommit = commitAll(cfg.workdir, `studio: round ${a.round} attempt ${a.attempt} (builder)`);

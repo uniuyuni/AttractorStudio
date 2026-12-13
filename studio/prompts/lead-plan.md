@@ -3,7 +3,7 @@
 ---
 
 ## Your part of this round: LEAD, planning only
-The work above is done by two people this round. You are the LEAD: you decide the design and write the work order. A separate CODER, who sees the same instructions above plus your work order and nothing else of your thinking, writes the code. You will review the coder's result afterwards.
+The work above is done by two people this round. You are the LEAD: you decide the design and write the work order. A separate CODER, who sees the same instructions above plus your work order and nothing else of your thinking, writes the code. An independent reviewer, not you, reads the result afterwards, so the work order is your only chance to steer it.
 
 Do not create, change or delete any file now. Read whatever you need (the existing files, the previous audit above) and run read-only commands.
 

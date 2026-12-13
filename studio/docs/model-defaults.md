@@ -29,3 +29,9 @@ experiments. Pick defaults from public data plus the few runs we already have, t
 
 1. The New Stack, "Claude Sonnet 5.5 vs Opus 5.5": https://thenewstack.io/claude-sonnet-5-5-vs-opus-5-5/
 2. T. Song, "When Does a Second Model Help? Cross-Model Review in LLM Verification", arXiv:2610.01471: https://arxiv.org/abs/2610.01471
+
+## 2026-12-13: split build is the default
+Decision by the owner after two measured runs on the mdtoc trial (one each, so indicative only):
+- Sonnet 5.5 as the only builder: 3 rounds, not finished, $6.41 (ledger: mdtoc-trial-6). Cheap building, but the extra round's audit cost more than it saved.
+- Opus 5.5 plans, Sonnet 5.5 codes, Opus 5.5 reviews its own plan's result: done in 2 rounds, $4.15 (mdtoc-trial-7). The lead's review reported "all verified" and the independent audit still found 1 critical and 2 major defects.
+So: `build` (Opus 5.5) is the lead who only plans, `coder` (Sonnet 5.5) writes the code, the review before the audit is done by a fresh session with the vendored ponytail procedure (not by the lead who designed it), and the coder answers that review. `--single-builder` gives the old single-builder form.

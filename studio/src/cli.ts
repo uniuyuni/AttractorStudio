@@ -25,7 +25,8 @@ const USAGE = `usage:
   studio loop --workdir DIR --spec F --criteria F --model M [--build-model M] [--audit-model M]
               [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
               [--total-min N] [--runs-root DIR] [--id ID] [--ledger F] [--roles F] [--rules F]
-              [--coder-model M]  (split the build: --build-model is the lead that plans and reviews, M writes the code)
+              [--coder-model M] [--single-builder]  (by default the build is split: --build-model is the lead who plans,
+              the coder writes the code, an independent review follows, the coder answers it; --single-builder = one builder does all)
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               (an existing --id resumes that run; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
@@ -49,7 +50,7 @@ const OPTIONS = {
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
-  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'audit-model': { type: 'string' },
+  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
@@ -139,7 +140,7 @@ async function main(): Promise<number> {
           workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
           build: role(v['build-model'], v['build-auth'], roles.build), audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,
-          ...(v['coder-model'] ? { coder: role(v['coder-model'], v['build-auth'], roles.build) } : {}),
+          ...(!v['single-builder'] && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
           allowRead: common.extraReadable, requireCmds: common.requireCmds,
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
         },
