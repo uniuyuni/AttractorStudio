@@ -13,6 +13,7 @@ import { renderStatus } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { planLens, stageLens } from './lens.ts';
+import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
 import { auditorPrompt, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
@@ -85,7 +86,7 @@ export function createLoop(o: StartOptions): LoopState {
 
 function summarize(role: RoleName, a: { round: number; attempt: number }, rec: RunRecord, recordPath: string, d: RunDir): RunSummary {
   return {
-    role, round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
+    role, ...(rec.models?.[0] ? { model: rec.models[0] } : {}), round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
     tokens: rec.tokens, costUsd: rec.costUsd ?? 0, costBasis: rec.costBasis, endReason: rec.endReason,
     outsideAttempts: rec.outsideAttempts.length, escapes: rec.escapes.length, secretsClean: rec.secretScan.clean,
   };
@@ -127,6 +128,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const spec = fs.readFileSync(path.join(loopDir(dir), 'spec.md'), 'utf8');
   const criteria = readCriteria(path.join(loopDir(dir), 'criteria.json'));
   const ctx = loadContext(dir);
+  const ctx_ = ctx;
   const framed = (role: 'build' | 'audit', prompt: string) => frame(prompt, { fixed: ctx.fixed, projectRules: ctx.projectRules, skills: ctx.skills[role] });
   const readAudit = (file: string): Audit => JSON.parse(fs.readFileSync(path.join(dir.root, file), 'utf8')) as Audit;
   /** Rewrite the hand-over note (work folder + run folder). Never lets a failure here stop the loop. */
@@ -208,6 +210,60 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       if (!prevAudit && fs.existsSync(specReviewPath)) prompt += specNotesSection(fs.readFileSync(specReviewPath, 'utf8'));
       const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
       if (acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile))) prompt += codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8'));
+      // The council: before the build when the records show the work is stuck, or when the lead asks for one.
+      const councilFile = path.join(loopDir(dir), 'councils', `r${a.round}-a${a.attempt}.md`);
+      let councilHeld = !!s.councils?.some((c) => c.round === a.round && c.attempt === a.attempt);
+      const holdCouncil = async (triggers: Trigger[]): Promise<{ decision: string | null; stop: boolean }> => {
+        if (councilHeld && fs.existsSync(councilFile)) return { decision: fs.readFileSync(councilFile, 'utf8'), stop: false }; // resumed after it met
+        const why = cfg.council?.off ? 'the council is switched off' : councilAllowed(s, a, remaining());
+        if (why) { deps.log(`  council not held (${why}): ${triggers.map((t) => t.kind).join(', ')}`); return { decision: null, stop: false }; }
+        councilHeld = true;
+        const members = cfg.council?.members?.length ? cfg.council.members : DEFAULT_MEMBERS;
+        const chair = cfg.council?.chair ?? DEFAULT_CHAIR;
+        deps.log(`  council (${triggers.map((t) => t.kind).join(', ')}): ${members.join(', ')}; chair ${chair}`);
+        const before = s.costUsd;
+        const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
+        const reports = [acc?.reportFile, acc ? `loop/reports/r${acc.round}-a${acc.attempt}-plan.md` : undefined]
+          .filter((f): f is string => !!f && fs.existsSync(path.join(dir.root, f))).map((f) => `### ${path.basename(f)}\n${fs.readFileSync(path.join(dir.root, f), 'utf8')}`).join('\n\n');
+        const ctx: CouncilContext = { triggers, question: questionFor(triggers), spec, criteria, audit: prevAudit, reports };
+        const base = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-council`);
+        fs.rmSync(base, { recursive: true, force: true });
+        const perRun = COUNCIL_BUDGET_USD / (2 * members.length + 1);
+        const one = async (role: 'council' | 'chair', model: string, wd: string, text: string): Promise<string | null> => {
+          if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd); // each member works in its own copy
+          const res = await deps.runRole({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.build.auth }, budgetUsd: Math.min(perRun, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+          if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
+          const run = summarize(role, a, res.record, res.recordPath, dir);
+          a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs; save();
+          deps.log(`    ${role} ${model}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+          return unsafe(run) ? null : res.reportText.trim() || '(no answer)';
+        };
+        const first: string[] = [];
+        for (const [i, m] of members.entries()) { const r = await one('council', m, path.join(base, `m${i + 1}`), memberPrompt(ctx)); if (r === null) return { decision: null, stop: true }; first.push(r); }
+        const finals: string[] = [];
+        for (const [i, m] of members.entries()) {
+          const others = first.filter((_, j) => j !== i);
+          const r = await one('council', m, path.join(base, `m${i + 1}`), critiquePrompt(ctx, first[i]!, others));
+          if (r === null) return { decision: null, stop: true };
+          finals.push(r);
+        }
+        const decision = await one('chair', chair, path.join(base, 'chair'), chairPrompt(ctx, finals));
+        if (decision === null) return { decision: null, stop: true };
+        const dirC = path.dirname(councilFile);
+        members.forEach((m, i) => writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-member${i + 1}.md`), `# Member ${i + 1} (${m})\n\n## First answer\n${first[i]}\n\n## Final answer\n${finals[i]}\n`));
+        writeAtomic(councilFile, decision + '\n');
+        (s.councils ??= []).push({ round: a.round, attempt: a.attempt, triggers, question: ctx.question, decisionFile: rel(dir, councilFile), costUsd: Math.round((s.costUsd - before) * 1000) / 1000, members, chair });
+        save();
+        return { decision, stop: false };
+      };
+      if (prevAudit) {
+        const triggers = councilTriggers(s, a, prevAudit);
+        if (triggers.length) {
+          const c = await holdCouncil(triggers);
+          if (c.stop) break;
+          if (c.decision) prompt += decisionSection(c.decision);
+        }
+      }
       // One builder, or (when a coder is configured): the lead plans -> the coder writes -> a reviewer who saw neither
       // the plan nor the coder's reasoning reads the result in a fresh copy -> the coder answers the review.
       let stop = false;
@@ -230,7 +286,20 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         finalReport = await part('build', cfg.build, prompt);
       } else {
         finalReport = null;
-        const plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: prompt }));
+        let plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: prompt }));
+        if (plan !== null) {
+          const [order, question] = splitCouncilRequest(plan);
+          plan = order;
+          if (question) {
+            const c = await holdCouncil([{ kind: 'lead', detail: question }]);
+            if (c.stop) { stop = true; plan = null; }
+            else if (c.decision) {
+              prompt += decisionSection(c.decision);
+              plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: prompt }) + '\n\nThe council has decided the question you raised (see "Council decision" above). Write the final work order now; do not ask for a council again.');
+              if (plan !== null) plan = splitCouncilRequest(plan)[0];
+            }
+          }
+        }
         const coded = plan === null ? null : await part('code', cfg.coder, renderTemplate(loadPart('coder'), { task: prompt, plan }));
         if (plan !== null && coded !== null) {
           finalReport = coded;

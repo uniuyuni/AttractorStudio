@@ -30,7 +30,7 @@ function record(c: RoleCall, n: number, cost: number, extra: Partial<RunRecord> 
 
 interface Fx { dir: ReturnType<typeof openRunDir>; deps: LoopDeps; calls: RoleCall[]; workdir: string; }
 
-function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: number; preflightFailAt?: number; crashOnAuditCall?: number } = {}): Fx {
+function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: number; preflightFailAt?: number; crashOnAuditCall?: number; council?: boolean } = {}): Fx {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-loop-'));
   const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
   const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
@@ -41,6 +41,7 @@ function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: numb
     config: {
       workdir, snapshotsRoot: path.join(root, 'work-studio-snapshots'), limits: { ...DEFAULT_LIMITS, ...opts.limits }, roleTimeoutMs: 1000,
       build: { model: 'b', auth: 'subscription' }, audit: { model: 'a', auth: 'subscription' }, cli: 'fake',
+      ...(opts.council ? {} : { council: { off: true } }), // most tests are about other things
     },
   });
   const calls: RoleCall[] = [];
@@ -277,4 +278,65 @@ test('split build: lead plans, coder writes, an independent review reads a clean
   const b = await run('Looks good. Ship.');
   assert.deepEqual(b.f.calls.map((c) => c.role), ['plan', 'code', 'lens-code-review', 'audit']);
   assert.match(b.f.calls[3]!.prompt, /CODER: done, 3 tests/);
+});
+
+/** Answers for council members and the chair; everything else goes to the usual fakes. */
+function withCouncil(f: Fx, plan?: (c: RoleCall, n: number) => string) {
+  const inner = f.deps.runRole; let m = 0; let p = 0;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'council') { f.calls.push(c); m++; assert.ok(path.relative(f.workdir, c.workdir).startsWith('..'), 'members work in their own copies'); return { ...record(c, 0, 0.1), reportText: `ANSWER ${m} (${c.cfg.model})` } as RoleResult; }
+    if (c.role === 'chair') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'CHAIR DECISION: rewrite the parser' } as RoleResult; }
+    if (c.role === 'plan' && plan) { f.calls.push(c); p++; return { ...record(c, 0, 0.1), reportText: plan(c, p) } as RoleResult; }
+    if (c.role === 'code') { f.calls.push(c); fs.writeFileSync(path.join(c.workdir, `built-c${f.calls.length}.txt`), 'x'); return { ...record(c, 0, 0.1), reportText: 'CODED' } as RoleResult; }
+    if (c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'Looks good. Ship.' } as RoleResult; }
+    return inner(c);
+  };
+}
+
+test('council: a flat round calls it before the next build; members answer, critique each other blind, the chair decides, the builder gets the decision', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass' }, { A: 'pass', B: 'pass' }], { council: true });
+  withCouncil(f);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  const roles = f.calls.map((c) => c.role);
+  assert.deepEqual(roles, ['build', 'audit', 'build', 'audit', 'council', 'council', 'council', 'council', 'council', 'council', 'chair', 'build', 'audit']);
+  const council = f.calls.filter((c) => c.role === 'council');
+  assert.deepEqual(council.slice(0, 3).map((c) => c.cfg.model), ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5']);
+  assert.match(council[0]!.prompt, /flat: the pass count stayed at 1/);
+  // the critique of member 1 shows its own answer and the two others, without model names
+  assert.match(council[3]!.prompt, /ANSWER 1/); assert.match(council[3]!.prompt, /Member A\n.*ANSWER 2/); assert.match(council[3]!.prompt, /Member B\n.*ANSWER 3/);
+  const chair = f.calls.find((c) => c.role === 'chair')!;
+  assert.match(chair.prompt, /ANSWER 4/); assert.match(chair.prompt, /ANSWER 6/);
+  assert.match(builds(f)[2]!.prompt, /Council decision for this round[\s\S]*CHAIR DECISION: rewrite the parser/);
+  assert.doesNotMatch(f.calls.filter((c) => c.role === 'audit')[2]!.prompt, /CHAIR DECISION/); // the auditor stays independent
+  assert.equal(state.councils?.length, 1);
+  assert.equal(state.councils![0]!.triggers[0]!.kind, 'flat');
+  assert.ok(fs.existsSync(path.join(f.dir.root, 'loop', 'councils', 'r3-a1.md')));
+  assert.ok(fs.existsSync(path.join(f.dir.root, 'loop', 'councils', 'r3-a1-member2.md')));
+  assert.equal(state.councils![0]!.costUsd, 0.7);
+});
+
+test('council: the lead can ask for one in its work order; the plan is rewritten with the decision and the request never reaches the coder', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }], { council: true });
+  const st = loadState(f.dir)!; st.config.coder = { model: 'c', auth: 'subscription' };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  withCouncil(f, (_c, n) => n === 1 ? 'ORDER v1\n\n## Council request\nStream the file or read it whole?' : 'ORDER v2\n\n## Council request\nagain?');
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['plan', 'council', 'council', 'council', 'council', 'council', 'council', 'chair', 'plan', 'code', 'lens-code-review', 'audit']);
+  assert.match(f.calls[1]!.prompt, /Stream the file or read it whole\?/);
+  const code = f.calls.find((c) => c.role === 'code')!;
+  assert.match(code.prompt, /ORDER v2/); assert.doesNotMatch(code.prompt, /Council request|again\?/);
+  assert.match(code.prompt, /CHAIR DECISION/);
+  assert.equal(state.councils![0]!.triggers[0]!.kind, 'lead');
+});
+
+test('council: switched off, or out of room, the work goes on without it', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass' }, { A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.council = { off: true };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  withCouncil(f);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.ok(!f.calls.some((c) => c.role === 'council' || c.role === 'chair'));
 });

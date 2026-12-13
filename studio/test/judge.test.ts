@@ -94,3 +94,26 @@ test('a previously passing item that the audit now shows was always broken is no
   delete curr.items.find((i) => i.id === 'A')!.preexisting;
   assert.equal(judge(base({ prev, curr, round: 2, passHistory: [2] })).state, 'regression');
 });
+
+test('council triggers: flat, a heavy finding still open after a round, a reverted regression; the lead request is split off the order', async () => {
+  const { councilTriggers, splitCouncilRequest, councilAllowed } = await import('../src/council.ts');
+  const att = (o: any) => ({ round: 1, attempt: 1, phase: 'judged', baseCommit: null, buildCommit: null, snapshotDir: null, auditTries: 1, auditFile: null, auditProblems: [], reportFile: null, judgement: null, runs: [], ...o });
+  const j = (state: string, passCount: number, dropped: string[] = []) => ({ state, action: 'continue', passCount, dropped, reclassified: [], missingRequired: [], reason: '' });
+  const s: any = { attempts: [att({ round: 1, judgement: j('progress', 3) }), att({ round: 2, judgement: j('flat', 3) })], councils: [] };
+  const cur: any = att({ round: 3, phase: 'start' });
+  s.attempts.push(cur);
+  const heavy: any = { items: [], claimChecks: [], mutations: [], findings: [{ severity: 'major', text: 'Markers inside inline code are honoured by --insert' }, { severity: 'minor', text: 'tmp dirs left behind' }],
+    followUps: [{ finding: 'Markers inside inline code are honoured by --insert', status: 'open', evidence: 'e' }, { finding: 'tmp dirs left behind', status: 'open', evidence: 'e' }] };
+  const t = councilTriggers(s, cur, heavy);
+  assert.deepEqual(t.map((x: any) => x.kind), ['flat', 'persistent']);
+  assert.doesNotMatch(t[1]!.detail, /tmp dirs/); // a minor finding that lingers is not "hard"
+  const redo: any = att({ round: 2, attempt: 2, phase: 'start' });
+  const s2: any = { attempts: [att({ round: 1, judgement: j('progress', 3) }), att({ round: 2, judgement: j('regression', 2, ['F3']) }), redo] };
+  assert.deepEqual(councilTriggers(s2, redo, null).map((x: any) => x.kind), ['regression']);
+  assert.deepEqual(splitCouncilRequest('do A\n\n## Council request\nX or Y?'), ['do A', 'X or Y?']);
+  assert.deepEqual(splitCouncilRequest('do A'), ['do A', null]);
+  assert.match(councilAllowed({ ...s, councils: [{ round: 3, attempt: 1 }] }, cur, 10)!, /already met/);
+  assert.match(councilAllowed({ ...s, councils: [{ round: 1, attempt: 1 }, { round: 2, attempt: 1 }] }, cur, 10)!, /already held 2/);
+  assert.match(councilAllowed(s, cur, 1)!, /budget/);
+  assert.equal(councilAllowed(s, cur, 10), null);
+});

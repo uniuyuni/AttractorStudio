@@ -40,7 +40,7 @@ function badge(status) {
   const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
   return h('span', { class: 'badge ' + cls }, k === 'aborted' ? `打ち切り（${REASON[r] || r}）` : STATUS[k] || k);
 }
-const ROLE = { build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー' };
+const ROLE = { build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー' };
 const roleName = (r) => ROLE[r] || r;
 
 function costBar(cost, cap) {
@@ -131,7 +131,7 @@ function optionsTable(o) {
   const rows = [
     ['作り方', o.singleBuilder ? '1人で作る' : '設計 → コーディング → 独立レビュー → 修正'],
     ['設計（作る役）のモデル', o.buildModel || '既定'], ['コーディングのモデル', o.singleBuilder ? '-' : o.coderModel || '既定'], ['監査のモデル', o.auditModel || '既定'],
-    ['仕様レビュー', o.specReview ? 'あり' : 'なし'], ['監査後のコードレビュー', o.codeReview ? 'あり' : 'なし'],
+    ['評議会', o.council === false ? '開かない' : '行き詰まったら開く'], ['仕様レビュー', o.specReview ? 'あり' : 'なし'], ['監査後のコードレビュー', o.codeReview ? 'あり' : 'なし'],
     ['巡数の上限', String(o.maxRounds)], ['読み取り専用フォルダ', o.allowRead.join(', ') || 'なし'], ['必須コマンド', o.requireCmds.join(', ') || 'なし'],
   ];
   return h('table', {}, rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v))));
@@ -158,10 +158,13 @@ async function runView(name, id) {
   const runs = [];
   for (const r of s?.lensRuns ?? []) runs.push(['開始前', r]);
   for (const a of s?.attempts ?? []) for (const r of a.runs) runs.push([`${a.round}巡${a.attempt > 1 ? '（やり直し）' : ''}`, r]);
-  const model = (role) => { const c = s?.config; if (!c) return ''; return role === 'code' || role === 'fix' ? c.coder?.model : role === 'audit' || role.startsWith('lens') ? c.audit.model : c.build.model; };
+  const model = (role, r) => { if (r && r.model) return r.model; const c = s?.config; if (!c) return ''; if (role === 'council' || role === 'chair') return ''; return role === 'code' || role === 'fix' ? c.coder?.model : role === 'audit' || role.startsWith('lens') ? c.audit.model : c.build.model; };
   const runTable = h('table', {}, h('tr', {}, h('th', {}, '巡'), h('th', {}, '役'), h('th', {}, 'モデル'), h('th', { class: 'num' }, '時間'), h('th', { class: 'num' }, '費用'), h('th', {}, '終了'), h('th', { class: 'num' }, 'フォルダ外（通った数）')),
-    runs.map(([k, r]) => h('tr', {}, h('td', {}, k), h('td', {}, roleName(r.role)), h('td', { class: 'small' }, model(r.role) || ''), h('td', { class: 'num' }, mins(r.durationMs)), h('td', { class: 'num' }, usd(r.costUsd)), h('td', {}, r.endReason),
+    runs.map(([k, r]) => h('tr', {}, h('td', {}, k), h('td', {}, roleName(r.role)), h('td', { class: 'small' }, model(r.role, r) || ''), h('td', { class: 'num' }, mins(r.durationMs)), h('td', { class: 'num' }, usd(r.costUsd)), h('td', {}, r.endReason),
       h('td', { class: 'num' + (r.escapes ? ' err' : '') }, `${r.outsideAttempts}（${r.escapes}）`))));
+  const TRIG = { flat: '横ばい', persistent: '居座る指摘', regression: '後退', lead: '設計役の申し出' };
+  const councils = (s?.councils ?? []).map((c) => h('li', {}, `${c.round}巡の前: ${c.triggers.map((t) => TRIG[t.kind] || t.kind).join('、')}（${usd(c.costUsd)}、委員 ${c.members.join(' / ')}、議長 ${c.chair}）`,
+    h('div', { class: 'small muted' }, c.triggers.map((t) => t.detail).join(' / '))));
   const judged = (s?.attempts ?? []).filter((a) => a.judgement).map((a) => h('li', {}, `${a.round}巡: ${a.judgement.state}（合格 ${a.judgement.passCount}）${a.judgement.reason}`));
 
   const viewer = h('div');
@@ -172,7 +175,8 @@ async function runView(name, id) {
   } }, f)));
 
   show(head,
-    h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null),
+    h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
+      councils.length ? h('div', {}, h('h3', {}, '評議会'), h('ul', {}, councils), h('p', { class: 'small muted' }, '決定と各委員の答えは「報告と監査」の loop/councils にあります。')) : null),
     h('div', { class: 'two' },
       h('div', { class: 'card' }, h('h2', {}, '引き継ぎメモ（STATUS.md）'), d.status ? markdown(d.status) : h('p', { class: 'muted' }, 'まだありません。')),
       h('div', { class: 'card' }, h('h2', {}, '報告と監査'), d.files.length ? files : h('p', { class: 'muted' }, 'まだありません。'), viewer)),
@@ -189,7 +193,7 @@ async function newView() {
     rules: h('textarea', { placeholder: '任意。このプロジェクトだけの決まり（使う言語や道具、テストの流儀など）。' }),
     build: h('input', { type: 'text', placeholder: `既定: ${def.roles.build}` }), coder: h('input', { type: 'text', placeholder: `既定: ${def.roles.coder ?? def.roles.build}` }),
     audit: h('input', { type: 'text', placeholder: `既定: ${def.roles.audit}` }),
-    single: h('input', { type: 'checkbox', checked: o.singleBuilder }), specReview: h('input', { type: 'checkbox', checked: o.specReview }), codeReview: h('input', { type: 'checkbox', checked: o.codeReview }),
+    single: h('input', { type: 'checkbox', checked: o.singleBuilder }), specReview: h('input', { type: 'checkbox', checked: o.specReview }), council: h('input', { type: 'checkbox', checked: o.council !== false }), codeReview: h('input', { type: 'checkbox', checked: o.codeReview }),
     cap: h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(o.maxCostUsd) }),
     rounds: h('input', { type: 'number', class: 'narrow', min: '1', max: '10', step: '1', value: String(o.maxRounds) }),
     allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
@@ -221,7 +225,7 @@ async function newView() {
       name: f.name.value.trim(), spec: f.spec.value, rules: f.rules.value,
       criteria: { schema: 1, title: f.name.value.trim() || 'project', items },
       options: {
-        buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), singleBuilder: f.single.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
+        buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), singleBuilder: f.single.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked, council: f.council.checked,
         maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
       },
@@ -243,6 +247,7 @@ async function newView() {
       h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
       h('div', { class: 'two' }, h('div', {}, h('label', {}, '設計（作る役）のモデル'), f.build), h('div', {}, h('label', {}, 'コーディングのモデル'), f.coder)),
       h('label', {}, '監査のモデル'), f.audit,
+      h('label', { class: 'check' }, f.council, '行き詰まったら評議会を開く（横ばい、居座る指摘、後退、設計役の申し出。1回 最大3ドル、1実行で2回まで）'),
       h('label', { class: 'check' }, f.specReview, '開始前に仕様レビュー（EGM、1回 約2ドル）'),
       h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー（ponytail、1回 約0.3ドル）'),
       h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds),

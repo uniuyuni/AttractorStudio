@@ -104,9 +104,9 @@ test('a run started from the command line is listed and can be resumed with only
 });
 
 test('project helpers: arguments follow the options; a file outside the run is refused; the toolchain suggestion is never the home folder', () => {
-  const p: Project = { schema: 1, name: 'n', createdAt: 't', workdir: '/w/n', runsRoot: '/w/n-studio-runs', options: { buildModel: 'B', coderModel: 'C', auditModel: '', singleBuilder: true, specReview: true, codeReview: false, maxCostUsd: 6, maxRounds: 4, allowRead: ['/x/env'], requireCmds: [] } };
+  const p: Project = { schema: 1, name: 'n', createdAt: 't', workdir: '/w/n', runsRoot: '/w/n-studio-runs', options: { buildModel: 'B', coderModel: 'C', auditModel: '', singleBuilder: true, specReview: true, codeReview: false, council: false, maxCostUsd: 6, maxRounds: 4, allowRead: ['/x/env'], requireCmds: [] } };
   const a = loopArgs(p, 'n-1');
-  assert.ok(a.includes('--single-builder') && a.includes('--spec-review') && !a.includes('--coder-model') && !a.includes('--audit-model'));
+  assert.ok(a.includes('--no-council') && a.includes('--single-builder') && a.includes('--spec-review') && !a.includes('--coder-model') && !a.includes('--audit-model'));
   assert.equal(a[a.indexOf('--max-rounds') + 1], '4');
   assert.equal(a[a.indexOf('--allow-read') + 1], '/x/env');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rf-'));

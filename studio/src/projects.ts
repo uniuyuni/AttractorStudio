@@ -19,6 +19,8 @@ export interface ProjectOptions {
   singleBuilder: boolean;
   specReview: boolean;
   codeReview: boolean;
+  /** Let a council meet when the work is stuck (default on). */
+  council: boolean;
   maxCostUsd: number;
   maxRounds: number;
   /** Read-only toolchain folders (passed as --allow-read). */
@@ -40,7 +42,7 @@ export const projectFile = (runsRoot: string) => path.join(runsRoot, 'project.js
 export const inputsDir = (runsRoot: string) => path.join(runsRoot, 'project');
 
 export function defaultOptions(): ProjectOptions {
-  return { buildModel: '', coderModel: '', auditModel: '', singleBuilder: false, specReview: false, codeReview: false, maxCostUsd: 6, maxRounds: 3, allowRead: [], requireCmds: [] };
+  return { buildModel: '', coderModel: '', auditModel: '', singleBuilder: false, specReview: false, codeReview: false, council: true, maxCostUsd: 6, maxRounds: 3, allowRead: [], requireCmds: [] };
 }
 
 /** Checks the options a person typed; throws one Error listing every problem. */
@@ -48,7 +50,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   const d = { ...defaultOptions(), ...o };
   const errs: string[] = [];
   for (const k of ['buildModel', 'coderModel', 'auditModel'] as const) if (typeof d[k] !== 'string' || !MODEL_RE.test(d[k])) errs.push(`${k} is not a model name`);
-  for (const k of ['singleBuilder', 'specReview', 'codeReview'] as const) d[k] = d[k] === true;
+  for (const k of ['singleBuilder', 'specReview', 'codeReview', 'council'] as const) d[k] = d[k] === true;
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
   if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('the cost cap must be between 0 and 100 dollars');
   if (!(Number.isInteger(d.maxRounds) && d.maxRounds >= 1 && d.maxRounds <= 10)) errs.push('rounds must be a whole number from 1 to 10');
@@ -190,6 +192,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number): string
   if (o.singleBuilder) a.push('--single-builder');
   if (o.specReview) a.push('--spec-review');
   if (o.codeReview) a.push('--code-review');
+  if (o.council === false) a.push('--no-council');
   for (const d of o.allowRead) a.push('--allow-read', d);
   for (const c of o.requireCmds) a.push('--require-cmd', c);
   return a;
@@ -215,7 +218,7 @@ export function readRunFile(runRoot: string, rel: string): string {
 export function runFiles(runRoot: string): string[] {
   const out: string[] = [];
   for (const f of ['STATUS.md', 'summary.md']) if (fs.existsSync(path.join(runRoot, f))) out.push(f);
-  for (const sub of ['loop/reports', 'loop/audits', 'loop/code-reviews']) {
+  for (const sub of ['loop/councils', 'loop/reports', 'loop/audits', 'loop/code-reviews']) {
     const d = path.join(runRoot, sub);
     if (fs.existsSync(d)) for (const f of fs.readdirSync(d).sort()) if (/\.(md|json)$/.test(f)) out.push(`${sub}/${f}`);
   }

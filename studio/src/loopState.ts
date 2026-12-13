@@ -15,6 +15,8 @@ export interface LoopConfig {
   audit: RoleConfig;
   /** When set, the build step is split: `build` is the lead who plans, this one writes the code and answers an independent review. */
   coder?: RoleConfig;
+  /** The council: who sits on it, who decides, or off. Absent = the defaults in council.ts. */
+  council?: { members?: string[]; chair?: string; off?: boolean };
   cli: string;
   /** Read-only folders outside the workdir that both roles may read (toolchain). */
   allowRead?: string[];
@@ -25,10 +27,12 @@ export interface LoopConfig {
 }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'audit' | 'lens-spec-review' | 'lens-code-review';
+export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review';
 
 export interface RunSummary {
   role: RoleName;
+  /** The model the CLI reported (first one), when it reported any. */
+  model?: string;
   round: number;
   attempt: number;
   /** Path of the NN-role.record.json inside the run folder. */
@@ -76,6 +80,8 @@ export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason;
 export interface LoopState {
   /** Lens runs that belong to no round (the specification review). */
   lensRuns?: RunSummary[];
+  /** Councils held so far (see council.ts). */
+  councils?: import('./council.ts').CouncilRecord[];
   schema: 1;
   runId: string;
   createdAt: string;

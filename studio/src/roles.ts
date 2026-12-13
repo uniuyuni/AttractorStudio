@@ -9,6 +9,8 @@ export interface Roles {
   schema: 1; build: RoleDefault; audit: RoleDefault; preflight: { model: string };
   /** When present, the build step is split: `build` plans, `coder` writes the code. */
   coder?: RoleDefault;
+  /** Who sits on the council and who chairs it. */
+  council?: { members: string[]; chair: string };
   /** Names of skills (skills/<name>.md) given to each role. */
   skills: { build: string[]; audit: string[] };
 }
@@ -34,7 +36,8 @@ export function parseRoles(raw: unknown): Roles {
   };
   const skills = { build: names(o.skills?.build, 'build'), audit: names(o.skills?.audit, 'audit') };
   if (errs.length) throw new Error('roles: ' + errs.join('; '));
-  return { schema: 1, build: o.build, audit: o.audit, ...(o.coder ? { coder: o.coder } : {}), preflight: { model: o.preflight.model }, skills };
+  if (o.council !== undefined && (!Array.isArray(o.council.members) || o.council.members.length < 2 || !o.council.members.every((m: unknown) => typeof m === 'string' && m) || typeof o.council.chair !== 'string' || !o.council.chair)) throw new Error('roles: council needs at least two members and a chair');
+  return { schema: 1, build: o.build, audit: o.audit, ...(o.coder ? { coder: o.coder } : {}), ...(o.council ? { council: { members: o.council.members, chair: o.council.chair } } : {}), preflight: { model: o.preflight.model }, skills };
 }
 
 export function loadRoles(file?: string): Roles {

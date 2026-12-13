@@ -14,3 +14,6 @@ Reply with the work order, and nothing else. It must let a competent coder finis
 4. Tests: one test per behaviour the criteria name, with the exact input and expected output for the tricky ones. Say which existing tests must keep passing.
 5. Not to touch: what the coder must leave alone.
 Keep it as short as it can be while leaving no decision open.
+
+## Asking for a council (rare)
+If one design decision has a large effect on the outcome and you cannot settle it with what you can read and run here, end the work order with a section headed `## Council request` that states that one decision as a question, with the options you see. Several other models will then answer it independently and a chair will decide; you will get the decision and rewrite the work order. Do not ask for routine choices, and never ask twice in one round.
