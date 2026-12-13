@@ -221,7 +221,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       a.snapshotDir = snap; a.phase = 'snapshotted'; save();
     } else if (step.kind === 'audit') {
       const report = a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
-      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations });
+      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles: s.accepted ? changedSince(cfg.workdir, s.accepted.commit) : undefined });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
       const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });

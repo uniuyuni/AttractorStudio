@@ -40,6 +40,9 @@ export interface Audit {
 }
 
 export const MIN_NEW_MUTATIONS = 3;
+/** Upper bounds asked of the auditor (not enforced): past these, mutations mostly add cost. Real runs did 13 to 27 per audit. */
+export const MAX_NEW_MUTATIONS_FIRST = 8;
+export const MAX_NEW_MUTATIONS_LATER = 5;
 const VERDICTS: readonly string[] = ['pass', 'partial', 'fail', 'unverifiable'];
 const SEVERITIES: readonly string[] = ['critical', 'major', 'minor'];
 const CLAIMS: readonly string[] = ['confirmed', 'refuted', 'unverifiable'];

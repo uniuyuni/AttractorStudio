@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Audit } from './audit.ts';
-import { MIN_NEW_MUTATIONS } from './audit.ts';
+import { MAX_NEW_MUTATIONS_FIRST, MAX_NEW_MUTATIONS_LATER, MIN_NEW_MUTATIONS } from './audit.ts';
 import type { Criteria } from './criteria.ts';
 import { renderCriteria } from './criteria.ts';
 import { passIds } from './judge.ts';
@@ -50,6 +50,8 @@ export interface RoundPromptInput {
   /** Names of items that dropped in the attempt that was reverted. */
   regressed?: string[];
   usedMutations?: string[];
+  /** Files that differ from the previous accepted version (auditor, round 2 and later). */
+  changedFiles?: string[];
   templatesDir?: string;
 }
 
@@ -83,8 +85,21 @@ export function auditorPrompt(i: RoundPromptInput): string {
       'A finding that is still open goes into "findings" again, word for word where possible, so it can be tracked across rounds.\n' +
       prevFindings.map((f) => `- [${f.severity}${f.itemId ? ' ' + f.itemId : ''}] ${f.text}`).join('\n')
     : 'There are no earlier findings to re-check. Use an empty "followUps" array.';
+  // Later rounds: every item is still checked once, but the expensive digging goes where something could have changed.
+  const changed = i.changedFiles?.length ? i.changedFiles.map((f) => `\`${f}\``).join(', ') : null;
+  const focus = i.prevAudit
+    ? 'This is a follow-up audit, so do not repeat the whole exploration of the first one. ' +
+      'For EVERY criterion run the check named in its `how` once on the current version: that is what catches a regression, and it is not optional. ' +
+      'Spend the deeper probing (edge cases, reading code, extra experiments) only on: items that did not pass last time, the earlier findings listed above, ' +
+      `and behaviour that the changed files can affect. ${changed ? `Files that differ from the previous accepted version: ${changed}.` : 'Find the changed files with a diff against the previous version.'} ` +
+      'An item that passed last time, passes its named check now and is not touched by those files keeps `pass` with that check as evidence.'
+    : 'This is the first audit: cover every criterion thoroughly.';
+  const missed = (i.prevAudit?.mutations ?? []).filter((m) => !m.detected);
+  const survivors = missed.length
+    ? `First re-run these mutations that the tests missed in the previous audit (mark each \`known: true\`): ${missed.map((m) => m.description).join(' | ')}. Do not re-run earlier mutations that were detected.`
+    : '';
   return renderTemplate(loadTemplate('auditor', i.templatesDir), {
-    previous, followUps,
+    previous, followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
     round: String(i.round), spec: i.spec, criteria: renderCriteria(i.criteria), report: i.report?.trim() || '(the builder wrote no report)',
     previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: AUDIT_SCHEMA_TEXT,
   });

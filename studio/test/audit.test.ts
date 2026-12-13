@@ -73,8 +73,16 @@ test('prompts: first-round builder has spec+criteria; later round has the audit 
 test('prompts: auditor prompt distrusts the report, lists used mutations and demands 3 new', () => {
   const p = auditorPrompt({ spec: 'S', criteria: crit(), round: 2, prevAudit: null, report: 'ALL GOOD', usedMutations: ['flip the sort order'] });
   assert.match(p, /CLAIM, not evidence/); assert.match(p, /ALL GOOD/); assert.match(p, /flip the sort order/);
-  assert.match(p, /at least 3 NEW/); assert.match(p, /audit\.json/); assert.match(p, /"verdict": "pass\|partial\|fail\|unverifiable"/);
+  assert.match(p, /at least 3 and at most 8/); assert.match(p, /first audit: cover every criterion/); assert.match(p, /audit\.json/); assert.match(p, /"verdict": "pass\|partial\|fail\|unverifiable"/);
   assert.match(auditorPrompt({ spec: 'S', criteria: crit(), round: 1, prevAudit: null }), /\(none yet\)/);
+  // a follow-up audit: every item still gets its named check, digging goes to what changed, survivors are re-run, fewer new mutations
+  const prev = audit({ A: 'pass' });
+  const later = auditorPrompt({ spec: 'S', criteria: crit(), round: 2, prevAudit: prev, changedFiles: ['src/x.js'] });
+  assert.match(later, /For EVERY criterion run the check named in its `how` once/);
+  assert.match(later, /`src\/x\.js`/);
+  assert.match(later, /at least 3 and at most 5/);
+  assert.ok(later.includes(prev.mutations.find((m) => !m.detected)!.description));
+  assert.doesNotMatch(later, /\{\{/);
 });
 
 test('the mdtoc trial criteria file is valid and every item is required', async () => {
