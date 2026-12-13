@@ -283,10 +283,18 @@ function readAndCheck(file: string, criteria: Criteria, known: string[]) {
   return checkAudit(raw, criteria, known);
 }
 
+/** Logs in rounds/ that have no record next to them: the process was killed mid-run (a crash, a lost session). */
+export function interruptedRuns(dir: RunDir): string[] {
+  const rounds = path.join(dir.root, 'rounds');
+  if (!fs.existsSync(rounds)) return [];
+  const names = fs.readdirSync(rounds);
+  return names.filter((n) => n.endsWith('.jsonl') && !names.includes(n.replace(/\.jsonl$/, '.record.json'))).map((n) => n.replace(/\.jsonl$/, '')).sort();
+}
+
 export function writeSummary(dir: RunDir, s: LoopState, criteria: Criteria): string {
   const lastFile = s.accepted?.auditFile ?? [...s.attempts].reverse().find((a) => a.auditFile)?.auditFile;
   const last = lastFile ? (JSON.parse(fs.readFileSync(path.join(dir.root, lastFile), 'utf8')) as Audit) : null;
-  const sum = buildSummary(s, criteria, last);
+  const sum = buildSummary(s, criteria, last, interruptedRuns(dir));
   fs.writeFileSync(path.join(dir.root, 'summary.json'), JSON.stringify(sum, null, 2) + '\n');
   const md = path.join(dir.root, 'summary.md');
   fs.writeFileSync(md, renderSummaryMd(sum));

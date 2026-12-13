@@ -230,3 +230,12 @@ test('lenses: spec review runs once before round 1, code review beside each audi
   assert.equal(again.state.costUsd, state.costUsd);
   for (const c of f.calls.filter((x) => x.role === 'audit')) assert.doesNotMatch(c.prompt, /SPEC NOTE|CODE NOTE/); // the auditor stays independent
 });
+
+test('a role run that was cut off (log without a record) is called out in the summary', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  fs.mkdirSync(path.join(f.dir.root, 'rounds'), { recursive: true });
+  fs.writeFileSync(path.join(f.dir.root, 'rounds', '08-build.jsonl'), '{}');
+  await runLoop(f.dir, f.deps);
+  const sum = JSON.parse(fs.readFileSync(path.join(f.dir.root, 'summary.json'), 'utf8'));
+  assert.ok(sum.attention.some((a: string) => /08-build/.test(a) && /NOT in the total/.test(a)));
+});
