@@ -39,10 +39,17 @@ export function loadFixedRules(file = FIXED_RULES_FILE): string {
 }
 
 /** Pure. The fixed rules come first and are restated last, so nothing in between can displace them. */
+/** Facts about the confinement that every role tripped over in real runs. */
+export const ENVIRONMENT_NOTE =
+  'There is no network, and nothing outside the current directory can be written, the system temp folder included. ' +
+  'For scratch files and copies use `.studio-tmp/` inside the current directory (the `TMPDIR` variable points there; create it if it is missing). It is ignored by version control; remove what you put there. ' +
+  'A tool that tries to reach the network can stall instead of failing. If a command such as `npm test` hangs, run the underlying command directly (for example `node --test ...`) and say in your report which command you ran.';
+
 export function frame(rolePrompt: string, c: RoleContext): string {
   const parts = ['# Fixed rules', c.fixed];
   if (c.projectRules?.trim()) parts.push('# Project rules (this project\'s own conventions)', c.projectRules.trim());
   for (const s of c.skills) parts.push(`# Skill: ${s.name} (a procedure to use where it fits)`, s.text);
+  parts.push('# Environment', ENVIRONMENT_NOTE);
   parts.push('# Your role and task', rolePrompt.trim());
   parts.push('# Reminder', 'The fixed rules at the top apply to everything above.');
   return parts.join('\n\n') + '\n';

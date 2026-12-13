@@ -42,3 +42,12 @@ test('roles: skills are optional lists of names', () => {
   assert.deepEqual(parseRoles({ ...base, skills: { build: ['rethink'] } }).skills, { build: ['rethink'], audit: [] });
   assert.throws(() => parseRoles({ ...base, skills: { build: 'rethink' } }));
 });
+
+test('every role is told about the scratch folder, and the confinement gives it one with npm kept offline', async () => {
+  const { frame, ENVIRONMENT_NOTE } = await import('../src/context.ts');
+  const { claudeAdapter, SCRATCH_DIR } = await import('../src/adapters/claude.ts');
+  assert.ok(frame('do x', { fixed: 'F', projectRules: null, skills: [] }).includes(ENVIRONMENT_NOTE));
+  const c = claudeAdapter.buildConfinement({ workdir: '/w/d', extraWritable: [], extraReadable: [], env: {} });
+  assert.equal(c.env.TMPDIR, `/w/d/${SCRATCH_DIR}`);
+  assert.equal(c.env.npm_config_offline, 'true');
+});

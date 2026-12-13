@@ -33,7 +33,7 @@ export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
       filesystem: { denyRead: ['/Users/', '/Volumes/'], allowRead: readable, allowWrite: spec.extraWritable },
       network: { allowedDomains: [], strictAllowlist: true },
     },
-    env: { GIT_CONFIG_GLOBAL: '/dev/null', ...spec.env },
+    env: { GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env },
   };
 }
 
@@ -150,6 +150,13 @@ export function parseClaudeLog(text: string): ParsedLog {
   return log;
 }
 
+/** Scratch folder inside the workdir: the system temp folder is not writable in the confinement. */
+export const SCRATCH_DIR = '.studio-tmp';
+/** A scratch folder the role can write, and npm told not to wait for a network that is not there. */
+export function roleEnv(workdir: string): Record<string, string> {
+  return { TMPDIR: `${workdir}/${SCRATCH_DIR}`, npm_config_offline: 'true', npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', NO_UPDATE_NOTIFIER: '1' };
+}
+
 export const claudeAdapter: CliAdapter = {
   id: 'claude',
   apiKeyEnvVar: 'ANTHROPIC_API_KEY',
@@ -158,7 +165,7 @@ export const claudeAdapter: CliAdapter = {
   buildConfinement(spec): ConfinementFiles {
     return {
       files: { [SETTINGS_FILE]: JSON.stringify(buildSettings(spec), null, 2) + '\n' },
-      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir) },
     };
   },
   budgetArgs: (usd) => ['--max-budget-usd', String(usd)],
