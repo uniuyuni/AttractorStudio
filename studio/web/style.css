@@ -1,0 +1,47 @@
+:root { --bg: #f7f7f5; --card: #fff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e3e0; --accent: #2f5bd3; --ok: #1f8a4c; --warn: #b26b00; --bad: #c0392b; }
+@media (prefers-color-scheme: dark) { :root { --bg: #16171a; --card: #1f2024; --ink: #ececef; --muted: #9a9aa2; --line: #2e2f35; --accent: #7c9cff; --ok: #4cc283; --warn: #e0a040; --bad: #ef6b5e; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; background: var(--bg); color: var(--ink); }
+header { display: flex; align-items: center; justify-content: space-between; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 1; }
+header nav a { margin-left: 16px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.brand { font-weight: 700; color: var(--ink); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 24px 0 8px; } h3 { font-size: 14px; margin: 16px 0 6px; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.spread { justify-content: space-between; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
+.s-done { color: var(--ok); } .s-running { color: var(--accent); } .s-stopped, .s-new { color: var(--muted); } .s-aborted { color: var(--warn); } .s-safety { color: var(--bad); }
+.bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; min-width: 120px; flex: 1; }
+.bar > span { display: block; height: 100%; background: var(--accent); }
+.passes { display: flex; gap: 4px; align-items: flex-end; height: 40px; }
+.passes > span { width: 18px; background: var(--ok); border-radius: 2px 2px 0 0; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; overflow: auto; max-height: 420px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.md h1, .md h2, .md h3 { margin-top: 14px; } .md ul { padding-left: 20px; margin: 4px 0; } .md p { margin: 6px 0; } .md code { background: var(--bg); padding: 0 4px; border-radius: 4px; }
+button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+button.primary, a.primary { background: var(--accent); color: #fff; border-color: var(--accent); padding: 6px 14px; border-radius: 6px; }
+button.danger { color: var(--bad); border-color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+label { display: block; margin: 10px 0 4px; font-weight: 500; }
+input[type=text], input[type=number], textarea, select { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); }
+textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+input.narrow { width: 110px; }
+.check { display: flex; align-items: center; gap: 6px; font-weight: 400; margin: 6px 0; }
+.check input { width: auto; }
+.crit td input[type=text] { min-width: 60px; }
+.err { color: var(--bad); white-space: pre-wrap; }
+.files a { display: block; font-size: 13px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 800px) { .two { grid-template-columns: 1fr; } }
+.card > h2:first-child, .card > .row:first-child h2 { margin-top: 0; }
+.crit th:nth-child(1), .crit td:nth-child(1) { width: 90px; }
+.crit th:nth-child(4), .crit td:nth-child(4) { width: 50px; }
+.crit th:nth-child(5), .crit td:nth-child(5) { width: 70px; }

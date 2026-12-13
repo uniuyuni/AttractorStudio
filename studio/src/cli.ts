@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getAdapter } from './adapters/index.ts';
-import { runProcess } from './exec.ts';
+import { runProcess, signalChildren } from './exec.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
@@ -17,8 +17,10 @@ import { applyAccepted, checkPolicyEdits, decide, MAX_CHANGES, parseProposal, pa
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
 import type { AuthMode } from './types.ts';
+import { serve } from './serve.ts';
 
 const USAGE = `usage:
+  studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype)
   studio preflight --workdir DIR [--auth subscription|apiKey] [--runs-root DIR] [--id ID] [--model M]
   studio run --role NAME --workdir DIR --prompt-file F --model M [--budget USD] [--timeout SEC]
              [--auth subscription|apiKey] [--criteria F] [--runs-root DIR] [--id ID]
@@ -46,6 +48,7 @@ const OPTIONS = {
   cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
   ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' },
   'spec-review': { type: 'boolean' }, 'code-review': { type: 'boolean' },
+  root: { type: 'string' }, port: { type: 'string' },
   lens: { type: 'string' }, target: { type: 'string' }, context: { type: 'string', multiple: true }, step: { type: 'string' }, run: { type: 'string', multiple: true },
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
@@ -95,6 +98,11 @@ async function main(): Promise<number> {
   const adapter = getAdapter(v.cli);
   const common = { adapter, auth: authOf(v.auth ?? 'subscription'), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']) };
 
+  if (cmd === 'serve') {
+    const { url } = await serve({ root: path.resolve(v.root ?? path.join(os.homedir(), 'Prototype')), port: Number(v.port ?? 8787) });
+    console.log(`AttractorStudio GUI: ${url}  (this machine only; stop with Ctrl-C, runs keep going)`);
+    return new Promise<number>(() => { /* serve until stopped */ });
+  }
   if (cmd === 'preflight') {
     const { prepared, result } = await preflightOnly({ ...common, workdir: path.resolve(need(v.workdir, 'workdir')), model: v.model });
     printProbes(result);
@@ -146,6 +154,12 @@ async function main(): Promise<number> {
         },
       });
     }
+    // A stop request (the GUI's stop button, Ctrl-C) takes the running CLI down too; the saved state lets the same --id resume.
+    for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
+      const n = signalChildren('SIGTERM');
+      console.log(`STOPPED by ${sig} (${n} running CLI process group(s) told to stop); resume with the same --id`);
+      setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000).unref();
+    });
     const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER) }));
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);

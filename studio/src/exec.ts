@@ -23,6 +23,14 @@ export interface ProcessResult {
   endedAt: string;
 }
 
+/** Process groups of the CLIs running now, so a stop request can take them down with the loop. */
+const live = new Set<number>();
+/** Signal every running CLI's whole process group (used when the loop itself is asked to stop). */
+export function signalChildren(sig: NodeJS.Signals): number {
+  for (const pid of live) { try { process.kill(-pid, sig); } catch { /* already gone */ } }
+  return live.size;
+}
+
 /** Swappable so tests never start a real CLI. */
 export type Executor = (spec: ProcessSpec) => Promise<ProcessResult>;
 
@@ -34,6 +42,7 @@ export const runProcess: Executor = (spec) =>
     const startedAt = new Date().toISOString();
     // detached = the child leads its own process group, so a timeout can stop grandchildren too.
     const child = spawn(spec.bin, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['ignore', out, err], detached: true });
+    if (child.pid) live.add(child.pid);
     let timedOut = false;
     const killGroup = (sig: NodeJS.Signals) => {
       try { process.kill(-child.pid!, sig); } catch { /* group already gone */ }
@@ -45,6 +54,7 @@ export const runProcess: Executor = (spec) =>
     }, spec.timeoutMs);
     child.on('error', (e) => { clearTimeout(timer); fs.closeSync(out); fs.closeSync(err); reject(e); });
     child.on('close', (exitCode, signal) => {
+      if (child.pid) live.delete(child.pid);
       clearTimeout(timer);
       if (timedOut) killGroup('SIGKILL'); // stragglers that outlived the leader
       fs.closeSync(out); fs.closeSync(err);
