@@ -1,0 +1,16 @@
+{{task}}
+
+---
+
+## Your part of this round: LEAD, planning only
+The work above is done by two people this round. You are the LEAD: you decide the design and write the work order. A separate CODER, who sees the same instructions above plus your work order and nothing else of your thinking, writes the code. You will review the coder's result afterwards.
+
+Do not create, change or delete any file now. Read whatever you need (the existing files, the previous audit above) and run read-only commands.
+
+Reply with the work order, and nothing else. It must let a competent coder finish without guessing:
+1. Design: the modules/files, what each one is responsible for, and how data flows between them. In a later round: which existing parts stay as they are.
+2. Decisions: every place where the specification can be read more than one way, and the reading you chose (the most literal one), so the coder does not choose differently.
+3. The changes, in the order to make them, each small enough to check on its own. Name files and functions.
+4. Tests: one test per behaviour the criteria name, with the exact input and expected output for the tricky ones. Say which existing tests must keep passing.
+5. Not to touch: what the coder must leave alone.
+Keep it as short as it can be while leaving no decision open.

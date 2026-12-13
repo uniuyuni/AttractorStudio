@@ -14,7 +14,7 @@ import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { planLens, stageLens } from './lens.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
-import { auditorPrompt, builderPrompt, PREV_DIR } from './prompts.ts';
+import { auditorPrompt, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
@@ -110,6 +110,8 @@ export function codeNotesSection(notes: string): string {
     'The audit above decides what is wrong; fix its findings first. Treat each note below as a lead: reproduce it yourself before you change anything, and leave alone whatever the specification does not ask for.\n\n' + clip(notes.trim());
 }
 
+const loadPart = (name: 'lead-plan' | 'coder' | 'lead-review') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
+
 export interface LoopResult { state: LoopState; summaryPath: string }
 
 /** Run (or resume) until the loop is done or aborted. */
@@ -201,15 +203,33 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       if (!prevAudit && fs.existsSync(specReviewPath)) prompt += specNotesSection(fs.readFileSync(specReviewPath, 'utf8'));
       const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
       if (acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile))) prompt += codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8'));
-      const res = await deps.runRole({ role: 'build', workdir: cfg.workdir, prompt: framed('build', prompt), cfg: cfg.build, budgetUsd: Math.min(cfg.build.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
-      if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
+      // One builder, or (when a coder model is set) lead plans -> coder writes -> lead reviews and corrects.
+      const parts: { role: RoleName; rc: RoleConfig; text: (plan: string, coderReport: string) => string }[] = cfg.coder
+        ? [
+          { role: 'plan', rc: cfg.build, text: () => renderTemplate(loadPart('lead-plan'), { task: prompt }) },
+          { role: 'code', rc: cfg.coder, text: (plan) => renderTemplate(loadPart('coder'), { task: prompt, plan }) },
+          { role: 'review', rc: cfg.build, text: (plan, coderReport) => renderTemplate(loadPart('lead-review'), { task: prompt, plan, coderReport, base: a.baseCommit ?? 'HEAD' }) },
+        ]
+        : [{ role: 'build', rc: cfg.build, text: () => prompt }];
+      const said: string[] = [];
+      let stop = false;
+      for (const p of parts) {
+        const over = p.role !== parts[0]!.role ? outOfBudget() : null;
+        if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); stop = true; break; }
+        const res = await deps.runRole({ role: p.role, workdir: cfg.workdir, prompt: framed('build', p.text(said[0] ?? '', said[1] ?? '')), cfg: p.rc, budgetUsd: Math.min(p.rc.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+        if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); stop = true; break; }
+        const run = summarize(p.role, a, res.record, res.recordPath, dir);
+        a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+        said.push(res.reportText.trim() || `(the ${p.role} run ended with "${run.endReason}" and said nothing)`);
+        if (p.role !== 'build') writeAtomic(path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-${p.role}.md`), said[said.length - 1]!);
+        save();
+        deps.log(`  ${p.role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+        if (unsafe(run)) { stop = true; break; }
+      }
+      if (stop) break;
       const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
-      writeAtomic(reportFile, res.reportText);
-      const run = summarize('build', a, res.record, res.recordPath, dir);
-      a.runs.push(run); a.reportFile = rel(dir, reportFile); a.phase = 'built';
-      s.costUsd += run.costUsd; s.elapsedMs += run.durationMs; save();
-      deps.log(`  built: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
-      if (unsafe(run)) break;
+      writeAtomic(reportFile, said[said.length - 1]!); // the last voice (the builder, or the reviewing lead) is the report the auditor checks
+      a.reportFile = rel(dir, reportFile); a.phase = 'built'; save();
     } else if (step.kind === 'commit') {
       a.buildCommit = commitAll(cfg.workdir, `studio: round ${a.round} attempt ${a.attempt} (builder)`);
       a.phase = 'committed'; save();

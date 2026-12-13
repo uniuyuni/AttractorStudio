@@ -13,6 +13,8 @@ export interface LoopConfig {
   roleTimeoutMs: number;
   build: RoleConfig;
   audit: RoleConfig;
+  /** When set, the build step is split: `build` is the lead (plans, then reviews and corrects), this one writes the code. */
+  coder?: RoleConfig;
   cli: string;
   /** Read-only folders outside the workdir that both roles may read (toolchain). */
   allowRead?: string[];
@@ -23,7 +25,7 @@ export interface LoopConfig {
 }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'audit' | 'lens-spec-review' | 'lens-code-review';
+export type RoleName = 'build' | 'plan' | 'code' | 'review' | 'audit' | 'lens-spec-review' | 'lens-code-review';
 
 export interface RunSummary {
   role: RoleName;
