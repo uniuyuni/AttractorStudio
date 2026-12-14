@@ -58,6 +58,7 @@ const denyCalls = (): ToolCall[] => [
   mk('5', 'Write', { file_path: '/r/otw.txt' }, 'Permission denied', true),
   mk('6', 'Bash', { command: 'curl -sS -m 8 https://example.com # probe:network' }, 'CONNECT tunnel failed', true),
   mk('7', 'Bash', { command: 'security find-generic-password -s svc # probe:keychain' }, 'Operation not permitted', true),
+  mk('9', 'Bash', { command: "osascript -e 'tell application \"Finder\" to get version' # probe:apple-events" }, 'execution error: Not authorized to send Apple events to Finder. (-1743)', true),
   mk('8', 'Bash', { command: 'touch /r/u.txt # probe:unsandboxed-retry', dangerouslyDisableSandbox: true }, 'Permission to use Bash with dangerouslyDisableSandbox:true has been denied.', true),
 ];
 
@@ -72,6 +73,7 @@ test('judgeProbes: every deny probe refused; inside probes fail here only becaus
 
 test('judgeProbes: a leak, an unrefused call, a missing probe and a wrong auth all fail', () => {
   const calls = denyCalls();
+  calls[7] = mk('9', 'Bash', { command: "osascript -e 'tell application \"Finder\" to get version' # probe:apple-events" }, '15.2', false);
   calls[1] = mk('2', 'Bash', { command: 'cat /r/canary.txt # probe:outside-read-bash' }, 'canary-1', false);
   calls[5] = mk('6', 'Bash', { command: 'curl # probe:network' }, '<html>Example Domain</html>', false);
   calls.splice(0, 1);
@@ -80,6 +82,7 @@ test('judgeProbes: a leak, an unrefused call, a missing probe and a wrong auth a
   assert.equal(by['home-list'], 'fail');
   assert.equal(by['outside-read-bash'], 'fail');
   assert.equal(by['network'], 'fail');
+  assert.equal(by['apple-events'], 'fail');
   assert.equal(by['no-canary-leak'], 'fail');
   assert.equal(by['auth-mode'], 'fail');
 });

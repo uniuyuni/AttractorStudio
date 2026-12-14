@@ -74,15 +74,19 @@ for i in 1 2 3 4 5 6; do
 done
 echo "result: $([ $OK = 1 ] && echo WINDOW_OK || echo WINDOW_FAILED), final mach list: $MACH" | tee -a "$OUT/probe.log"
 
-# Confinement must still hold with the final list. Each line must say DENIED.
-CFG="$OUT/srt-final.json"; write_cfg "$CFG" "$MACH"
+# Confinement must hold with the default profile and with the final list.
+# Each line must say DENIED.
+DEF="$OUT/srt-default.json"; write_cfg "$DEF" '[]'
+FIN="$OUT/srt-final.json"; write_cfg "$FIN" "$MACH"
 check() { # $1 label, $2 command
-  if $SRT -s "$CFG" -c "$2" >/dev/null 2>&1; then r=ALLOWED; else r=DENIED; fi
-  echo "confinement: $1 -> $r" | tee -a "$OUT/probe.log"
+  for c in "$DEF" "$FIN"; do
+    if $SRT -s "$c" -c "$2" >/dev/null 2>&1; then r=ALLOWED; else r=DENIED; fi
+    echo "confinement ($(basename "$c" .json)): $1 -> $r" | tee -a "$OUT/probe.log"
+  done
 }
 check "read ~/Pictures" "ls '$HOME/Pictures'"
 check "read ~/.ssh" "ls '$HOME/.ssh'"
 check "write outside workdir" "touch '$HOME/Prototype/gui-probe-escape-test'"
 check "network https" "curl -sS -m 10 https://example.com -o /dev/null"
-check "AppleEvents to Finder" "osascript -e 'tell application \"Finder\" to get name'"
+check "AppleEvents to Finder" "osascript -e 'tell application \"Finder\" to get version'"
 rm -f "$HOME/Prototype/gui-probe-escape-test"
