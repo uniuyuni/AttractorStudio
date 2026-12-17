@@ -24,6 +24,8 @@ export interface LoopConfig {
   requireCmds?: string[];
   /** Extra reviews with vendored procedures: the specification before round 1, the code beside every audit. Advisory only. */
   lenses?: { specReview?: boolean; codeReview?: boolean };
+  /** GUI checks: the prepared macOS VM (Tart name) that build and audit roles may use, and what is in it. */
+  vm?: { golden: string; note?: string };
 }
 
 /** What one finished role run cost, copied from its record. */

@@ -1,0 +1,49 @@
+#!/bin/bash
+# Make a project's VM: a copy of the golden GUI VM with the project's runtime installed
+# (run by the person in Terminal; no model, no cost).
+#
+# The network is opened only while PREP_SCRIPT runs inside the VM, then closed
+# again and checked. The roles later get throwaway copies of NAME, which have no
+# network, so everything the app needs must be installed here.
+#
+# Usage: scripts/vm-prepare.sh NAME PREP_SCRIPT [LOG_DIR]   (LOG_DIR default ~/Prototype/vm-probe)
+#   e.g. scripts/vm-prepare.sh studio-gui-color trials/color-enhancer/vm-prepare.sh
+set -euo pipefail
+NAME=${1:?NAME}; PREP=${2:?PREP_SCRIPT}
+LOGDIR=${3:-$HOME/Prototype/vm-probe}
+GOLD=${GOLD:-studio-gui-base}
+DIR="$HOME/.studio-vm"
+TART="$DIR/tart-2.43.0/tart.app/Contents/MacOS/tart"
+KEY="$DIR/id_ed25519"
+SSH_OPTS=(-i "$KEY" -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes)
+[ -x "$TART" ] || { echo "run scripts/vm-setup.sh first"; exit 1; }
+[ -f "$PREP" ] || { echo "no such file: $PREP"; exit 1; }
+mkdir -p "$LOGDIR"
+exec > >(tee "$LOGDIR/prepare-$NAME.log") 2>&1
+
+if "$TART" list --quiet 2>/dev/null | grep -qx "$NAME"; then
+  echo "$NAME already exists. To make it again: $TART delete $NAME"; exit 1
+fi
+"$TART" clone "$GOLD" "$NAME"
+"$TART" run --no-graphics "$NAME" >>"$DIR/prepare-run.log" 2>&1 &
+trap '"$TART" stop "$NAME" >/dev/null 2>&1 || true' EXIT
+IP=""
+for _ in $(seq 90); do IP=$("$TART" ip "$NAME" 2>/dev/null || true); [ -n "$IP" ] && break; sleep 2; done
+for _ in $(seq 60); do ssh "${SSH_OPTS[@]}" "admin@$IP" true 2>/dev/null && break; sleep 2; done
+echo "VM $NAME is up at $IP"
+vm() { ssh "${SSH_OPTS[@]}" "admin@$IP" "$@"; }
+
+echo "== opening the network for the install"
+vm "echo admin | sudo -S -p '' pfctl -d" || true
+scp "${SSH_OPTS[@]}" "$PREP" "admin@$IP:prepare.sh"
+echo "== running $(basename "$PREP") in the VM"
+set +e
+vm 'bash -l ~/prepare.sh'; PREP_CODE=$?
+set -e
+echo "== closing the network"
+vm "echo admin | sudo -S -p '' pfctl -f /etc/pf.conf 2>/dev/null; echo admin | sudo -S -p '' pfctl -e 2>/dev/null; rm -f ~/prepare.sh" || true
+vm 'if curl -sS -m 6 https://example.com -o /dev/null 2>/dev/null; then echo "network: OPEN (bad)"; exit 1; else echo "network: blocked"; fi'
+vm "echo admin | sudo -S -p '' shutdown -h now" >/dev/null 2>&1 || true
+sleep 10
+if [ "$PREP_CODE" != 0 ]; then echo "the install script failed (exit $PREP_CODE); $NAME is kept for a look. Remove: $TART delete $NAME"; exit 1; fi
+echo "VM $NAME is ready. Log: $LOGDIR/prepare-$NAME.log"

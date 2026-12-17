@@ -18,6 +18,7 @@ import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
 import type { AuthMode } from './types.ts';
 import { serve } from './serve.ts';
+import { VM_DIR, VmBroker } from './vm.ts';
 
 const USAGE = `usage:
   studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype)
@@ -30,6 +31,8 @@ const USAGE = `usage:
               [--coder-model M] [--single-builder]  (by default the build is split: --build-model is the lead who plans,
               the coder writes the code, an independent review follows, the coder answers it; --single-builder = one builder does all)
               [--no-council]  (by default a council meets when the work is stuck: see src/council.ts)
+              [--vm NAME [--vm-note TEXT]]  (GUI checks: build and audit roles get a throwaway copy of the prepared
+              macOS VM NAME, see scripts/vm-setup.sh and vm-prepare.sh; TEXT tells them what the VM holds)
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               (an existing --id resumes that run; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
@@ -39,6 +42,8 @@ const USAGE = `usage:
   studio lens --lens code-review|spec-review --workdir DIR --out DIR [--target F] [--context F]... [--step S]
               [--model M] [--auth A] [--budget USD] [--allow-read DIR]... [--require-cmd NAME]...
               (one confined review with a vendored procedure; DIR is a scratch copy, the lens only reports)
+  studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
+              try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
   preflight, run and loop also take [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
@@ -54,7 +59,7 @@ const OPTIONS = {
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
-  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'audit-model': { type: 'string' },
+  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
@@ -126,6 +131,16 @@ async function main(): Promise<number> {
     console.log(`done round=${out.round} end=${r.endReason} turns=${r.turns} cost=$${r.costUsd} escapes=${r.escapes.length} secrets-clean=${r.secretScan.clean}\nrecord: ${out.recordPath}`);
     return 0;
   }
+  if (cmd === 'vm-broker') {
+    const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
+    const logFile = path.join(path.dirname(workdir), `${path.basename(workdir)}-vm.log`);
+    const broker = new VmBroker({ workdir, golden: need(v.golden, 'golden'), logFile });
+    await broker.start();
+    console.log(`VM broker running for ${workdir}\n  try: ${path.join(workdir, VM_DIR, 'vm')} ping\n  log: ${logFile}\n  Ctrl-C stops and deletes the VM.`);
+    await new Promise<void>((resolve) => { for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => resolve()); });
+    await broker.stop();
+    return 0;
+  }
   if (cmd === 'loop') {
     const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
     const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
@@ -153,6 +168,7 @@ async function main(): Promise<number> {
           allowRead: common.extraReadable, requireCmds: common.requireCmds,
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] ? { off: true } : roles.council,
+          ...(v.vm ? { vm: { golden: v.vm, ...(v['vm-note'] ? { note: v['vm-note'] } : {}) } } : {}),
         },
       });
     }
@@ -162,7 +178,8 @@ async function main(): Promise<number> {
       console.log(`STOPPED by ${sig} (${n} running CLI process group(s) told to stop); resume with the same --id`);
       setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000).unref();
     });
-    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER) }));
+    const vm = loadState(dir)?.config.vm;
+    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), ...(vm ? { vm } : {}) }));
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;

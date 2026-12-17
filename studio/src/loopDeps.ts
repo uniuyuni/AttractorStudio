@@ -6,6 +6,7 @@ import type { CliAdapter } from './adapter.ts';
 import type { Executor } from './exec.ts';
 import type { LoopDeps } from './loop.ts';
 import { runRole } from './run.ts';
+import { VM_ROLES, VmBroker, vmNote, type VmHost } from './vm.ts';
 
 export interface RealDepsOptions {
   adapter: CliAdapter;
@@ -16,6 +17,8 @@ export interface RealDepsOptions {
   keyReader?: (service: string) => string;
   log?: (line: string) => void;
   ledgerFile?: string;
+  /** GUI checks in a throwaway macOS VM for the build and audit roles. */
+  vm?: { golden: string; note?: string; host?: VmHost; tart?: string };
 }
 
 export function realDeps(o: RealDepsOptions): LoopDeps {
@@ -26,11 +29,21 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
     log: o.log ?? ((l) => console.log(l)),
     async runRole(c) {
       const promptFile = path.join(tmpPrompts, `${c.role}.txt`);
-      fs.writeFileSync(promptFile, c.prompt);
-      const out = await runRole({
-        adapter: o.adapter, auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, exec: o.exec, keyReader: o.keyReader,
-        role: c.role, promptFile, model: c.cfg.model, budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds,
-      });
+      const useVm = !!o.vm && VM_ROLES.has(c.role);
+      fs.writeFileSync(promptFile, useVm ? `${c.prompt.trimEnd()}\n\n${vmNote(o.vm!.note)}\n` : c.prompt);
+      const broker = useVm
+        ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
+        : null;
+      if (broker) { (o.log ?? console.log)(`${c.role}: starting a throwaway VM from ${o.vm!.golden}`); await broker.start(); }
+      let out: Awaited<ReturnType<typeof runRole>>;
+      try {
+        out = await runRole({
+          adapter: o.adapter, auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, exec: o.exec, keyReader: o.keyReader,
+          role: c.role, promptFile, model: c.cfg.model, budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds,
+        });
+      } finally {
+        if (broker) await broker.stop();
+      }
       if (out.status === 'preflight-failed') {
         const bad = out.preflight.probes.filter((p) => p.verdict === 'fail').map((p) => p.id);
         return { status: 'preflight-failed', note: `${c.role}: ${out.preflight.note}${bad.length ? ` (${bad.join(', ')})` : ''}` };

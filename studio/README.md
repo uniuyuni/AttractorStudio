@@ -75,3 +75,16 @@ After every step the facilitator rewrites `STATUS.md` in the work folder (not co
 ## Review lenses (vendored procedures)
 
 `studio lens --lens code-review --workdir COPY --out DIR` runs the ponytail review procedure on a copy of a project (diff against `.prev/` when present). `studio lens --lens spec-review --workdir COPY --target spec.md --out DIR` runs the EGM Goldfish review of a specification with fresh-context subagents. Both procedures are kept unchanged under `vendor/` with their licences (MIT, Apache-2.0); `vendor/README.md` records source and version. A lens is one confined run that only reports.
+
+## GUI checks in a macOS VM
+
+For apps with windows (the confinement cannot open them, and widening it opens a way out):
+
+1. `scripts/vm-setup.sh` once: Tart into `~/.studio-vm`, a golden macOS 15 VM `studio-gui-base` with no
+   network (its own firewall), no host folders, and the screen-recording grant.
+2. `scripts/vm-prepare.sh NAME PREP_SCRIPT` once per project: a copy with the app's runtime installed; the
+   network is open only while PREP_SCRIPT runs.
+3. `studio loop ... --vm NAME --vm-note "what is in it"`: the build and audit roles each get a throwaway copy
+   and the helper `.studio-vm/vm` (sync, run, shot, ui, click, type, key ...). Requests go through files in
+   the workdir to a broker outside the sandbox (`src/vm.ts`), which only does those actions.
+4. `scripts/vm-smoke.sh NAME APP_DIR OUT_DIR` tries the whole path without a model.
