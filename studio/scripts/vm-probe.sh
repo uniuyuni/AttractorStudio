@@ -11,6 +11,7 @@ set -uo pipefail
 OUT=${1:?OUT_DIR}
 GOLD=${GOLD:-studio-gui-base}
 DIR="$HOME/.studio-vm"
+TART="$DIR/tart-2.43.0/tart.app/Contents/MacOS/tart"
 KEY="$DIR/id_ed25519"
 SSH_OPTS=(-i "$KEY" -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5)
 VM="studio-probe-$(date +%s)"
@@ -18,12 +19,12 @@ mkdir -p "$OUT"; LOG="$OUT/vm-probe.log"; : >"$LOG"
 say() { echo "$*" | tee -a "$LOG"; }
 t0=$(date +%s)
 
-tart clone "$GOLD" "$VM" || { say "clone failed"; exit 1; }
+"$TART" clone "$GOLD" "$VM" || { say "clone failed"; exit 1; }
 say "clone: $(( $(date +%s) - t0 ))s"
-tart run --no-graphics "$VM" >"$OUT/run.log" 2>&1 &
-trap 'tart stop "$VM" >/dev/null 2>&1; tart delete "$VM" >/dev/null 2>&1' EXIT
+"$TART" run --no-graphics "$VM" >"$OUT/run.log" 2>&1 &
+trap '"$TART" stop "$VM" >/dev/null 2>&1; "$TART" delete "$VM" >/dev/null 2>&1' EXIT
 IP=""
-for _ in $(seq 90); do IP=$(tart ip "$VM" 2>/dev/null || true); [ -n "$IP" ] && break; sleep 2; done
+for _ in $(seq 90); do IP=$("$TART" ip "$VM" 2>/dev/null || true); [ -n "$IP" ] && break; sleep 2; done
 for _ in $(seq 60); do nc -z -G 2 "$IP" 22 2>/dev/null && break; sleep 2; done
 say "boot to ssh: $(( $(date +%s) - t0 ))s (ip $IP)"
 vm() { ssh "${SSH_OPTS[@]}" "admin@$IP" "$@"; }

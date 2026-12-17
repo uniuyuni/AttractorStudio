@@ -1,7 +1,8 @@
 #!/bin/bash
 # One-time setup of the macOS VM used for GUI checks (run by the person in Terminal).
 #
-# - installs Tart (Apple Virtualization framework; Apple Silicon only)
+# - installs Tart 2.43.0 into ~/.studio-vm (Apple Virtualization framework;
+#   Apple Silicon only), from the release archive, hash-checked
 # - downloads a macOS 15 base image once (about 25 GB) and makes a golden copy
 #   "studio-gui-base": 4 CPUs, 6 GB memory, an SSH key of its own, cliclick,
 #   and a firewall inside the VM that drops all traffic except to the host's
@@ -13,23 +14,35 @@ set -euo pipefail
 BASE_IMAGE=${BASE_IMAGE:-ghcr.io/cirruslabs/macos-sequoia-base:latest}
 GOLD=${GOLD:-studio-gui-base}
 DIR="$HOME/.studio-vm"
+TART_VERSION=2.43.0
+TART_SHA256=5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411
+TART="$DIR/tart-$TART_VERSION/tart.app/Contents/MacOS/tart"
 KEY="$DIR/id_ed25519"
 SSH_OPTS=(-i "$KEY" -o UserKnownHostsFile="$DIR/known_hosts" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5)
 
-command -v tart >/dev/null || brew install openai/tools/tart
 mkdir -p "$DIR"; chmod 700 "$DIR"
+# Tart itself runs on macOS 13+. The Homebrew formula also pulls softnet, which
+# needs macOS 26; we do not use softnet (the VM's own firewall closes the
+# network), so install the release archive directly and check its hash.
+if [ ! -x "$TART" ]; then
+  curl -fL -o "$DIR/tart.tar.gz" "https://github.com/openai/tart/releases/download/$TART_VERSION/tart.tar.gz"
+  echo "$TART_SHA256  $DIR/tart.tar.gz" | shasum -a 256 -c -
+  mkdir -p "$DIR/tart-$TART_VERSION" && tar -xzf "$DIR/tart.tar.gz" -C "$DIR/tart-$TART_VERSION"
+  rm -f "$DIR/tart.tar.gz"
+fi
+"$TART" --version
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -f "$KEY" -C studio-vm
 
-if ! tart list --quiet 2>/dev/null | grep -qx "$GOLD"; then
+if ! "$TART" list --quiet 2>/dev/null | grep -qx "$GOLD"; then
   echo "Downloading $BASE_IMAGE (about 25 GB, once)..."
-  tart clone "$BASE_IMAGE" "$GOLD"
+  "$TART" clone "$BASE_IMAGE" "$GOLD"
 fi
-tart set "$GOLD" --cpu 4 --memory 6144
+"$TART" set "$GOLD" --cpu 4 --memory 6144
 
-tart run --no-graphics "$GOLD" >"$DIR/setup-run.log" 2>&1 &
-trap 'tart stop "$GOLD" >/dev/null 2>&1 || true' EXIT
+"$TART" run --no-graphics "$GOLD" >"$DIR/setup-run.log" 2>&1 &
+trap '"$TART" stop "$GOLD" >/dev/null 2>&1 || true' EXIT
 IP=""
-for _ in $(seq 90); do IP=$(tart ip "$GOLD" 2>/dev/null || true); [ -n "$IP" ] && break; sleep 2; done
+for _ in $(seq 90); do IP=$("$TART" ip "$GOLD" 2>/dev/null || true); [ -n "$IP" ] && break; sleep 2; done
 [ -n "$IP" ] || { echo "VM did not get an address"; exit 1; }
 for _ in $(seq 60); do nc -z -G 2 "$IP" 22 2>/dev/null && break; sleep 2; done
 echo "VM is up at $IP"
