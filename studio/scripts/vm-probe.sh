@@ -33,6 +33,7 @@ check() { # $1 label, $2 command in the VM
   say "[$1] exit $code: $(echo "$out" | tail -3 | tr '\n' ' ')"
 }
 check "macOS" "mkdir -p ~/shots && sw_vers -productVersion"
+check "pf" "echo admin | sudo -S -p '' pfctl -s info 2>/dev/null | head -1"
 check "network https (must fail)" "curl -sS -m 8 https://example.com -o /dev/null"
 check "network dns+http (must fail)" "curl -sS -m 8 http://1.1.1.1 -o /dev/null"
 check "screenshot desktop" "screencapture -x ~/shots/1-desktop.png && ls -l ~/shots/1-desktop.png"
