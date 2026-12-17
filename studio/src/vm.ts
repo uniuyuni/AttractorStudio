@@ -235,6 +235,7 @@ export class VmBroker {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
   private seq = 0;
+  private readonly token = Math.random().toString(36).slice(2, 10);
 
   constructor(o: BrokerOptions) {
     this.o = { ...o, host: o.host ?? realHost, tart: o.tart ?? TART_BIN, pollMs: o.pollMs ?? 250 };
@@ -289,6 +290,8 @@ export class VmBroker {
     fs.mkdirSync(path.join(this.dir, 'responses'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'shots'), { recursive: true });
     fs.writeFileSync(path.join(this.dir, 'vm'), HELPER, { mode: 0o755 });
+    // One broker per folder: a newer one takes over, and an older one that sees this stops answering.
+    fs.writeFileSync(this.pidFile, String(process.pid) + '-' + this.token);
     // Requests written while the VM boots wait in the folder (the helper waits for its answer).
     await this.boot();
     this.timer = setInterval(() => { void this.poll(); }, this.o.pollMs);
@@ -301,8 +304,20 @@ export class VmBroker {
     await this.shutdown();
   }
 
+  private get pidFile(): string { return path.join(this.dir, 'broker.pid'); }
+  private stillOwner(): boolean {
+    try { return fs.readFileSync(this.pidFile, 'utf8') === String(process.pid) + '-' + this.token; } catch { return false; }
+  }
+
   private async poll(): Promise<void> {
     if (this.busy) return;
+    if (!this.stillOwner()) {
+      this.log('another broker took over this folder; stopping this one');
+      if (this.timer) clearInterval(this.timer);
+      this.timer = null;
+      void this.shutdown();
+      return;
+    }
     this.busy = true;
     try {
       const reqDir = path.join(this.dir, 'requests');

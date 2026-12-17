@@ -102,3 +102,14 @@ test('vmNote names the helper, the coordinates and what is in the VM', () => {
   assert.match(n, /In the VM: Python 3\.11 with kivy\./);
   assert.ok(execFileSync('bash', ['-n', '-c', 'true']).length === 0);
 });
+
+test('VmBroker: a second broker on the same folder takes over; the first stops answering and deletes its VM', async () => {
+  const wd = tmp(); const c1: string[][] = []; const c2: string[][] = [];
+  const b1 = new VmBroker({ workdir: wd, golden: 'gold', logFile: path.join(tmp(), 'a.log'), host: fakeHost(c1), tart: 'tart', pollMs: 10 });
+  await b1.start();
+  const b2 = new VmBroker({ workdir: wd, golden: 'gold', logFile: path.join(tmp(), 'b.log'), host: fakeHost(c2), tart: 'tart', pollMs: 10 });
+  await b2.start();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(c1.some((c) => c[0] === 'tart' && c[1] === 'delete'), 'first broker deleted its VM');
+  await b2.stop(); await b1.stop();
+});

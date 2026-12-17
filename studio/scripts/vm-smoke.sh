@@ -12,14 +12,18 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd -P)
 WORK="$OUT/work"
 rm -rf "$WORK/.studio-vm"
+# A broker left over from an earlier try would answer with its own, deleted VM.
+pkill -f 'src/cli.ts vm-broker' 2>/dev/null && sleep 2
 rsync -a --exclude .venv --exclude .git "$APP/" "$WORK/"
 LOG="$OUT/smoke.log"; : >"$LOG"
 
-(cd "$HERE" && pixi run --manifest-path ../pixi.toml node src/cli.ts vm-broker --workdir "$WORK" --golden "$VM_NAME") >"$OUT/broker.log" 2>&1 &
+# Start node itself (not through pixi) so that stopping it at the end really stops the broker and its VM.
+NODE=$(cd "$HERE" && pixi run --manifest-path ../pixi.toml bash -c 'command -v node')
+(cd "$HERE" && exec "$NODE" src/cli.ts vm-broker --workdir "$WORK" --golden "$VM_NAME") >"$OUT/broker.log" 2>&1 &
 BROKER=$!
 TART="$HOME/.studio-vm/tart-2.43.0/tart.app/Contents/MacOS/tart"
 cleanup() {
-  kill -INT $BROKER 2>/dev/null; sleep 15
+  kill -INT $BROKER 2>/dev/null; for _ in $(seq 30); do kill -0 $BROKER 2>/dev/null || break; sleep 1; done; kill -9 $BROKER 2>/dev/null
   # Fallback: throwaway copies the broker may have left behind (never the prepared VMs).
   for v in $("$TART" list --quiet 2>/dev/null | grep '^tmp-studio-'); do "$TART" stop "$v" >/dev/null 2>&1; "$TART" delete "$v" >/dev/null 2>&1; done
 }
