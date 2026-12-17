@@ -289,8 +289,9 @@ export class VmBroker {
     fs.mkdirSync(path.join(this.dir, 'responses'), { recursive: true });
     fs.mkdirSync(path.join(this.dir, 'shots'), { recursive: true });
     fs.writeFileSync(path.join(this.dir, 'vm'), HELPER, { mode: 0o755 });
-    this.timer = setInterval(() => { void this.poll(); }, this.o.pollMs);
+    // Requests written while the VM boots wait in the folder (the helper waits for its answer).
     await this.boot();
+    this.timer = setInterval(() => { void this.poll(); }, this.o.pollMs);
   }
 
   async stop(): Promise<void> {
@@ -334,7 +335,9 @@ export class VmBroker {
       case 'ssh': return this.ssh(plan.cmd, plan.timeoutMs);
       case 'shot': {
         const remote = `shots/${plan.name}.png`;
-        const r = await this.ssh(`screencapture -x ~/${remote} && sips -g pixelWidth -g pixelHeight ~/${remote} | tail -2 | tr -s ' ' && osascript -e 'tell application "Finder" to get bounds of window of desktop'`, 30_000);
+        // Screen size in points from AppKit (JavaScript for Automation, no Apple Events, so no permission prompt).
+        const points = `osascript -l JavaScript -e 'ObjC.import("AppKit"); var f = $.NSScreen.mainScreen.frame; "0 0 " + f.size.width + " " + f.size.height'`;
+        const r = await this.ssh(`screencapture -x ~/${remote} && sips -g pixelWidth -g pixelHeight ~/${remote} | tail -2 | tr -s ' ' && ${AS_USER} ${points}`, 30_000);
         if (r.code !== 0) return r;
         const local = path.join(this.dir, 'shots', `${plan.name}.png`);
         const cp = await this.o.host.run('scp', [...this.sshArgs(), `admin@${this.ip}:${remote}`, local], 60_000);
