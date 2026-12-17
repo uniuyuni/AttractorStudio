@@ -62,8 +62,8 @@ cat >/tmp/studio.pf <<PF
 block drop out all
 block drop out quick proto { tcp udp } from any to any port 53
 pass out quick on lo0 all
-pass out quick inet from any to $SUBNET
-pass in quick inet from $SUBNET to any
+pass out quick inet from any to $SUBNET flags any keep state
+pass in quick inet from $SUBNET to any flags any keep state
 PF
 cat >/tmp/local.studio.pf.plist <<PL
 <?xml version="1.0" encoding="UTF-8"?>
@@ -81,8 +81,9 @@ if ! grep -q 'anchor "studio"' /etc/pf.conf; then
   printf '\nanchor "studio"\nload anchor "studio" from "/etc/pf.anchors/studio"\n' >>/tmp/pf.conf
   S cp /tmp/pf.conf /etc/pf.conf
 fi
-S pfctl -E -f /etc/pf.conf 2>/dev/null || true
 mkdir -p ~/Apps ~/shots
+# Last: turning the firewall on. 'flags any' keeps this SSH session alive.
+S pfctl -E -f /etc/pf.conf 2>/dev/null || true
 echo "cliclick: $(command -v cliclick)"
 REMOTE
 
