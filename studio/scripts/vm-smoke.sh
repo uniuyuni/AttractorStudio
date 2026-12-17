@@ -35,14 +35,27 @@ step ping
 step sync
 step run 'ls; ls samples | head'
 step run --timeout 300 '~/venv/bin/python -m pytest -q tests 2>&1 | tail -n 15'
-step run --bg app 'f=$(ls samples/*.png samples/*.jpg samples/*.tif* 2>/dev/null | head -1); ~/venv/bin/python app/main.py "$f"'
-sleep 15
-step log app 30
-step shot app-1
-step ui Python
-step click 512 384
-step key tab
-step shot app-2
-step kill app
-step run --timeout 300 '~/venv/bin/python app/main.py --selftest selftest-out >/dev/null 2>&1; echo exit $?; ls selftest-out | head -20'
+# In a macOS VM, OpenGL is Apple's software renderer, which can refuse the pixel format Kivy
+# asks for ("Failed creating OpenGL pixel format"); Metal is paravirtualised. Try: as is,
+# without multisampling, and on ANGLE (OpenGL ES over Metal).
+step run 'system_profiler SPDisplaysDataType 2>/dev/null | head -20'
+APP='f=$(ls samples/*.png samples/*.jpg samples/*.tif* 2>/dev/null | head -1); ~/venv/bin/python app/main.py "$f"'
+n=0
+for envs in "" "KCFG_GRAPHICS_MULTISAMPLES=0" "KIVY_GL_BACKEND=angle_sdl2" "KIVY_GL_BACKEND=angle_sdl2 KCFG_GRAPHICS_MULTISAMPLES=0"; do
+  n=$((n + 1))
+  echo "== variant $n: ${envs:-defaults}" | tee -a "$LOG"
+  step run --bg "app$n" "${envs:+export $envs; }$APP"
+  sleep 12
+  step log "app$n" 12
+  step shot "app$n-a"
+  step ui Python
+  step click 512 384
+  step key tab
+  step shot "app$n-b"
+  step kill "app$n"
+done
+for envs in "KCFG_GRAPHICS_MULTISAMPLES=0" "KIVY_GL_BACKEND=angle_sdl2"; do
+  echo "== selftest: $envs" | tee -a "$LOG"
+  step run --timeout 300 "export $envs; ~/venv/bin/python app/main.py --selftest selftest-out >selftest.log 2>&1; echo exit \$?; tail -n 8 selftest.log; ls selftest-out | head -20"
+done
 echo "screenshots: $(ls "$WORK/.studio-vm/shots" 2>/dev/null | tr '\n' ' ')" | tee -a "$LOG"
