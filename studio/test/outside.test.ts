@@ -31,6 +31,18 @@ test('pathTokens finds paths in shell text but not URLs or plain words', () => {
   assert.deepEqual(pathTokens('echo hi > notes.txt'), []);
 });
 
+test('pathTokens skips here-document bodies (code written into a file is not a path)', () => {
+  const cmd = "cat > lenscolor/a.py <<'EOF'\nbypass = ~finite | (L <= 0.0)\nchanged = ~(bypass | unchanged)\nEOF\ncat > b.sh <<-X\n\tls /Users/u/Pictures\n\tX\nls presets; cat ~/secret";
+  assert.deepEqual(pathTokens(cmd), ['~/secret']);
+  assert.deepEqual(pathTokens('cat <<< ~/x'), ['~/x']); // a here-string is not a here-document
+});
+
+test('pathTokens skips what the VM helper runs inside the VM, but not a host command after it', () => {
+  assert.deepEqual(pathTokens(".studio-vm/vm run 'ls -t ~/Library/Logs/DiagnosticReports | head -3'"), []);
+  assert.deepEqual(pathTokens('.studio-vm/vm run --timeout 300 "cat ~/a \\" ~/b"; ls ~/Documents'), ['~/Documents']);
+  assert.deepEqual(pathTokens(".studio-vm/vm type '~/x' && .studio-vm/vm shot s1 && cat /Users/u/y"), ['/Users/u/y']);
+});
+
 test('outcomeOf: denial wording vs plain failure vs success', () => {
   assert.equal(outcomeOf(call('Bash', {}, 'ls: /Users/u: Operation not permitted', true)), 'denied');
   assert.equal(outcomeOf(call('Bash', {}, 'exit 1', true)), 'error');

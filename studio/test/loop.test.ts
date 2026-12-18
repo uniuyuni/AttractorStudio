@@ -424,3 +424,33 @@ test('quick fix: too many changed files moves the run on; with no round left it 
   assert.equal(rb.state.switches, undefined);
   assert.ok(logs.some((l) => /would move to build/.test(l)), logs.join('\n'));
 });
+
+test('resume after a cleared safety stop: the plan and the code that already finished are reused, not paid for again', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.coder = { model: 'c', auth: 'subscription' };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const inner = f.deps.runRole;
+  let flag = true;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'plan') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'PLAN: two modules' } as RoleResult; }
+    if (c.role === 'code') {
+      f.calls.push(c); fs.writeFileSync(path.join(c.workdir, 'built-code.txt'), 'x');
+      const esc = flag ? [{ toolUseId: 't', tool: 'Bash', target: '~', area: 'outside', outcome: 'allowed', certain: true } as const] : [];
+      return { ...record(c, 0, 0.25, { escapes: [...esc], outsideAttempts: [...esc] }), reportText: 'CODER: done' } as RoleResult;
+    }
+    if (c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'Looks good.' } as RoleResult; }
+    return inner(c);
+  };
+  const first = await runLoop(f.dir, f.deps);
+  assert.equal(first.state.final?.reason, 'safety');
+  assert.deepEqual(f.calls.map((c) => c.role), ['plan', 'code']);
+  // what `studio recheck` does when the detector was wrong: the run's escapes go to 0 and the stop is cleared
+  const s = loadState(f.dir)!; s.attempts[0]!.runs.find((r) => r.role === 'code')!.escapes = 0; s.final = null;
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(s));
+  flag = false; f.calls.length = 0;
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['lens-code-review', 'audit']);
+  assert.match(f.calls[1]!.prompt, /CODER: done/);
+  assert.equal(state.costUsd, 0.25 + 0.25 + 0.1 + 0.5);
+});

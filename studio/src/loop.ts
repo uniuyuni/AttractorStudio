@@ -309,7 +309,16 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       // the plan nor the coder's reasoning reads the result in a fresh copy -> the coder answers the review.
       let stop = false;
       /** One run in the work folder; null = the loop must stop. */
+      const reused: Partial<Record<RoleName, number>> = {};
       const part = async (role: RoleName, rc: RoleConfig, text: string): Promise<string | null> => {
+        // On a resume (a crash, or a safety stop that a re-check cleared) a step that already finished is not paid for twice.
+        const n = (reused[role] = (reused[role] ?? 0) + 1);
+        const done = a.runs.filter((r) => r.role === role)[n - 1];
+        const saved = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-${role}.md`);
+        if (done && done.escapes === 0 && done.secretsClean && role !== 'build' && fs.existsSync(saved)) {
+          deps.log(`  ${role}: already done in this attempt, reusing its report`);
+          return fs.readFileSync(saved, 'utf8');
+        }
         const over = a.runs.some((r) => r.round === a.round) ? outOfBudget() : null; // the step's first run was already checked
         if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
         const res = await deps.runRole({ role, workdir: cfg.workdir, prompt: framed('build', text), cfg: rc, budgetUsd: Math.min(rc.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });

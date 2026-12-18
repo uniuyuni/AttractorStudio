@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getAdapter } from './adapters/index.ts';
+import { recheckSafety } from './recheck.ts';
 import { runProcess, signalChildren } from './exec.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
@@ -53,6 +54,8 @@ const USAGE = `usage:
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
   studio dispatch --project RUNS_ROOT [--request F] [--max-cost USD] [--model M]
               (the dispatcher proposes a team for the GUI project's next run: RUNS_ROOT/project/team.json; nothing starts)
+  studio recheck --run RUN_DIR   (a run stopped for safety: read its logs again with the current detector; when the stop
+              was a detector error, clear it so the run can be resumed with the same --id. Launches nothing)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
   preflight, run and loop also take [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
@@ -225,6 +228,12 @@ async function main(): Promise<number> {
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'recheck') {
+    const root = path.resolve(need(v.run?.[0], 'run'));
+    const r = recheckSafety(openRunDir(path.dirname(path.dirname(root)), path.basename(root)), getAdapter(v.cli), new Date().toISOString());
+    console.log(`${r.cleared ? 'CLEARED' : 'KEPT'}: ${r.message}`);
+    return r.cleared ? 0 : 3;
   }
   if (cmd === 'dispatch') {
     const runsRoot = path.resolve(need(v.project, 'project'));

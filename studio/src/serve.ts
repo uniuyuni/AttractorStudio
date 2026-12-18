@@ -20,6 +20,9 @@ import { loadRoles } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
 import { newestShot, runActivity } from './activity.ts';
+import { recheckSafety } from './recheck.ts';
+import { getAdapter } from './adapters/index.ts';
+import { openRunDir } from './runDir.ts';
 
 /** A non-JSON answer (a screenshot). */
 class Binary { data: Buffer; type: string; constructor(data: Buffer, type: string) { this.data = data; this.type = type; } }
@@ -182,6 +185,14 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (s.final) throw new HttpError(409, 'this run has finished; start a new one');
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
       return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
+    },
+    'POST /api/recheck': (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      const s = readState(runRoot);
+      if (!s) throw new HttpError(400, 'this run has no saved state');
+      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
+      const r = recheckSafety(openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot)), getAdapter(s.config.cli), new Date().toISOString());
+      return { cleared: r.cleared, message: r.message };
     },
     'POST /api/stop': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);

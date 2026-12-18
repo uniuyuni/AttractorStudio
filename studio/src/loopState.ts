@@ -86,6 +86,8 @@ export interface Attempt {
 export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'preflight-failed' | 'safety';
 export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
 
+export interface SafetyRecheck { at: string; stop: Final; records: { recordPath: string; escapesBefore: string[]; escapesAfter: string[] }[] }
+
 export interface LoopState {
   /** Lens runs that belong to no round (the specification review). */
   lensRuns?: RunSummary[];
@@ -93,6 +95,8 @@ export interface LoopState {
   councils?: import('./council.ts').CouncilRecord[];
   /** Moves between playbooks so far. */
   switches?: PlaybookSwitch[];
+  /** Safety stops that a re-check with a corrected detector found to be false alarms (see recheck.ts). */
+  rechecks?: SafetyRecheck[];
   schema: 1;
   runId: string;
   createdAt: string;

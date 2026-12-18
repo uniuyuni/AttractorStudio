@@ -219,9 +219,19 @@ async function runView(name, id) {
     msg.textContent = `${label}…`;
     try { await api('POST', `/api/${what}`, { project: name, id }); msg.textContent = `${label}しました`; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   };
+  // A safety stop can be a detector error; the re-check reads the saved logs again and clears only a false alarm.
+  const recheck = async () => {
+    msg.textContent = '調べ直しています…';
+    try {
+      const r = await api('POST', '/api/recheck', { project: name, id });
+      msg.textContent = r.cleared ? '誤判定でした。続きから再開できます。' : `止めたままにします: ${r.message}`;
+      if (r.cleared) render();
+    } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+  };
   const buttons = h('div', { class: 'row' },
     d.stoppable ? h('button', { class: 'danger', onclick: () => act('stop', '停止') }, '停止') : null,
-    !d.stoppable && s && !s.final ? h('button', { class: 'primary', onclick: () => act('resume', '再開') }, `続きから再開（上限 ${usd(s.config.limits.maxCostUsd)} の残り）`) : null, msg);
+    !d.stoppable && s && !s.final ? h('button', { class: 'primary', onclick: () => act('resume', '再開') }, `続きから再開（上限 ${usd(s.config.limits.maxCostUsd)} の残り）`) : null,
+    !d.stoppable && s?.final?.reason === 'safety' ? h('button', { onclick: recheck }, '安全判定を調べ直す（費用なし）') : null, msg);
   const head = h('div', { class: 'card' },
     h('div', { class: 'row spread' }, h('h1', {}, id), badge(b.status)),
     h('div', { class: 'small muted' }, h('a', { href: `#/p/${encodeURIComponent(name)}` }, name), ` ・ 最終更新 ${ago(b.lastActivity)}`, s ? ` ・ 経過（役の合計） ${mins(s.elapsedMs)}` : '', s?.config?.playbook ? ` ・ 進め方 ${s.config.playbook}` : ''),
