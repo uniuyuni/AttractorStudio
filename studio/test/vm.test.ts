@@ -51,14 +51,14 @@ function fakeHost(calls: string[][]): VmHost {
       if (bin === 'scp') { fs.writeFileSync(args[args.length - 1]!, 'png'); return { code: 0, out: '' }; }
       return { code: 0, out: '' };
     },
-    start(bin, args) { calls.push(['start', bin, ...args]); return () => calls.push(['killed']); },
+    start(bin, args, logFile) { assert.ok(fs.existsSync(path.dirname(logFile)), 'the log folder exists before the VM starts'); calls.push(['start', bin, ...args]); return () => calls.push(['killed']); },
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
   };
 }
 
 test('VmBroker: the helper in the workdir gets answers; screenshots land in the workdir; the VM is deleted at the end', async () => {
   const wd = tmp(); const calls: string[][] = [];
-  const broker = new VmBroker({ workdir: wd, golden: 'gold', logFile: path.join(tmp(), 'vm.log'), host: fakeHost(calls), tart: 'tart', pollMs: 20 });
+  const broker = new VmBroker({ workdir: wd, golden: 'gold', logFile: path.join(tmp(), 'runs', 'r1', 'vm', 'plan-1.log'), host: fakeHost(calls), tart: 'tart', pollMs: 20 });
   await broker.start();
   const helper = path.join(wd, VM_DIR, 'vm');
   const sh = (...a: string[]) => new Promise<{ code: number; out: string }>((resolve) => {

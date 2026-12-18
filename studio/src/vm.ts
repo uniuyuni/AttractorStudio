@@ -41,6 +41,7 @@ export const realHost: VmHost = {
     });
   },
   start(bin, args, logFile) {
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
     const fd = fs.openSync(logFile, 'a');
     const p = spawn(bin, args, { stdio: ['ignore', fd, fd], detached: true });
     p.unref();
@@ -264,6 +265,7 @@ export class VmBroker {
     this.vm = `tmp-studio-${Date.now().toString(36)}-${(this.seq++).toString(36)}`;
     const c = await h.run(this.o.tart, ['clone', this.o.golden, this.vm], 300_000);
     if (c.code !== 0) { this.bootError = `could not copy the VM ${this.o.golden}: ${c.out.trim()}`; this.log('boot failed: ' + this.bootError); this.vm = null; return; }
+    fs.mkdirSync(path.dirname(this.o.logFile), { recursive: true });
     this.stopVm = h.start(this.o.tart, ['run', '--no-graphics', this.vm], this.o.logFile);
     for (let i = 0; i < 90 && !this.ip; i++) {
       const r = await h.run(this.o.tart, ['ip', this.vm], 10_000);
