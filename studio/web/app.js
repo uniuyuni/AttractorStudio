@@ -3,6 +3,9 @@
 const TOKEN = document.querySelector('meta[name="studio-token"]').content;
 const view = document.getElementById('view');
 let timer = null;
+/** What the person typed on a project page, kept across the page's automatic refresh. */
+const drafts = {};
+const caps = {};
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -40,7 +43,7 @@ function badge(status) {
   const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
   return h('span', { class: 'badge ' + cls }, k === 'aborted' ? `打ち切り（${REASON[r] || r}）` : STATUS[k] || k);
 }
-const ROLE = { build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー' };
+const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー' };
 const roleName = (r) => ROLE[r] || r;
 
 function costBar(cost, cap) {
@@ -104,25 +107,76 @@ async function projectView(name) {
       h('td', {}, h('a', { href: `#/r/${encodeURIComponent(name)}/${encodeURIComponent(r.id)}` }, r.id)), h('td', {}, badge(r.status)),
       h('td', {}, r.passHistory.join(' → ') + (r.criteria ? ` / ${r.criteria}` : '')), h('td', { class: 'num' }, `${usd(r.costUsd)} / ${usd(r.maxCostUsd)}`), h('td', {}, ago(r.lastActivity)))));
   let startBox = null;
+  let teamBox = null;
   if (p.managed) {
     const o = p.project.options;
-    const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(o.maxCostUsd) });
+    const t = await api('GET', `/api/team?project=${encodeURIComponent(name)}`);
+    const prop = t.proposal;
+    const usable = !!(prop && prop.team && !prop.problems.length);
+    if (drafts[name] === undefined) drafts[name] = (t.request || '').trim();
+    const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(caps[name] ?? o.maxCostUsd) });
+    cap.addEventListener('input', () => { caps[name] = cap.value; });
+    const useTeam = h('input', { type: 'checkbox', checked: usable, disabled: !usable });
     const msg = h('span', { class: 'small' });
-    const go = h('button', { class: 'primary', disabled: running }, '開始');
+    const go = h('button', { class: 'primary', disabled: running || t.running }, '開始');
     let armed = false;
     go.addEventListener('click', async () => {
       if (!armed) { armed = true; go.textContent = `API 利用分で最大 $${cap.value} まで実行する`; return; }
       go.disabled = true; msg.textContent = '起動しています…';
-      try { const r = await api('POST', '/api/start', { project: name, maxCostUsd: Number(cap.value) }); location.hash = `#/r/${encodeURIComponent(name)}/${encodeURIComponent(r.id)}`; }
+      try { const r = await api('POST', '/api/start', { project: name, maxCostUsd: Number(cap.value), useTeam: useTeam.checked }); location.hash = `#/r/${encodeURIComponent(name)}/${encodeURIComponent(r.id)}`; }
       catch (e) { msg.textContent = e.message; msg.className = 'err'; go.disabled = false; armed = false; go.textContent = '開始'; }
     });
+
+    // The dispatcher proposes the playbook and the team for the next run; the person reads it, then starts.
+    const request = h('textarea', { placeholder: '任意。今回やってほしいこと（小さな修正なら、何をどう直すか）。空なら仕様どおりに作ります。' });
+    request.value = drafts[name];
+    request.addEventListener('input', () => { drafts[name] = request.value; });
+    const dmsg = h('span', { class: 'small' });
+    const askLabel = '振り分け役に進め方を提案させる';
+    const ask = h('button', { disabled: running || t.running }, askLabel);
+    let askArmed = false;
+    ask.addEventListener('click', async () => {
+      if (!askArmed) { askArmed = true; ask.textContent = 'API 利用分で最大 $0.60 を使って提案させる'; return; }
+      ask.disabled = true; dmsg.textContent = '依頼しています…';
+      try { await api('POST', '/api/dispatch', { project: name, request: request.value, maxCostUsd: Number(cap.value) }); render(); }
+      catch (e) { dmsg.textContent = e.message; dmsg.className = 'err'; ask.disabled = false; askArmed = false; ask.textContent = askLabel; }
+    });
+    const pbOf = (id) => t.playbooks.find((x) => x.id === id) || { name: id, builder: 'split' };
+    let proposalView = null;
+    if (t.running) proposalView = h('div', {}, h('p', { class: 'small' }, '振り分け役が提案を作っています（1〜2分）…'), t.log ? h('pre', {}, t.log) : null);
+    else if (prop) {
+      const tm = prop.team;
+      const pb = tm ? pbOf(tm.playbook) : null;
+      const single = pb && pb.builder === 'single';
+      const how = !tm ? [] : single
+        ? [['作り方', '1人で作る'], ['作る役のモデル', pb.builderModel === 'coder' ? tm.models.coder : tm.models.build]]
+        : [['作り方', '設計 → コーディング → 独立レビュー → 修正'], ['設計のモデル', tm.models.build], ['コーディングのモデル', tm.models.coder]];
+      proposalView = h('div', {},
+        h('h3', {}, `提案（${new Date(prop.proposedAt).toLocaleString('ja-JP')}、提案の費用 ${usd(prop.costUsd)}）`),
+        tm ? h('table', {}, [
+          ['進め方の型', `${pb.name}（${tm.playbook}）`], ...how, ['監査のモデル', tm.models.audit],
+          ['評議会', tm.council ? '行き詰まったら開く' : '開かない'], ['仕様レビュー', tm.specReview ? 'あり' : 'なし'], ['監査後のコードレビュー', tm.codeReview ? 'あり' : 'なし'],
+          ['巡数の上限', String(tm.maxRounds)],
+          ['費用の目安', prop.estimate ? `ふつう ${usd(prop.estimate.typical)}、多いとき ${usd(prop.estimate.worst)}（これまでの実行からの概算）` : '-'],
+          ['理由', tm.reasons], ['補足', tm.notes || 'なし'],
+        ].map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v)))) : null,
+        prop.warnings.length ? h('p', { class: 'small' }, '注意: ' + prop.warnings.join(' / ')) : null,
+        prop.problems.length ? h('p', { class: 'err' }, 'この提案は使えません: ' + prop.problems.join(' / ')) : null);
+    }
+    teamBox = h('div', { class: 'card' }, h('h2', {}, '今回の進め方'),
+      h('p', { class: 'small muted' }, '振り分け役（AI）が、仕様、今回の依頼、作業フォルダの中身、これまでの実行を読んで、進め方の型、役ごとのモデル、レビューの有無、巡数を提案します。提案を読んでから、下の「新しい実行」で使うかを選べます。押すと確認に変わり、もう一度押すと依頼します。'),
+      h('label', {}, '今回の依頼'), request,
+      h('div', { class: 'row' }, ask, dmsg), proposalView);
+
     startBox = h('div', { class: 'card' }, h('h2', {}, '新しい実行'),
-      h('p', { class: 'small muted' }, `作業フォルダ ${p.workdir} で最初から作らせます（作業フォルダに前の成果があれば、その続きから作ります）。API 利用分で課金されます。押すと確認に変わり、もう一度押すと始まります。`),
+      h('p', { class: 'small muted' }, `作業フォルダ ${p.workdir} で作らせます（作業フォルダに前の成果があれば、その続きから作ります）。API 利用分で課金されます。押すと確認に変わり、もう一度押すと始まります。`),
+      h('label', { class: 'check' }, useTeam, usable ? '振り分け役の提案で始める（外すと、下の設定で新規構築として始めます）' : '振り分け役の提案はまだありません（下の設定で新規構築として始めます）'),
       h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go, msg),
       running ? h('p', { class: 'small' }, '実行中の回があるため、終わるか停止するまで開始できません。') : null,
-      h('h3', {}, '設定'), optionsTable(o));
+      t.running ? h('p', { class: 'small' }, '振り分け役の提案が終わるまで開始できません。') : null,
+      h('h3', {}, '設定（提案を使わないとき）'), optionsTable(o));
   }
-  show(h('div', { class: 'row spread' }, h('h1', {}, name), h('span', { class: 'muted small' }, p.workdir)), startBox,
+  show(h('div', { class: 'row spread' }, h('h1', {}, name), h('span', { class: 'muted small' }, p.workdir)), teamBox, startBox,
     h('div', { class: 'card' }, h('h2', {}, '実行の履歴'), p.runs.length ? runsTable : h('p', { class: 'muted' }, 'まだ実行していません。')));
   return 10000;
 }
@@ -150,7 +204,7 @@ async function runView(name, id) {
     !d.stoppable && s && !s.final ? h('button', { class: 'primary', onclick: () => act('resume', '再開') }, `続きから再開（上限 ${usd(s.config.limits.maxCostUsd)} の残り）`) : null, msg);
   const head = h('div', { class: 'card' },
     h('div', { class: 'row spread' }, h('h1', {}, id), badge(b.status)),
-    h('div', { class: 'small muted' }, h('a', { href: `#/p/${encodeURIComponent(name)}` }, name), ` ・ 最終更新 ${ago(b.lastActivity)}`, s ? ` ・ 経過（役の合計） ${mins(s.elapsedMs)}` : ''),
+    h('div', { class: 'small muted' }, h('a', { href: `#/p/${encodeURIComponent(name)}` }, name), ` ・ 最終更新 ${ago(b.lastActivity)}`, s ? ` ・ 経過（役の合計） ${mins(s.elapsedMs)}` : '', s?.config?.playbook ? ` ・ 進め方 ${s.config.playbook}` : ''),
     passes(b.passHistory, b.criteria), costBar(b.costUsd, b.maxCostUsd),
     b.activeRole ? h('p', {}, b.status === 'running' ? `いま動いている役: ${roleName(b.activeRole)}` : `記録のないまま止まった役: ${roleName(b.activeRole)}（この分の費用は合計に入っていません）`) : null,
     s && s.final ? h('p', { class: 'small' }, `${s.final.reason}: ${s.final.detail}`) : null, buttons);
@@ -165,6 +219,7 @@ async function runView(name, id) {
   const TRIG = { flat: '横ばい', persistent: '居座る指摘', regression: '後退', lead: '設計役の申し出' };
   const councils = (s?.councils ?? []).map((c) => h('li', {}, `${c.round}巡の前: ${c.triggers.map((t) => TRIG[t.kind] || t.kind).join('、')}（${usd(c.costUsd)}、委員 ${c.members.join(' / ')}、議長 ${c.chair}）`,
     h('div', { class: 'small muted' }, c.triggers.map((t) => t.detail).join(' / '))));
+  const switches = (s?.switches ?? []).map((w) => h('li', {}, `${w.round}巡のあと: ${w.from} → ${w.to}（${w.reason}）`));
   const judged = (s?.attempts ?? []).filter((a) => a.judgement).map((a) => h('li', {}, `${a.round}巡: ${a.judgement.state}（合格 ${a.judgement.passCount}）${a.judgement.reason}`));
 
   const viewer = h('div');
@@ -176,6 +231,7 @@ async function runView(name, id) {
 
   show(head,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
+      switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       councils.length ? h('div', {}, h('h3', {}, '評議会'), h('ul', {}, councils), h('p', { class: 'small muted' }, '決定と各委員の答えは「報告と監査」の loop/councils にあります。')) : null),
     h('div', { class: 'two' },
       h('div', { class: 'card' }, h('h2', {}, '引き継ぎメモ（STATUS.md）'), d.status ? markdown(d.status) : h('p', { class: 'muted' }, 'まだありません。')),

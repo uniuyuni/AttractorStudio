@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "diagnoser",
+  "name": "診断役",
+  "status": "planned",
+  "purpose": "失敗を再現し、原因を環境、仕様、設計、実装に分ける。",
+  "sees": null,
+  "prompts": [],
+  "output": "原因の分類と次の一手の提案",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "報告を書き終える",
+  "model": "build",
+  "runsAs": []
+}

@@ -11,6 +11,7 @@ import type { RunRecord } from '../src/record.ts';
 import { PROMPTS_DIR } from '../src/prompts.ts';
 import { openRunDir } from '../src/runDir.ts';
 import { audit } from './auditkit.ts';
+import { buildLedgerEntry } from '../src/ledger.ts';
 
 type V = Partial<Record<'A' | 'B' | 'C', Verdict>>;
 /** What the fake auditor writes, in call order: verdicts, or 'bad' (an audit that fails validation). */
@@ -366,4 +367,60 @@ test('the visibility table decides what each step is given (coder without the ta
   assert.doesNotMatch(by('code'), /You are the BUILDER/); // not the whole round's instructions
   assert.doesNotMatch(by('fix'), /CODER: done, 3 tests/); assert.match(by('fix'), /not shown to you/);
   assert.doesNotMatch(by('audit'), /CODER: fixed/); assert.match(by('audit'), /leave \\?"claimChecks\\?" empty/);
+});
+
+test('quick fix: the request reaches the builder; a flat round moves the run to the build playbook (split, its models) and the switch is recorded', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass' }, { A: 'pass', B: 'pass' }], { limits: { maxRounds: 3 } });
+  const st = loadState(f.dir)!;
+  st.config.playbook = 'quick-fix';
+  st.config.escalateTo = { to: 'build', changedFilesOver: 8, build: { model: 'B2', auth: 'subscription' }, coder: { model: 'C2', auth: 'subscription' }, council: { off: true } };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'request.md'), 'Rename the --out flag to --output.\n');
+  const inner = f.deps.runRole;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'plan') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'PLAN' } as RoleResult; }
+    if (c.role === 'code') { f.calls.push(c); fs.writeFileSync(path.join(c.workdir, 'built-code.txt'), 'x'); return { ...record(c, 0, 0.25), reportText: 'CODER: done' } as RoleResult; }
+    if (c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'Looks good.' } as RoleResult; }
+    return inner(c);
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done', JSON.stringify({ final: state.final, j: state.attempts.map((x) => x.judgement), calls: f.calls.map((c) => c.role) }));
+  assert.deepEqual(f.calls.map((c) => [c.role, c.cfg.model]), [['build', 'b'], ['audit', 'a'], ['build', 'b'], ['audit', 'a'], ['plan', 'B2'], ['code', 'C2'], ['lens-code-review', 'a'], ['audit', 'a']]);
+  assert.match(f.calls[0]!.prompt, /## The request for this run[\s\S]*Rename the --out flag/);
+  assert.match(f.calls[4]!.prompt, /Rename the --out flag/); // the lead plans with the same request
+  assert.equal(state.switches?.length, 1);
+  assert.deepEqual([state.switches![0]!.round, state.switches![0]!.from, state.switches![0]!.to], [2, 'quick-fix', 'build']);
+  assert.match(state.switches![0]!.reason, /no progress/);
+  assert.equal(state.config.playbook, 'build');
+  assert.equal(state.config.escalateTo, undefined);
+  const e = buildLedgerEntry(state, CRIT as any, null, 'SPEC', 'p');
+  assert.equal(e.config.playbook, 'quick-fix'); // the playbook it started with
+  assert.deepEqual(e.config.switches, ['quick-fix->build: no progress (flat)']);
+});
+
+test('quick fix: too many changed files moves the run on; with no round left it is only logged', async () => {
+  const many = (f: Fx) => {
+    const st = loadState(f.dir)!;
+    st.config.playbook = 'quick-fix';
+    st.config.escalateTo = { to: 'build', changedFilesOver: 1, build: { model: 'B2', auth: 'subscription' }, coder: { model: 'C2', auth: 'subscription' }, council: { off: true } };
+    fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+    const inner = f.deps.runRole;
+    const logs: string[] = []; f.deps.log = (m) => { logs.push(m); };
+    f.deps.runRole = async (c) => {
+      if (c.role === 'build') for (const n of [1, 2, 3]) fs.writeFileSync(path.join(c.workdir, `extra-${n}.txt`), String(Math.random()));
+      if (c.role === 'plan' || c.role === 'code' || c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'ok' } as RoleResult; }
+      return inner(c);
+    };
+    return logs;
+  };
+  const a = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }], { limits: { maxRounds: 2 } });
+  many(a);
+  const ra = await runLoop(a.dir, a.deps);
+  assert.match(ra.state.switches![0]!.reason, /files changed \(limit 1\)/);
+  assert.equal(ra.state.switches![0]!.round, 1);
+  const b = setup([{ A: 'pass' }], { limits: { maxRounds: 1 } });
+  const logs = many(b);
+  const rb = await runLoop(b.dir, b.deps);
+  assert.equal(rb.state.switches, undefined);
+  assert.ok(logs.some((l) => /would move to build/.test(l)), logs.join('\n'));
 });

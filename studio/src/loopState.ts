@@ -26,7 +26,14 @@ export interface LoopConfig {
   lenses?: { specReview?: boolean; codeReview?: boolean };
   /** GUI checks: the prepared macOS VM (Tart name) that build and audit roles may use, and what is in it. */
   vm?: { golden: string; note?: string };
+  /** The playbook this run follows (catalog/playbooks); absent = build. */
+  playbook?: string;
+  /** Where the run moves on its own when its work grows (e.g. a quick fix that turns out large); cleared once used. */
+  escalateTo?: { to: string; changedFilesOver: number; build: RoleConfig; coder: RoleConfig; council?: LoopConfig['council'] };
 }
+
+/** A move from one playbook to another during the run. */
+export interface PlaybookSwitch { round: number; attempt: number; from: string; to: string; reason: string; at: string }
 
 /** What one finished role run cost, copied from its record. */
 export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review';
@@ -84,6 +91,8 @@ export interface LoopState {
   lensRuns?: RunSummary[];
   /** Councils held so far (see council.ts). */
   councils?: import('./council.ts').CouncilRecord[];
+  /** Moves between playbooks so far. */
+  switches?: PlaybookSwitch[];
   schema: 1;
   runId: string;
   createdAt: string;

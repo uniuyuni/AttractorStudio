@@ -31,6 +31,10 @@ export interface LedgerEntry {
     promptsSha: string;
     /** Versions of the fixed rules, the project rules and the skills in force (absent for runs before these existed). */
     context?: { fixedSha: string; rulesSha: string | null; skills: { build: string[]; audit: string[] } };
+    /** The playbook the run started with (absent for runs before playbooks existed = build). */
+    playbook?: string;
+    /** Moves between playbooks during the run, "from->to: reason". */
+    switches?: string[];
   };
   outcome: 'done' | 'aborted' | 'unfinished';
   reason: string;
@@ -76,6 +80,8 @@ export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Au
       cli: s.config.cli,
       build: { model: s.config.build.model, auth: s.config.build.auth }, audit: { model: s.config.audit.model, auth: s.config.audit.auth },
       limits: s.config.limits, promptsSha: prompts, ...(context ? { context } : {}),
+      playbook: s.switches?.[0]?.from ?? s.config.playbook ?? 'build',
+      ...(s.switches?.length ? { switches: s.switches.map((w) => `${w.from}->${w.to}: ${w.reason}`) } : {}),
     },
     outcome: s.final ? s.final.kind : 'unfinished', reason: s.final?.reason ?? 'unfinished',
     rounds: new Set(s.attempts.map((a) => a.round)).size,

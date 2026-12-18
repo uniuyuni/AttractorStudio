@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "research",
+  "name": "調査",
+  "status": "planned",
+  "summary": "外部調査役がウェブで調べ、試行役が写しで試し、報告と推奨を書く。成果物には混ぜない。",
+  "when": "It is not known how to do the work: a library, an approach or a platform limit must be checked first.",
+  "roles": [
+    "web-researcher",
+    "prober"
+  ],
+  "settings": {
+    "needsRequest": true
+  },
+  "switches": [
+    {
+      "when": "the report is written",
+      "to": "build",
+      "decidedBy": "auto"
+    }
+  ]
+}

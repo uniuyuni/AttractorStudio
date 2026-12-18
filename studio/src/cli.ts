@@ -20,6 +20,8 @@ import type { AuthMode } from './types.ts';
 import { serve } from './serve.ts';
 import { createProject } from './projects.ts';
 import { VM_DIR, VmBroker } from './vm.ts';
+import { escalation, loadCatalog, playbook } from './catalog.ts';
+import { dispatchTeam } from './dispatchRun.ts';
 
 const USAGE = `usage:
   studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype/AttractorStudio/projects)
@@ -35,6 +37,8 @@ const USAGE = `usage:
               [--vm NAME [--vm-note TEXT]]  (GUI checks: build and audit roles get a throwaway copy of the prepared
               macOS VM NAME, see scripts/vm-setup.sh and vm-prepare.sh; TEXT tells them what the VM holds)
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
+              [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
+              request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
               (an existing --id resumes that run; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
@@ -47,6 +51,8 @@ const USAGE = `usage:
               (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype/AttractorStudio/projects)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
+  studio dispatch --project RUNS_ROOT [--request F] [--max-cost USD] [--model M]
+              (the dispatcher proposes a team for the GUI project's next run: RUNS_ROOT/project/team.json; nothing starts)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
   preflight, run and loop also take [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
@@ -67,6 +73,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
+  playbook: { type: 'string' }, request: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
 } as const;
 
 /** Where GUI projects live; made on first use. */
@@ -170,8 +177,14 @@ async function main(): Promise<number> {
     if (!loadState(dir)) {
       const roles = loadRoles(v.roles);
       const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => ({ model: m ?? v.model ?? d.model, auth: authOf(a ?? v.auth ?? d.auth) });
+      const cat = loadCatalog();
+      const pb = playbook(cat, v.playbook ?? 'build');
+      if (pb.settings.needsRequest && !v.request) throw new Error(`the playbook "${pb.id}" needs --request FILE (what to change)`);
+      const single = !!v['single-builder'] || pb.settings.builder === 'single';
+      const esc = escalation(pb);
+      if (esc) playbook(cat, esc.to); // the target must be usable
       const limits = {
-        maxRounds: Number(v['max-rounds'] ?? DEFAULT_LIMITS.maxRounds), maxCostUsd: Number(v['max-cost'] ?? DEFAULT_LIMITS.maxCostUsd),
+        maxRounds: Number(v['max-rounds'] ?? pb.settings.maxRounds ?? DEFAULT_LIMITS.maxRounds), maxCostUsd: Number(v['max-cost'] ?? DEFAULT_LIMITS.maxCostUsd),
         maxTotalMs: v['total-min'] ? Number(v['total-min']) * 60_000 : DEFAULT_LIMITS.maxTotalMs,
       };
       for (const [k, n] of Object.entries(limits)) if (!(n > 0)) throw new Error(`limit ${k} must be a positive number`);
@@ -182,14 +195,21 @@ async function main(): Promise<number> {
       createLoop({
         context,
         dir, specFile: path.resolve(need(v.spec, 'spec')), criteriaFile: path.resolve(need(v.criteria, 'criteria')), now: new Date().toISOString(),
+        ...(v.request ? { requestFile: path.resolve(v.request) } : {}), ...(v.team ? { teamFile: path.resolve(v.team) } : {}),
         config: {
           workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
-          build: role(v['build-model'], v['build-auth'], roles.build), audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,
-          ...(!v['single-builder'] && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
+          build: single && pb.settings.builderModel === 'coder' ? role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) : role(v['build-model'], v['build-auth'], roles.build),
+          audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,
+          ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
           allowRead: common.extraReadable, requireCmds: common.requireCmds,
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
-          council: v['no-council'] ? { off: true } : roles.council,
+          council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
+          playbook: pb.id,
+          ...(esc ? { escalateTo: {
+            to: esc.to, changedFilesOver: esc.changedFilesOver!, build: role(v['build-model'], v['build-auth'], roles.build),
+            coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build), ...(v['no-council'] ? { council: { off: true } } : roles.council ? { council: roles.council } : {}),
+          } } : {}),
           ...(v.vm ? { vm: { golden: v.vm, ...(v['vm-note'] ? { note: v['vm-note'] } : {}) } } : {}),
         },
       });
@@ -205,6 +225,17 @@ async function main(): Promise<number> {
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'dispatch') {
+    const runsRoot = path.resolve(need(v.project, 'project'));
+    const roles = loadRoles(v.roles);
+    const r = await dispatchTeam({
+      runsRoot, roles, requestFile: v.request ? path.resolve(v.request) : null, capUsd: v['max-cost'] ? Number(v['max-cost']) : null,
+      model: v.model, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER),
+      launch: (o) => runRole({ adapter, auth: authOf(v.auth ?? roles.dispatch?.auth ?? roles.build.auth), exec: runProcess, ...o, timeoutMs: 15 * 60_000 }),
+    });
+    console.log(r.ok ? `team proposed: ${r.file}` : `no usable team: ${r.problems.join('; ')}`);
+    return r.ok ? 0 : 3;
   }
   if (cmd === 'lens') {
     const name = need(v.lens, 'lens') as LensName;

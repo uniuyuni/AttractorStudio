@@ -14,6 +14,8 @@ pixi run --manifest-path ../pixi.toml node src/cli.ts run --role NAME --workdir 
 pixi run --manifest-path ../pixi.toml node src/cli.ts loop --workdir DIR --spec spec.md --criteria criteria.json --model M \
     [--build-model M] [--audit-model M] [--auth subscription|apiKey] [--build-auth A] [--audit-auth A] \
     [--max-rounds 3] [--max-cost 15] [--timeout-min 45] [--total-min 270] [--runs-root DIR] [--id ID]   # an existing --id resumes
+pixi run --manifest-path ../pixi.toml node src/cli.ts loop ... --playbook quick-fix --request request.md   # a small change to existing code
+pixi run --manifest-path ../pixi.toml node src/cli.ts dispatch --project RUNS_ROOT [--request F] [--max-cost USD]  # propose a team (GUI projects)
 pixi run --manifest-path ../pixi.toml node src/cli.ts record --log F --workdir DIR --role NAME --out F
 pixi run --manifest-path ../pixi.toml node --test test/              # unit tests (no CLI is started)
 pixi run --manifest-path ../pixi.toml node_modules/.bin/tsc -p tsconfig.json   # type check
@@ -46,6 +48,8 @@ pixi run --manifest-path ../pixi.toml node_modules/.bin/tsc -p tsconfig.json   #
 | `criteria.ts`, `audit.ts`, `judge.ts` | criteria format, audit format + validation, round decision (all pure) |
 | `prompts.ts` + `prompts/*.md` | builder (first / later) and auditor templates, `{{var}}` filling |
 | `gitOps.ts`, `loopState.ts`, `loop.ts`, `loopDeps.ts`, `summary.ts` | git around the workdir, state + `nextStep`, the loop, real CLI wiring, summary files |
+| `catalog.ts` + `catalog/` | the role catalog and the playbooks, with their checks |
+| `dispatch.ts`, `dispatchRun.ts` | the dispatcher's prompt, the team check and cost estimate, one confined dispatcher run |
 
 Design notes and open points: `docs/step1-notes.md`, `docs/step2-notes.md`.
 
@@ -66,6 +70,11 @@ Every finished `loop` adds one line to `data/ledger.jsonl` (task, models, limits
 
 ## Who sees what (prompts/visibility.json)
 One table says which information each step of a round is given: the round's task, the lead's work order, the coder's report, the independent review, the previous version, the earlier findings, the builder's report and so on (item names and meanings in `src/visibility.ts`). The loop asks the table instead of deciding case by case; a run copies the table into `loop/visibility.json` at its start and keeps it on resume. `improve` may propose edits to it like any prompt file. What no table can change is fixed in code: every step keeps what it cannot work without, and the reviewer and the auditor are never shown the builders' reasoning (work order, coder report, council decision, the other reviews). The idea comes from Sakana Fugu, whose workflows name, per step, which earlier outputs it may read, and isolate each agent's work so the first one cannot steer the rest.
+
+## Playbooks, the role catalog and the dispatcher
+`catalog/roles/*.json` describes every role once: its purpose, what it sees (a step of the visibility table), its prompts, its output, its permissions (files: work folder, a copy, or an empty folder of its own; network: none or web reading; the VM), when it is done, and its default model. `catalog/playbooks/*.json` lists the ways of running a job and the roles each one uses. Active now: `build` (the loop above) and `quick-fix` (one builder with the coder model and the auditor, two rounds, needs a written request; it moves to `build` by itself when more than 8 files changed or a round made no progress). Planned, not usable yet: `define` (AI drafts the requirements, then the person refines them in the GUI), `research` (a web researcher with no shell, no code and no specification, plus a prober in a throwaway copy without network), `diagnose`. Planned roles cannot appear in an active playbook, a role with web access must work in its own empty folder, every active playbook has the auditor, and only a person may send a run back to the specification; `loadCatalog` refuses a catalog that breaks these.
+
+The dispatcher (`studio dispatch`, or the GUI's "今回の進め方" card) reads the specification, the request, the names of the files in the work folder and the project's last runs in the ledger, and writes `team.json`: playbook, models (only configured ones), reviews, council, rounds, and its reasons. It runs confined in an empty folder with a $0.60 budget. The proposal is checked (`checkTeam`), priced from earlier runs (`estimateUsd`), and shown; it is used only when the person ticks it and presses start, and only if the request has not changed since. A run records its playbook and every switch in its state and in the ledger. Rules of thumb for the choice are in `prompts/selection.md` (letting `improve` edit it, the switch limits and the catalog is a later step).
 
 ## Rules and skills (three layers)
 

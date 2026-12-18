@@ -17,6 +17,8 @@ import {
   readState, resumeArgs, runBrief, runFiles, tail, type GuiRun, type NewProject,
 } from './projects.ts';
 import { loadRoles } from './roles.ts';
+import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
+import { loadCatalog } from './catalog.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const STUDIO_DIR = path.join(HERE, '..');
@@ -73,6 +75,15 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     const dir = path.join(runsRoot, 'runs');
     return fs.existsSync(dir) && fs.readdirSync(dir).some((id) => runBrief(path.join(dir, id)).status === 'running');
   };
+  const dispatchGui = (runsRoot: string) => path.join(runsRoot, 'dispatch', 'gui.json');
+  const dispatching = (runsRoot: string): GuiRun | null => {
+    const f = dispatchGui(runsRoot);
+    if (!fs.existsSync(f)) return null;
+    const g = JSON.parse(fs.readFileSync(f, 'utf8')) as GuiRun;
+    return isAlive(g.pid) ? g : null;
+  };
+  const readProposal = (runsRoot: string): TeamProposal | null =>
+    fs.existsSync(proposalFile(runsRoot)) ? (JSON.parse(fs.readFileSync(proposalFile(runsRoot), 'utf8')) as TeamProposal) : null;
   const launch = (runRoot: string, args: string[], action: GuiRun['action']) => {
     fs.mkdirSync(runRoot, { recursive: true });
     const log = path.join(runRoot, 'console.log');
@@ -100,6 +111,35 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'GET /api/file': (q) => {
       try { return { text: readRunFile(runRootOf(q.get('project'), q.get('id')), q.get('path') ?? '') }; } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, (e as Error).message); }
     },
+    'GET /api/team': (q) => {
+      const runsRoot = runsRootOf(q.get('project'));
+      const g = dispatching(runsRoot);
+      const log = path.join(runsRoot, 'dispatch', 'console.log');
+      return {
+        proposal: readProposal(runsRoot), running: !!g, log: fs.existsSync(log) ? tail(log, 40) : null,
+        request: fs.existsSync(requestFile(runsRoot)) ? fs.readFileSync(requestFile(runsRoot), 'utf8') : '',
+        playbooks: loadCatalog().playbooks.map((p) => ({ id: p.id, name: p.name, status: p.status, summary: p.summary, builder: p.settings.builder ?? 'split', builderModel: p.settings.builderModel ?? 'build' })),
+      };
+    },
+    'POST /api/dispatch': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      const p = readProject(runsRoot);
+      if (!p) throw new HttpError(400, 'this folder was not created here');
+      if (busy(runsRoot) || dispatching(runsRoot)) throw new HttpError(409, 'a run or a dispatcher of this project is already running');
+      const req = typeof b?.request === 'string' ? b.request.trim() : '';
+      if (req.length > 20_000) throw new HttpError(400, 'the request is too long');
+      if (req) fs.writeFileSync(requestFile(runsRoot), req + '\n'); else fs.rmSync(requestFile(runsRoot), { force: true });
+      fs.rmSync(proposalFile(runsRoot), { force: true });
+      const cap = b?.maxCostUsd === undefined ? p.options.maxCostUsd : checkOptions({ ...p.options, maxCostUsd: b.maxCostUsd }).maxCostUsd;
+      const args = ['dispatch', '--project', runsRoot, '--max-cost', String(cap), ...(req ? ['--request', requestFile(runsRoot)] : [])];
+      const dir = path.join(runsRoot, 'dispatch');
+      fs.mkdirSync(dir, { recursive: true });
+      const log = path.join(dir, 'console.log');
+      const pid = spawner(args, log);
+      const g: GuiRun = { pid, startedAt: new Date().toISOString(), log, action: 'start' };
+      fs.writeFileSync(dispatchGui(runsRoot), JSON.stringify(g, null, 2) + '\n');
+      return g;
+    },
     'POST /api/projects': (_q, b: NewProject) => {
       try { return createProject(root, b); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
@@ -107,10 +147,18 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runsRoot = runsRootOf(b?.project);
       const p = readProject(runsRoot);
       if (!p) throw new HttpError(400, 'this folder was not created here; resume its runs instead');
-      if (busy(runsRoot)) throw new HttpError(409, 'a run of this project is already running');
+      if (busy(runsRoot) || dispatching(runsRoot)) throw new HttpError(409, 'a run or a dispatcher of this project is already running');
       const cap = b?.maxCostUsd === undefined ? p.options.maxCostUsd : checkOptions({ ...p.options, maxCostUsd: b.maxCostUsd }).maxCostUsd;
+      let choice;
+      if (b?.useTeam === true) {
+        const prop = readProposal(runsRoot);
+        if (!prop?.team || prop.problems.length) throw new HttpError(409, 'there is no usable team proposal; ask the dispatcher again or start without it');
+        const now = fs.existsSync(requestFile(runsRoot)) ? fs.readFileSync(requestFile(runsRoot), 'utf8').trim() : null;
+        if ((now || null) !== (prop.request || null)) throw new HttpError(409, 'the request changed after the proposal; ask the dispatcher again');
+        choice = { team: prop.team, teamFile: proposalFile(runsRoot), requestFile: prop.request ? requestFile(runsRoot) : null };
+      }
       const id = nextRunId(p);
-      return { id, ...launch(path.join(runsRoot, 'runs', id), loopArgs(p, id, cap), 'start') };
+      return { id, ...launch(path.join(runsRoot, 'runs', id), loopArgs(p, id, cap, choice), 'start') };
     },
     'POST /api/resume': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
 import { defaultRunsRoot } from './runDir.ts';
+import type { Team } from './dispatch.ts';
 
 export interface ProjectOptions {
   /** Lead (plans) or the single builder. Empty = config/roles.json. */
@@ -184,9 +185,15 @@ export function nextRunId(p: Project): string {
   return `${p.name}-${(nums.length ? Math.max(...nums) : 0) + 1}`;
 }
 
+/** A dispatcher's team chosen for this run: it replaces the project's options for the run (not the toolchain or the VM). */
+export interface TeamChoice { team: Team; teamFile: string; requestFile: string | null }
+
 /** Arguments for `studio loop` (no shell is involved; each value is one argument). */
-export function loopArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
-  const o = p.options;
+export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?: TeamChoice): string[] {
+  const t = choice?.team;
+  const o: ProjectOptions = t
+    ? { ...p.options, buildModel: t.models.build, coderModel: t.models.coder, auditModel: t.models.audit, singleBuilder: false, specReview: t.specReview, codeReview: t.codeReview, council: t.council, maxRounds: t.maxRounds }
+    : p.options;
   const a = ['loop', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, '--auth', 'apiKey',
     '--spec', path.join(inputsDir(p.runsRoot), 'spec.md'), '--criteria', path.join(inputsDir(p.runsRoot), 'criteria.json'),
     '--max-cost', String(maxCostUsd ?? o.maxCostUsd), '--max-rounds', String(o.maxRounds)];
@@ -202,6 +209,10 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number): string
   for (const d of o.allowRead) a.push('--allow-read', d);
   for (const c of o.requireCmds) a.push('--require-cmd', c);
   if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
+  if (choice) {
+    a.push('--playbook', choice.team.playbook, '--team', choice.teamFile);
+    if (choice.requestFile) a.push('--request', choice.requestFile);
+  }
   return a;
 }
 
@@ -229,7 +240,7 @@ export function runFiles(runRoot: string): string[] {
     const d = path.join(runRoot, sub);
     if (fs.existsSync(d)) for (const f of fs.readdirSync(d).sort()) if (/\.(md|json)$/.test(f)) out.push(`${sub}/${f}`);
   }
-  if (fs.existsSync(path.join(runRoot, 'loop', 'spec-review.md'))) out.push('loop/spec-review.md');
+  for (const f of ['spec-review.md', 'request.md', 'team.json']) if (fs.existsSync(path.join(runRoot, 'loop', f))) out.push(`loop/${f}`);
   return out;
 }
 

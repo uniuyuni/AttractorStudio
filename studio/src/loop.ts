@@ -68,7 +68,15 @@ export function loadContext(d: RunDir): LoopContext {
   return { fixed: loadFixedRules(), projectRules: null, skills: { build: [], audit: [] } };
 }
 
-export interface StartOptions { dir: RunDir; config: LoopConfig; specFile: string; criteriaFile: string; now: string; context?: LoopContext }
+export interface StartOptions {
+  dir: RunDir; config: LoopConfig; specFile: string; criteriaFile: string; now: string; context?: LoopContext;
+  /** What to change in this run (a quick fix's request), besides the specification. */
+  requestFile?: string;
+  /** The dispatcher's proposal this run was started with, kept with the run for the record. */
+  teamFile?: string;
+}
+
+const requestPath = (d: RunDir) => path.join(loopDir(d), 'request.md');
 
 /** First start: copy the inputs into the run folder and write the initial state. */
 export function createLoop(o: StartOptions): LoopState {
@@ -76,6 +84,8 @@ export function createLoop(o: StartOptions): LoopState {
   fs.mkdirSync(loopDir(o.dir), { recursive: true });
   fs.copyFileSync(o.specFile, path.join(loopDir(o.dir), 'spec.md'));
   fs.copyFileSync(o.criteriaFile, path.join(loopDir(o.dir), 'criteria.json'));
+  if (o.requestFile) fs.copyFileSync(o.requestFile, requestPath(o.dir));
+  if (o.teamFile) fs.copyFileSync(o.teamFile, path.join(loopDir(o.dir), 'team.json'));
   writeAtomic(contextPath(o.dir), JSON.stringify(o.context ?? { fixed: loadFixedRules(), projectRules: null, skills: { build: [], audit: [] } }, null, 2) + '\n');
   const s: LoopState = {
     schema: 1, runId: o.dir.id, createdAt: o.now, config: o.config, attempts: [], accepted: null,
@@ -126,6 +136,13 @@ export function reviewAsksForFixes(review: string): boolean {
   return /\b(must|should)[ -]fix\b/i.test(review);
 }
 
+/** Appended to the builder's task when the run has a written request: what to change this time. */
+export function requestSection(request: string): string {
+  return '\n\n## The request for this run\n' +
+    'The person asked for the change below. Make it, keep everything else the specification asks for working, and change as little else as you can. ' +
+    'The acceptance criteria above still decide when the work is done.\n\n' + clip(request.trim());
+}
+
 export interface LoopResult { state: LoopState; summaryPath: string }
 
 /** Run (or resume) until the loop is done or aborted. */
@@ -141,6 +158,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const vis = loadVisibility(loopDir(dir));
   const ctx = loadContext(dir);
   const ctx_ = ctx;
+  const request = fs.existsSync(requestPath(dir)) ? requestSection(fs.readFileSync(requestPath(dir), 'utf8')) : '';
   const framed = (role: 'build' | 'audit', prompt: string) => frame(prompt, { fixed: ctx.fixed, projectRules: ctx.projectRules, skills: ctx.skills[role] });
   const readAudit = (file: string): Audit => JSON.parse(fs.readFileSync(path.join(dir.root, file), 'utf8')) as Audit;
   /** Rewrite the hand-over note (work folder + run folder). Never lets a failure here stop the loop. */
@@ -219,7 +237,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
       // What each step is given comes from the visibility table (prompts/visibility.json).
-      const roundTask = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined });
+      const roundTask = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined }) + request;
       const specNotes = !prevAudit && fs.existsSync(specReviewPath) ? specNotesSection(fs.readFileSync(specReviewPath, 'utf8')) : '';
       const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
       const codeNotes = acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile)) ? codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8')) : '';
@@ -406,6 +424,22 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const j: Judgement = judge({ criteria, curr, prev, round: a.round, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits, passHistory: s.passHistory, redoUsed: a.attempt > 1 });
       a.judgement = j; a.phase = 'judged';
       deps.log(`  judged: ${j.state} -> ${j.action} (${j.reason})`);
+      // A playbook that outgrows itself (a quick fix that touches many files, or stops making progress) moves on.
+      const esc = cfg.escalateTo;
+      if (esc && j.action !== 'finish' && j.state !== 'regression') {
+        const first = s.attempts[0]?.baseCommit;
+        const changed = first && fs.existsSync(path.join(cfg.workdir, '.git')) ? changedSince(cfg.workdir, first).length : 0;
+        const why = changed > esc.changedFilesOver ? `${changed} files changed (limit ${esc.changedFilesOver})` : j.state === 'flat' || j.state === 'stalled' ? `no progress (${j.state})` : null;
+        if (why && a.round < cfg.limits.maxRounds) {
+          const from = cfg.playbook ?? 'build';
+          (s.switches ??= []).push({ round: a.round, attempt: a.attempt, from, to: esc.to, reason: why, at: deps.now() });
+          cfg.playbook = esc.to; cfg.build = esc.build; cfg.coder = esc.coder;
+          if (esc.council) cfg.council = esc.council; else delete cfg.council;
+          delete cfg.escalateTo;
+          if (j.action === 'abort') { j.action = 'continue'; j.reason += `; moved to ${esc.to} instead of stopping`; }
+          deps.log(`  playbook: ${from} -> ${esc.to} (${why})`);
+        } else if (why) deps.log(`  playbook would move to ${esc.to} (${why}), but no round is left`);
+      }
       if (j.dropped.length === 0) { // no regression: the round's work is kept even when the loop stops here
         s.accepted = { round: a.round, attempt: a.attempt, commit: a.buildCommit!, auditFile: a.auditFile! };
         s.passHistory.push(j.passCount);

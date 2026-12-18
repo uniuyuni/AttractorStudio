@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "diagnose",
+  "name": "診断",
+  "status": "planned",
+  "summary": "診断役が失敗を再現して原因を分け、次の型を決める。",
+  "when": "The work is stuck: the environment fails, or the same finding stays for rounds.",
+  "roles": [
+    "diagnoser",
+    "ui-checker"
+  ],
+  "settings": {
+    "needsRequest": false
+  },
+  "switches": [
+    {
+      "when": "the cause is in the specification",
+      "to": "define",
+      "decidedBy": "person"
+    },
+    {
+      "when": "the cause is fixed",
+      "to": "build",
+      "decidedBy": "auto"
+    }
+  ]
+}
