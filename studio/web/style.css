@@ -45,3 +45,12 @@ input.narrow { width: 110px; }
 .crit th:nth-child(1), .crit td:nth-child(1) { width: 90px; }
 .crit th:nth-child(4), .crit td:nth-child(4) { width: 50px; }
 .crit th:nth-child(5), .crit td:nth-child(5) { width: 70px; }
+
+.activity { list-style: none; padding: 0; margin: 0; font-size: 12px; max-height: 520px; overflow: auto; }
+.activity li { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); word-break: break-word; }
+.activity li .icon { width: 1.5em; flex: none; text-align: center; }
+.activity li.sub { padding-left: 1.5em; opacity: .8; }
+.activity li.k-say { color: var(--ink); }
+.activity li.k-run, .activity li.k-vm { font-family: ui-monospace, Menlo, monospace; }
+.activity li.k-error { color: var(--bad); }
+img.shot { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }

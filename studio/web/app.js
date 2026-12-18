@@ -191,8 +191,28 @@ function optionsTable(o) {
   return h('table', {}, rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v))));
 }
 
+const KIND = { say: '💬', read: '📖', write: '✏️', run: '▶', vm: '🖥', search: '🔎', agent: '👥', other: '・', error: '⚠', done: '✓' };
+function activityCard(name, id, act, running) {
+  if (!act.log) return running ? h('div', { class: 'card' }, h('h2', {}, 'いま動いている役'), h('p', { class: 'muted' }, 'まだ役は動き出していません（事前確認や VM の起動中かもしれません）。')) : null;
+  const now = Date.now();
+  const since = act.startedAt ? mins(now - act.startedAt) : '-';
+  const quiet = act.lastAt ? (now - act.lastAt) / 1000 : 0;
+  const head = act.running
+    ? `${roleName(act.role)}（${act.log}）が動いています。始まって ${since}、最後の動きは ${ago(act.lastAt)}。`
+    : `最後に動いた役: ${roleName(act.role)}（${act.log}）。`;
+  const list = h('ul', { class: 'activity' }, act.items.slice().reverse().map((it) => h('li', { class: 'k-' + it.kind + (it.sub ? ' sub' : '') }, h('span', { class: 'icon' }, KIND[it.kind] || '・'), h('span', {}, it.text))));
+  const shot = act.shot ? h('a', { href: `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}`, target: '_blank', rel: 'noopener' },
+    h('img', { class: 'shot', alt: 'VM の最新の画面', src: `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` })) : null;
+  return h('div', { class: 'card' }, h('h2', {}, act.running ? 'いま動いている役（新しい順）' : '最後に動いた役（新しい順）'),
+    h('p', { class: 'small' }, head),
+    act.running && quiet > 120 ? h('p', { class: 'small muted' }, 'しばらく新しい動きがありません。長い考えごとや、時間のかかるコマンド（テスト、VM の操作）を待っている間は、終わるまで表示が増えません。') : null,
+    h('div', { class: shot ? 'two' : '' }, act.items.length ? list : h('p', { class: 'muted small' }, 'まだ記録がありません。'),
+      shot ? h('div', {}, h('p', { class: 'small muted' }, `VM の最新の画面（${ago(act.shot.at)}、${act.shot.name}）`), shot) : null));
+}
+
 async function runView(name, id) {
   const d = await api('GET', `/api/run?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`);
+  const live = await api('GET', `/api/activity?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null);
   const s = d.state; const b = d.brief;
   const msg = h('span', { class: 'small' });
   const act = async (what, label) => {
@@ -229,7 +249,7 @@ async function runView(name, id) {
     catch (err) { viewer.replaceChildren(h('p', { class: 'err' }, err.message)); }
   } }, f)));
 
-  show(head,
+  show(head, live ? activityCard(name, id, live, b.status === 'running') : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       councils.length ? h('div', {}, h('h3', {}, '評議会'), h('ul', {}, councils), h('p', { class: 'small muted' }, '決定と各委員の答えは「報告と監査」の loop/councils にあります。')) : null),

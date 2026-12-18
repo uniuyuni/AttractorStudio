@@ -19,6 +19,10 @@ import {
 import { loadRoles } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
+import { newestShot, runActivity } from './activity.ts';
+
+/** A non-JSON answer (a screenshot). */
+class Binary { data: Buffer; type: string; constructor(data: Buffer, type: string) { this.data = data; this.type = type; } }
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const STUDIO_DIR = path.join(HERE, '..');
@@ -108,6 +112,17 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         log: g ? tail(g.log) : null, stoppable: !!g && isAlive(g.pid),
       };
     },
+    'GET /api/activity': (q) => {
+      const runRoot = runRootOf(q.get('project'), q.get('id'));
+      const s = readState(runRoot);
+      return runActivity(runRoot, s?.config.workdir ?? null, runBrief(runRoot).status === 'running');
+    },
+    'GET /api/shot': (q) => {
+      const s = readState(runRootOf(q.get('project'), q.get('id')));
+      const shot = newestShot(s?.config.workdir ?? null);
+      if (!shot) throw new HttpError(404, 'no screenshot yet');
+      return new Binary(fs.readFileSync(shot.file), 'image/png');
+    },
     'GET /api/file': (q) => {
       try { return { text: readRunFile(runRootOf(q.get('project'), q.get('id')), q.get('path') ?? '') }; } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, (e as Error).message); }
     },
@@ -180,7 +195,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const server = http.createServer(async (req, res) => {
     const send = (code: number, body: unknown, type = 'application/json; charset=utf-8') => {
       res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
-      res.end(typeof body === 'string' ? body : JSON.stringify(body));
+      res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
     };
     try {
       if (!allowedHosts().includes(req.headers.host ?? '')) throw new HttpError(403, 'wrong host');
@@ -204,7 +219,9 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         for await (const c of req) { size += (c as Buffer).length; if (size > 1_000_000) throw new HttpError(413, 'too large'); chunks.push(c as Buffer); }
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new HttpError(400, 'body is not JSON'); }
       }
-      send(200, h(url.searchParams, body));
+      const out = h(url.searchParams, body);
+      if (out instanceof Binary) return send(200, out.data, out.type);
+      send(200, out);
     } catch (e) {
       send(e instanceof HttpError ? e.code : 500, { error: (e as Error).message });
     }
