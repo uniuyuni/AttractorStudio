@@ -74,7 +74,7 @@ const name = (s: string | undefined, what: string): string => {
 export type Plan =
   | { kind: 'ping' } | { kind: 'sync' } | { kind: 'reset' }
   | { kind: 'ssh'; cmd: string; timeoutMs: number }
-  | { kind: 'shot'; name: string };
+  | { kind: 'shot'; name: string; full: boolean };
 
 export function planRequest(argv: string[]): Plan {
   const [verb, ...a] = argv;
@@ -111,7 +111,10 @@ export function planRequest(argv: string[]): Plan {
       const n = name(a[0], 'the name');
       return { kind: 'ssh', timeoutMs: 15_000, cmd: `p=$(cat ~/logs/${n}.pid 2>/dev/null) && { pkill -TERM -P "$p"; kill "$p"; sleep 1; echo "stopped ${n}"; } || echo "no program named ${n}"` };
     }
-    case 'shot': return { kind: 'shot', name: name(a[0] ?? `shot-${Date.now()}`, 'the screenshot name') };
+    case 'shot': {
+      if (a[1] !== undefined && a[1] !== 'full') throw new Error('shot NAME [full]');
+      return { kind: 'shot', name: name(a[0] ?? `shot-${Date.now()}`, 'the screenshot name'), full: a[1] === 'full' };
+    }
     case 'ui': {
       const app = a[0];
       if (app !== undefined && !/^[A-Za-z0-9 ._-]{1,64}$/.test(app)) throw new Error('app name: letters, digits, space, dot, dash, underscore');
@@ -209,10 +212,10 @@ export function vmNote(runtime?: string): string {
     '- `.studio-vm/vm sync` copies this folder (without .git) to `~/work` in the VM. Run it again after each change you want to try there.',
     "- `.studio-vm/vm run 'COMMAND'` runs COMMAND in `~/work` in the VM and prints its output (limit 120 s; put `--timeout SECONDS`, at most 600, before the command for longer).",
     "- `.studio-vm/vm run --bg NAME 'COMMAND'` starts a program that keeps running, such as the app's window, and returns; `.studio-vm/vm log NAME` shows its output and `.studio-vm/vm kill NAME` stops it.",
-    '- `.studio-vm/vm shot NAME` takes a screenshot and saves it here as `.studio-vm/shots/NAME.png`; read that file to look at it. The answer gives the screen size in points.',
-    '- `.studio-vm/vm ui [APP]` lists the controls in the windows of APP (default: the frontmost app) with position and size in points. Apps that draw their own widgets (Kivy, games, OpenGL views) show only their window here: find controls on a screenshot instead (pixels / 2 = points on this screen; add the window position from `ui`).',
+    '- `.studio-vm/vm shot NAME` takes a screenshot and saves it here as `.studio-vm/shots/NAME.png`; read that file to look at it. It is scaled to the screen size in points, so a pixel in it is a point for click and drag. Add `full` (`shot NAME full`) only when you must read fine detail such as small text; every picture you read stays in your conversation and makes each later step cost more.',
+    '- `.studio-vm/vm ui [APP]` lists the controls in the windows of APP (default: the frontmost app) with position and size in points. Apps that draw their own widgets (Kivy, games, OpenGL views) show only their window here: find controls on a screenshot instead (in a default screenshot pixels are points; in a `full` one divide by 2).',
     '- The VM draws OpenGL in software (Apple Software Renderer, OpenGL 2.1): drawing is slower than on a real Mac and fine details may differ, so judge layout and behaviour here, not exact rendering.',
-    '- `.studio-vm/vm click X Y [double|right]`, `move X Y`, `drag X1 Y1 X2 Y2`, `type TEXT`, `key NAME [cmd,shift,alt,ctrl]` (names as in cliclick: return, esc, tab, space, delete, arrow-left ...). Coordinates are screen points, not screenshot pixels.',
+    '- `.studio-vm/vm click X Y [double|right]`, `move X Y`, `drag X1 Y1 X2 Y2`, `type TEXT`, `key NAME [cmd,shift,alt,ctrl]` (names as in cliclick: return, esc, tab, space, delete, arrow-left ...). Coordinates are screen points. These are real mouse and keyboard events and they do reach Kivy windows: drag has moved points on a Kivy curve in an earlier run. If a click seems to do nothing, take a screenshot, check the point against it, click the window once to focus it, and try again before you build any other way to send input.',
     '- `.studio-vm/vm reset` replaces the VM with a fresh copy.',
     `In the VM: ${runtime?.trim() || 'what the project rules say was prepared for it'}. Nothing can be installed there. Tests that need no window run here as usual.`,
     'Check what you change on screen: start the app in the VM, take screenshots, operate it, and read them. In your report, name the screenshots you looked at and what they showed.',
@@ -357,14 +360,18 @@ export class VmBroker {
         const remote = `shots/${plan.name}.png`;
         // Screen size in points from AppKit (JavaScript for Automation, no Apple Events, so no permission prompt).
         const points = `osascript -l JavaScript -e 'ObjC.import("AppKit"); var f = $.NSScreen.mainScreen.frame; "0 0 " + f.size.width + " " + f.size.height'`;
-        const r = await this.ssh(`screencapture -x ~/${remote} && sips -g pixelWidth -g pixelHeight ~/${remote} | tail -2 | tr -s ' ' && ${AS_USER} ${points}`, 30_000);
+        // By default the picture is scaled to the screen's size in points: a quarter of the pixels to read back (every
+        // screenshot stays in the role's conversation), and a pixel is then a point for click/drag. `full` keeps all.
+        const scale = plan.full ? '' : ` && set -- $P && sips -z "$4" "$3" ~/${remote} >/dev/null`;
+        const r = await this.ssh(`screencapture -x ~/${remote} && P=$(${AS_USER} ${points})${scale} && sips -g pixelWidth -g pixelHeight ~/${remote} | tail -2 | tr -s ' ' && echo "$P"`, 30_000);
         if (r.code !== 0) return r;
         const local = path.join(this.dir, 'shots', `${plan.name}.png`);
         const cp = await this.o.host.run('scp', [...this.sshArgs(), `admin@${this.ip}:${remote}`, local], 60_000);
         if (cp.code !== 0) return cp;
         const nums = r.out.match(/\d+/g) ?? [];
         const [pw, ph, , , w, hgt] = nums;
-        return { code: 0, out: `saved ${VM_DIR}/shots/${plan.name}.png (${pw}x${ph} pixels; screen ${w}x${hgt} points)` };
+        const same = pw === w && ph === hgt ? ', 1 pixel = 1 point' : '';
+        return { code: 0, out: `saved ${VM_DIR}/shots/${plan.name}.png (${pw}x${ph} pixels; screen ${w}x${hgt} points${same})` };
       }
     }
   }

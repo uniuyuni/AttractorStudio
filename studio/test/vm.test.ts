@@ -18,8 +18,9 @@ test('planRequest: only the fixed actions, with checked arguments', () => {
   assert.ok(click.kind === 'ssh' && click.cmd.includes('dc:120,45'));
   const key = planRequest(['key', 's', 'cmd,shift']);
   assert.ok(key.kind === 'ssh' && key.cmd.includes('kd:cmd,shift t:s ku:cmd,shift'));
-  assert.deepEqual(planRequest(['shot', 'after-open']), { kind: 'shot', name: 'after-open' });
-  for (const bad of [['shot', '../x'], ['click', '1'], ['click', '1', '2', 'triple'], ['key', 'return', 'meta'], ['run', '--timeout', '9999', 'x'],
+  assert.deepEqual(planRequest(['shot', 'after-open']), { kind: 'shot', name: 'after-open', full: false });
+  assert.deepEqual(planRequest(['shot', 'detail', 'full']), { kind: 'shot', name: 'detail', full: true });
+  for (const bad of [['shot', '../x'], ['shot', 'x', 'big'], ['click', '1'], ['click', '1', '2', 'triple'], ['key', 'return', 'meta'], ['run', '--timeout', '9999', 'x'],
     ['run', '--bg', 'a/b', 'x'], ['log', '../../etc/passwd'], ['ui', 'x"; do shell script "rm'], ['rm', '-rf', '/'], ['run']]) {
     assert.throws(() => planRequest(bad), Error, JSON.stringify(bad));
   }
@@ -69,6 +70,7 @@ test('VmBroker: the helper in the workdir gets answers; screenshots land in the 
   assert.equal(shot.code, 0);
   assert.match(shot.out, /\.studio-vm\/shots\/first\.png \(2048x1536 pixels; screen 1024x768 points\)/);
   assert.ok(fs.existsSync(path.join(wd, VM_DIR, 'shots', 'first.png')));
+  assert.ok(calls.some((c) => c.join(' ').includes('screencapture') && c.join(' ').includes('sips -z')), 'a default screenshot is scaled to points');
   const refused = await sh('rm', '-rf', '/');
   assert.equal(refused.code, 2);
   assert.match(refused.out, /refused: unknown action/);
@@ -98,7 +100,7 @@ test('VmBroker: when the VM cannot be copied, every request says so instead of h
 test('vmNote names the helper, the coordinates and what is in the VM', () => {
   const n = vmNote('Python 3.11 with kivy');
   assert.match(n, /\.studio-vm\/vm sync/);
-  assert.match(n, /screen points, not screenshot pixels/);
+  assert.match(n, /Coordinates are screen points/); assert.match(n, /a pixel in it is a point/);
   assert.match(n, /In the VM: Python 3\.11 with kivy\./);
   assert.ok(execFileSync('bash', ['-n', '-c', 'true']).length === 0);
 });

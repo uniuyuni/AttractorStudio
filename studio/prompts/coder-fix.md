@@ -8,6 +8,7 @@ The work above is done by several people this round. A LEAD wrote the work order
 - Take the review's "Must fix" and "Should fix" items one at a time. Reproduce each one yourself first. A note you cannot reproduce is not fixed: say so in your report.
 - Fix what you reproduced with the smallest change, and add or strengthen a test that pins it. Do not rewrite code that works, and do not restyle.
 - Leave alone anything the specification does not ask for, even if the review suggests it; list it in your report as "left for the person to decide". Ignore "Nice to have".
+- Every "Must fix" and "Should fix" item ends in one of two states: fixed (reproduced, changed, and checked by running the changed path), or not fixed with the reason (could not reproduce, outside the specification, too large for this round). In your report, list the items that are not fixed under the heading "Open review items", one line each with its reason; the next round starts from that list. A fix whose path you did not run is not fixed: say so.
 - Re-run the tests after your changes.
 - Your final message is the completion report that the instructions above ask of the builder, for the whole round (your first pass plus these fixes). State only what you verified yourself on the final code.
 

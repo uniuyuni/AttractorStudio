@@ -117,3 +117,15 @@ test('council triggers: flat, a heavy finding still open after a round, a revert
   assert.match(councilAllowed(s, cur, 1)!, /budget/);
   assert.equal(councilAllowed(s, cur, 10), null);
 });
+
+test('a major finding inside the spec blocks done even when every required item passes; outside the spec it does not', () => {
+  const heavy = { ...audit({ A: 'pass', B: 'pass' }), findings: [{ severity: 'major' as const, text: 'Japanese preset names show as boxes' }] };
+  const j = judge(base({ curr: heavy }));
+  assert.equal(j.state, 'progress'); assert.equal(j.action, 'continue'); assert.match(j.reason, /1 critical\/major/);
+  assert.equal(judge(base({ prev: heavy, curr: heavy, round: 2, passHistory: [2] })).state, 'flat');
+  assert.equal(judge(base({ curr: heavy, round: 3 })).state, 'limit');
+  const outside = { ...heavy, findings: [{ severity: 'major' as const, text: 'x', beyondSpec: true }] };
+  assert.equal(judge(base({ curr: outside })).state, 'done');
+  const fewer = judge(base({ prev: { ...heavy, findings: [...heavy.findings, ...heavy.findings] }, curr: heavy, round: 2, passHistory: [2] }));
+  assert.equal(fewer.state, 'progress');
+});

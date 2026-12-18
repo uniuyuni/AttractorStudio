@@ -53,7 +53,8 @@ export function limitHit(i: Pick<JudgeInput, 'round' | 'costUsd' | 'elapsedMs' |
  *   the same check on the previous version) is NOT a regression: the work is kept and the item goes back on the list.
  * - regression (a previously passing item dropped): redo the round once, then abort.
  *   If cost/time is already spent there is nothing to redo with, so that is `limit`.
- * - done needs every required item pass and no regression. `unverifiable` never counts as pass.
+ * - done needs every required item pass, no regression, and no critical/major finding inside the specification.
+ *   `unverifiable` never counts as pass.
  * - stalled = the pass count did not rise for 2 rounds in a row (this one and the one before).
  * - limit = rounds, cost or time at (>=) the cap and not done.
  */
@@ -73,7 +74,17 @@ export function judge(i: JudgeInput): Judgement {
     if (i.redoUsed) return out('regression', 'abort', `regression in ${dropped.join(', ')} again after the redo`);
     return out('regression', 'redo', `regression in ${dropped.join(', ')}; revert this round's changes and redo it once`);
   }
-  if (missingRequired.length === 0) return out('done', 'finish', 'every required item passes');
+  // A critical or major finding inside the specification blocks `done` even when every required item passes
+  // (an optional item such as the design check can carry it). Cost, time and rounds still stop the loop.
+  const blocking = (a: Audit | null) => (a ? a.findings.filter((f) => f.severity !== 'minor' && !f.beyondSpec).length : Infinity);
+  if (missingRequired.length === 0) {
+    const n = blocking(i.curr);
+    if (n === 0) return out('done', 'finish', 'every required item passes');
+    const heavy = `every required item passes, but ${n} critical/major finding(s) remain`;
+    const lim = limitHit(i);
+    if (lim) return out('limit', 'abort', `${heavy}; ${lim}`);
+    return n < blocking(i.prev) ? out('progress', 'continue', heavy) : out('flat', 'continue', `${heavy}, no fewer than before`);
+  }
 
   // Items the earlier audit passed by mistake never really counted: compare against the corrected number.
   const prevCount = (i.passHistory.length ? i.passHistory[i.passHistory.length - 1]! : 0) - reclassified.length;

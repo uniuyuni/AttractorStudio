@@ -43,7 +43,9 @@ export function loadFixedRules(file = FIXED_RULES_FILE): string {
 export const ENVIRONMENT_NOTE =
   'There is no network, and nothing outside the current directory can be written, the system temp folder included. ' +
   'For scratch files and copies use `.studio-tmp/` inside the current directory (the `TMPDIR` variable points there; create it if it is missing). It is ignored by version control; remove what you put there. ' +
-  'A tool that tries to reach the network can stall instead of failing. If a command such as `npm test` hangs, run the underlying command directly (for example `node --test ...`) and say in your report which command you ran.';
+  'A tool that tries to reach the network can stall instead of failing. If a command such as `npm test` hangs, run the underlying command directly (for example `node --test ...`) and say in your report which command you ran. ' +
+  'Change files with the file editing tools, not `sed -i`, and avoid `rm`: the CLI can refuse such commands here (it did in earlier runs), and the retry costs a turn. A command with `sleep` in it can be refused too; run the next check instead of waiting. ' +
+  'Use only the tools the project rules name (or the virtual machine, when one is given). Do not rely on what merely happens to be installed on this computer, such as the system `python3` and its packages: what works here by chance may not work for the person.';
 
 export function frame(rolePrompt: string, c: RoleContext): string {
   const parts = ['# Fixed rules', c.fixed];
