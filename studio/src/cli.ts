@@ -18,6 +18,7 @@ import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
 import type { AuthMode } from './types.ts';
 import { serve } from './serve.ts';
+import { createProject } from './projects.ts';
 import { VM_DIR, VmBroker } from './vm.ts';
 
 const USAGE = `usage:
@@ -42,6 +43,8 @@ const USAGE = `usage:
   studio lens --lens code-review|spec-review --workdir DIR --out DIR [--target F] [--context F]... [--step S]
               [--model M] [--auth A] [--budget USD] [--allow-read DIR]... [--require-cmd NAME]...
               (one confined review with a vendored procedure; DIR is a scratch copy, the lens only reports)
+  studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
+              (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
@@ -54,7 +57,7 @@ const OPTIONS = {
   cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
   ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' },
   'spec-review': { type: 'boolean' }, 'code-review': { type: 'boolean' },
-  root: { type: 'string' }, port: { type: 'string' },
+  root: { type: 'string' }, port: { type: 'string' }, name: { type: 'string' }, from: { type: 'string' },
   lens: { type: 'string' }, target: { type: 'string' }, context: { type: 'string', multiple: true }, step: { type: 'string' }, run: { type: 'string', multiple: true },
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
@@ -108,6 +111,18 @@ async function main(): Promise<number> {
     const { url } = await serve({ root: path.resolve(v.root ?? path.join(os.homedir(), 'Prototype')), port: Number(v.port ?? 8787) });
     console.log(`AttractorStudio GUI: ${url}  (this machine only; stop with Ctrl-C, runs keep going)`);
     return new Promise<number>(() => { /* serve until stopped */ });
+  }
+  if (cmd === 'project-new') {
+    const from = path.resolve(need(v.from, 'from'));
+    const read = (f: string) => fs.readFileSync(path.join(from, f), 'utf8');
+    const rules = path.join(from, 'rules.md');
+    const p = createProject(path.resolve(v.root ?? path.join(os.homedir(), 'Prototype')), {
+      name: need(v.name, 'name'), spec: read('spec.md'), criteria: JSON.parse(read('criteria.json')),
+      rules: fs.existsSync(rules) ? fs.readFileSync(rules, 'utf8') : undefined,
+      options: { vm: v.vm ?? '', vmNote: v['vm-note'] ?? '', ...(v['max-rounds'] ? { maxRounds: Number(v['max-rounds']) } : {}) },
+    });
+    console.log(`project ${p.name}: work folder ${p.workdir}, records ${p.runsRoot}. Start it from the GUI (studio serve).`);
+    return 0;
   }
   if (cmd === 'preflight') {
     const { prepared, result } = await preflightOnly({ ...common, workdir: path.resolve(need(v.workdir, 'workdir')), model: v.model });
