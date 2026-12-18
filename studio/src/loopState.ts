@@ -28,6 +28,8 @@ export interface LoopConfig {
   vm?: { golden: string; note?: string };
   /** false = the lead cannot send questions to the external researcher (no web at all in this run). */
   research?: boolean;
+  /** false = no learning step after the run. */
+  learn?: boolean;
   /** false = do not send a build back when its report's self-check is missing or failing (tests of other parts). */
   selfCheck?: boolean;
   /** false = never pause for the lead's questions to the person (unattended runs). Absent = ask. */
@@ -42,7 +44,7 @@ export interface LoopConfig {
 export interface PlaybookSwitch { round: number; attempt: number; from: string; to: string; reason: string; at: string }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research';
+export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn';
 
 export interface RunSummary {
   role: RoleName;
@@ -105,6 +107,11 @@ export interface LoopState {
   switches?: PlaybookSwitch[];
   /** Set while the run is paused for the person to answer the lead's questions (see personQuestions in loop.ts). */
   waiting?: { kind: 'questions'; round: number; attempt: number; questions: string; at: string; /** answers file name (no .md) when not rR-aA */ key?: string };
+  /** The learned patterns this run was given (snapshot at its start; see instincts.ts). */
+  learned?: import('./instincts.ts').Instinct[];
+  /** When the learning step after the run was done, and what it changed. */
+  learnedAt?: string;
+  learnLog?: string[];
   /** Safety stops that a re-check with a corrected detector found to be false alarms (see recheck.ts). */
   rechecks?: SafetyRecheck[];
   schema: 1;

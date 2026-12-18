@@ -580,3 +580,34 @@ test('a work order in stages is coded one fresh session per stage, each given th
   assert.match(f.calls[2]!.prompt, /stage 2 of 2 \(screen\)[\s\S]*Report of the previous stage[\s\S]*CODER stage 1 done/);
   assert.match(f.calls[4]!.prompt, /Stage 1 \(calculation\)[\s\S]*CODER stage 1 done[\s\S]*Stage 2 \(screen\)[\s\S]*CODER stage 2 done/);
 });
+
+test('learning: patterns are given to the roles they name, and after the run the learner\'s signals move them', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const stores = path.join(path.dirname(f.workdir), 'stores'); fs.mkdirSync(stores);
+  const project = path.join(stores, 'project.json'); const common = path.join(stores, 'common.json');
+  const base = { scope: 'project', status: 'active', uses: 0, helped: 0, hurt: 0, evidence: [], createdAt: 't', updatedAt: 't' };
+  fs.writeFileSync(project, JSON.stringify({ schema: 1, instincts: [{ ...base, id: 'L001', roles: ['build'], when: 'tests hang', do: 'run node --test directly', confidence: 0.6 }, { ...base, id: 'L002', roles: ['audit'], when: 'x', do: 'y', confidence: 0.4 }] }));
+  f.deps.instincts = { project, common };
+  const inner = f.deps.runRole;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'learn') {
+      f.calls.push(c);
+      assert.ok(fs.existsSync(path.join(c.workdir, 'run.json')) && fs.existsSync(path.join(c.workdir, 'instincts.json')));
+      assert.match(c.prompt, /given to this run were: L001/);
+      fs.writeFileSync(path.join(c.workdir, 'learn.json'), JSON.stringify({ new: [{ scope: 'common', roles: ['code'], when: 'a', do: 'b', evidence: 'run.json' }], seenAgain: [], effects: [{ id: 'L001', effect: 'helped', evidence: 'report' }], contradicted: [] }));
+      return record(c, 0, 0.2);
+    }
+    return inner(c);
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['build', 'audit', 'learn']);
+  assert.match(f.calls[0]!.prompt, /# Learned patterns[\s\S]*When tests hang: run node --test directly\. \(L001/);
+  assert.doesNotMatch(f.calls[1]!.prompt, /L001|L002/); // L001 is for builders; L002 is below the bar
+  assert.ok(state.learnedAt);
+  const p = JSON.parse(fs.readFileSync(project, 'utf8'));
+  assert.equal(p.instincts[0].confidence, 0.7);
+  assert.equal(JSON.parse(fs.readFileSync(common, 'utf8')).instincts[0].confidence, 0.3);
+  // a resume of a finished run does not learn twice
+  f.calls.length = 0; await runLoop(f.dir, f.deps); assert.deepEqual(f.calls.map((c) => c.role), []);
+});

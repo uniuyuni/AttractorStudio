@@ -288,6 +288,8 @@ async function runView(name, id) {
   show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
+      (s?.learned ?? []).length ? h('div', {}, h('h3', {}, 'この実行に渡した学び'), h('ul', {}, s.learned.map((i) => h('li', { class: 'small' }, `${i.id}（確信度 ${i.confidence}）${i.when} → ${i.do}`)))) : null,
+      (s?.learnLog ?? []).length ? h('div', {}, h('h3', {}, '実行のあとで学んだこと'), h('ul', {}, s.learnLog.map((l) => h('li', { class: 'small' }, l)))) : null,
       councils.length ? h('div', {}, h('h3', {}, '評議会'), h('ul', {}, councils), h('p', { class: 'small muted' }, '決定と各委員の答えは「報告と監査」の loop/councils にあります。')) : null),
     h('div', { class: 'two' },
       h('div', { class: 'card' }, h('h2', {}, '引き継ぎメモ（STATUS.md）'), d.status ? markdown(d.status) : h('p', { class: 'muted' }, 'まだありません。')),

@@ -4,11 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { getAdapter } from './adapters/index.ts';
 import { recheckSafety } from './recheck.ts';
+import { COMMON_INSTINCTS, projectInstinctsFile } from './instincts.ts';
 import { runProcess, signalChildren } from './exec.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
-import { createLoop, loadState, runLoop } from './loop.ts';
+import { createLoop, learn, loadState, runLoop, saveState } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { loadRoles } from './roles.ts';
@@ -37,6 +38,7 @@ const USAGE = `usage:
               [--no-council]  (by default a council meets when the work is stuck: see src/council.ts)
               [--no-research]  (by default the lead may send up to 3 questions to the external researcher, who reads the web
               from an empty folder with no shell and never sees the project)
+              [--no-learn]  (by default a learner turns the run's records into small lessons with a confidence; see src/instincts.ts)
               [--no-questions]  (by default the run pauses when the lead has questions for the person; answer in the GUI)
               [--vm NAME [--vm-note TEXT]]  (GUI checks: build and audit roles get a throwaway copy of the prepared
               macOS VM NAME, see scripts/vm-setup.sh and vm-prepare.sh; TEXT tells them what the VM holds)
@@ -57,6 +59,7 @@ const USAGE = `usage:
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
   studio dispatch --project RUNS_ROOT [--request F] [--max-cost USD] [--model M]
               (the dispatcher proposes a team for the GUI project's next run: RUNS_ROOT/project/team.json; nothing starts)
+  studio learn --run RUN_DIR     (the learning step for a finished run that skipped it, e.g. for lack of budget)
   studio recheck --run RUN_DIR   (a run stopped for safety: read its logs again with the current detector; when the stop
               was a detector error, clear it so the run can be resumed with the same --id. Launches nothing)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
@@ -74,7 +77,7 @@ const OPTIONS = {
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
-  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
+  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
@@ -212,7 +215,7 @@ async function main(): Promise<number> {
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           playbook: pb.id,
-          ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-research'] ? { research: false } : {}),
+          ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {
             to: esc.to, changedFilesOver: esc.changedFilesOver!, build: role(v['build-model'], v['build-auth'], roles.build),
             coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build), ...(v['no-council'] ? { council: { off: true } } : roles.council ? { council: roles.council } : {}),
@@ -228,10 +231,23 @@ async function main(): Promise<number> {
       setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000).unref();
     });
     const vm = loadState(dir)?.config.vm;
-    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), ...(vm ? { vm } : {}) }));
+    const instincts = { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS };
+    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}) }));
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'learn') {
+    const root = path.resolve(need(v.run?.[0], 'run'));
+    const runsRoot = path.dirname(path.dirname(root));
+    const dir = openRunDir(runsRoot, path.basename(root));
+    const s = loadState(dir);
+    if (!s?.final) throw new Error('learn needs a finished run');
+    if (s.learnedAt) { console.log(`already learned at ${s.learnedAt}:\n${(s.learnLog ?? []).join('\n')}`); return 0; }
+    const deps = realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, instincts: { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS } });
+    await learn(dir, s, deps, () => saveState(dir, s));
+    console.log((s.learnLog ?? ['nothing learned']).join('\n'));
+    return 0;
   }
   if (cmd === 'recheck') {
     const root = path.resolve(need(v.run?.[0], 'run'));

@@ -21,6 +21,8 @@ export interface RoleContext {
   /** null = this run has no project rules. */
   projectRules: string | null;
   skills: Skill[];
+  /** Learned patterns for this role (see instincts.ts); '' or absent = none. */
+  learned?: string;
 }
 
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]*$/;
@@ -51,6 +53,7 @@ export function frame(rolePrompt: string, c: RoleContext): string {
   const parts = ['# Fixed rules', c.fixed];
   if (c.projectRules?.trim()) parts.push('# Project rules (this project\'s own conventions)', c.projectRules.trim());
   for (const s of c.skills) parts.push(`# Skill: ${s.name} (a procedure to use where it fits)`, s.text);
+  if (c.learned?.trim()) parts.push('# Learned patterns', c.learned.trim());
   parts.push('# Environment', ENVIRONMENT_NOTE);
   parts.push('# Your role and task', rolePrompt.trim());
   parts.push('# Reminder', 'The fixed rules at the top apply to everything above.');

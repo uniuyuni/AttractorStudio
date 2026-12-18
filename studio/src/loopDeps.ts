@@ -17,6 +17,8 @@ export interface RealDepsOptions {
   keyReader?: (service: string) => string;
   log?: (line: string) => void;
   ledgerFile?: string;
+  /** Learned patterns: the project's store and the common one (instincts.ts). */
+  instincts?: { project: string; common: string };
   /** GUI checks in a throwaway macOS VM for the build and audit roles. */
   vm?: { golden: string; note?: string; host?: VmHost; tart?: string };
 }
@@ -26,6 +28,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
   return {
     now: () => new Date().toISOString(),
     ledgerFile: o.ledgerFile,
+    ...(o.instincts ? { instincts: o.instincts } : {}),
     log: o.log ?? ((l) => console.log(l)),
     async runRole(c) {
       const promptFile = path.join(tmpPrompts, `${c.role}.txt`);

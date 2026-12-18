@@ -18,7 +18,7 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'p
 export const ROLE_MODELS = ['build', 'coder', 'audit', 'council', 'chair', 'dispatch'] as const;
 export type RoleModel = (typeof ROLE_MODELS)[number];
 export const FILE_ACCESS = ['workdir', 'copy', 'scratch'] as const;
-const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research'];
+const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research', 'learn'];
 
 export interface CatalogRole {
   schema: 1;

@@ -20,6 +20,7 @@ import { auditorPrompt, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } f
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
+import { applicable, applySignals, LEARN_ROLES, learnedSection, loadInstincts, MAX_NEW, parseLearnerOutput, saveInstincts, skillCandidates } from './instincts.ts';
 
 export interface RoleCall {
   role: RoleName;
@@ -44,6 +45,8 @@ export interface LoopDeps {
   log(line: string): void;
   /** Where to record the finished loop for later learning; absent = do not record. */
   ledgerFile?: string;
+  /** Learned patterns (instincts.ts): the project's store and the common one. Absent = none given, no learning. */
+  instincts?: { project: string; common: string };
 }
 
 const loopDir = (d: RunDir) => path.join(d.root, 'loop');
@@ -208,7 +211,14 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const ctx = loadContext(dir);
   const ctx_ = ctx;
   const request = fs.existsSync(requestPath(dir)) ? requestSection(fs.readFileSync(requestPath(dir), 'utf8')) : '';
-  const framed = (role: 'build' | 'audit', prompt: string) => frame(prompt, { fixed: ctx.fixed, projectRules: ctx.projectRules, skills: ctx.skills[role] });
+  // The learned patterns given to this run are fixed at its start (a resume uses the same ones; the learner judges them).
+  if (deps.instincts && !s.learned) {
+    const all = [...loadInstincts(deps.instincts.project).instincts, ...loadInstincts(deps.instincts.common).instincts];
+    s.learned = all.filter((i) => LEARN_ROLES.some((r) => applicable([i], r).length));
+    saveState(dir, s);
+  }
+  const framed = (role: 'build' | 'audit', prompt: string, runAs?: RoleName) =>
+    frame(prompt, { fixed: ctx.fixed, projectRules: ctx.projectRules, skills: ctx.skills[role], learned: learnedSection(applicable(s.learned ?? [], runAs ?? role)) });
   const readAudit = (file: string): Audit => JSON.parse(fs.readFileSync(path.join(dir.root, file), 'utf8')) as Audit;
   /** Rewrite the hand-over note (work folder + run folder). Never lets a failure here stop the loop. */
   const handoff = () => {
@@ -403,7 +413,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         }
         const over = a.runs.some((r) => r.round === a.round) ? outOfBudget() : null; // the step's first run was already checked
         if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
-        const res = await deps.runRole({ role, workdir: cfg.workdir, prompt: framed('build', text), cfg: rc, budgetUsd: Math.min(rc.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+        const res = await deps.runRole({ role, workdir: cfg.workdir, prompt: framed('build', text, role), cfg: rc, budgetUsd: Math.min(rc.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
         if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
         const run = summarize(role, a, res.record, res.recordPath, dir);
         a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
@@ -601,9 +611,57 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       else if (j.action === 'abort') finish({ kind: 'aborted', reason: j.state as 'regression' | 'stalled' | 'limit', detail: j.reason });
     }
   }
+  if (s.final && deps.instincts && cfg.learn !== false && !s.learnedAt && s.final.reason !== 'preflight-failed') await learn(dir, s, deps, save);
   const summaryPath = writeSummary(dir, s, criteria);
   if (deps.ledgerFile && s.final) upsertLedger(ledgerFromRunDir(dir.root), deps.ledgerFile);
   return { state: s, summaryPath };
+}
+
+/** Spend cap for the learning step after a run. */
+export const LEARN_BUDGET_USD = 0.6;
+
+/**
+ * After a run: a confined learner reads the run's records and the current patterns and gives signals (new, seen
+ * again, helped/hurt, contradicted); applySignals moves the confidences. Costs count against the run's cap; when too
+ * little is left it is skipped (and can be run later with `studio learn`). A failure here never changes the result.
+ */
+export async function learn(dir: RunDir, s: LoopState, deps: LoopDeps, save: () => void): Promise<void> {
+  const cfg = s.config;
+  const left = cfg.limits.maxCostUsd - s.costUsd;
+  if (left < 0.15) { deps.log(`  learn: skipped, only $${left.toFixed(2)} left under the cap (run "studio learn" later)`); return; }
+  try {
+    const stores = { project: loadInstincts(deps.instincts!.project), common: loadInstincts(deps.instincts!.common) };
+    const all = [...stores.project.instincts, ...stores.common.instincts];
+    const wd = path.join(cfg.snapshotsRoot, dir.id, `learn-${Date.now()}`);
+    fs.mkdirSync(wd, { recursive: true });
+    for (const sub of ['reports', 'audits', 'answers', 'councils']) {
+      const from = path.join(loopDir(dir), sub);
+      if (fs.existsSync(from)) fs.cpSync(from, path.join(wd, sub), { recursive: true });
+    }
+    const runs = [...(s.lensRuns ?? []), ...s.attempts.flatMap((a) => a.runs)].map((r) => {
+      let denied: unknown[] = [];
+      try { denied = (JSON.parse(fs.readFileSync(path.join(dir.root, r.recordPath), 'utf8')) as RunRecord).deniedOps ?? []; } catch { /* no record */ }
+      return { role: r.role, round: r.round, attempt: r.attempt, model: r.model, minutes: +(r.durationMs / 60000).toFixed(1), turns: r.turns, costUsd: r.costUsd, endReason: r.endReason, refusedCommands: denied };
+    });
+    fs.writeFileSync(path.join(wd, 'run.json'), JSON.stringify({ final: s.final, passHistory: s.passHistory, judgements: s.attempts.map((a) => ({ round: a.round, attempt: a.attempt, judgement: a.judgement })), runs }, null, 2) + '\n');
+    fs.writeFileSync(path.join(wd, 'instincts.json'), JSON.stringify(all.filter((i) => i.status === 'active'), null, 2) + '\n');
+    const given = (s.learned ?? []).map((i) => i.id);
+    const prompt = renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'learner.md'), 'utf8'), { given: given.length ? given.join(', ') : '(none)', maxNew: String(MAX_NEW) });
+    const res = await deps.runRole({ role: 'learn', workdir: wd, prompt, cfg: cfg.audit, budgetUsd: Math.min(LEARN_BUDGET_USD, left), timeoutMs: Math.min(cfg.roleTimeoutMs, 20 * 60_000), allowRead: [], requireCmds: [] });
+    if (res.status === 'preflight-failed') { deps.log(`  learn: preflight failed (${res.note}); nothing learned`); return; }
+    const run = summarize('learn', { round: 0, attempt: 0 }, res.record, res.recordPath, dir);
+    (s.lensRuns ??= []).push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+    const file = path.join(wd, 'learn.json');
+    const clean = run.escapes === 0 && run.secretsClean;
+    const { out, problems } = parseLearnerOutput(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', new Set(all.filter((i) => i.status === 'active').map((i) => i.id)), new Set(given));
+    const lines = clean ? applySignals(stores, out, s.runId, deps.now()) : ['the learner run was not clean; its signals were dropped'];
+    if (clean) { saveInstincts(deps.instincts!.project, stores.project); saveInstincts(deps.instincts!.common, stores.common); }
+    const offers = skillCandidates([...stores.project.instincts, ...stores.common.instincts]).map((i) => i.id);
+    s.learnedAt = deps.now();
+    s.learnLog = [...lines, ...problems.map((p) => `(dropped) ${p}`), ...(offers.length ? [`ready to become a skill (the person decides): ${offers.join(', ')}`] : [])];
+    save();
+    deps.log(`  learn: ${run.endReason}, $${run.costUsd.toFixed(3)}; ${lines.length} change(s)${offers.length ? `; skill candidates ${offers.join(', ')}` : ''}`);
+  } catch (e) { deps.log(`  learn: failed (${(e as Error).message}); the run's result is unchanged`); }
 }
 
 function readAndCheck(file: string, criteria: Criteria, known: string[]) {
