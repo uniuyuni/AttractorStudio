@@ -43,7 +43,11 @@ print("patched", p)
 EOF
 # Kivy finds Homebrew's SDL2 through pkg-config and silently builds without SDL2 if that
 # fails, so check first and force SDL2 on (a missing piece then stops the build loudly).
-export PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig:/opt/homebrew/share/pkgconfig
+# Keg-only formulas (e.g. readline, needed by SDL2_mixer -> fluidsynth) keep their .pc files
+# under /opt/homebrew/opt/*/lib/pkgconfig, outside pkg-config's default search path.
+PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig:/opt/homebrew/share/pkgconfig
+for d in /opt/homebrew/opt/*/lib/pkgconfig; do [ -d "$d" ] && PKG_CONFIG_PATH="$PKG_CONFIG_PATH:$d"; done
+export PKG_CONFIG_PATH
 echo "== pkg-config: $(command -v pkg-config)"
 for m in sdl2 SDL2_ttf SDL2_image SDL2_mixer; do echo "$m $(pkg-config --modversion "$m" 2>&1)"; done
 pkg-config --libs --cflags sdl2 SDL2_ttf SDL2_image SDL2_mixer || { echo "pkg-config can't find SDL2"; ls /opt/homebrew/lib/pkgconfig | grep -i sdl; exit 1; }
