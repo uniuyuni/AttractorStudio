@@ -41,7 +41,17 @@ assert s.count(line) == 1, f"expected the line once in {p}"
 open(p, "w").write(s.replace(line, "pass  # studio VM: let SDL take the software renderer"))
 print("patched", p)
 EOF
-USE_OSX_FRAMEWORKS=0 ~/venv/bin/pip install --no-deps --force-reinstall "./$SRC/"
+# Kivy finds Homebrew's SDL2 through pkg-config and silently builds without SDL2 if that
+# fails, so check first and force SDL2 on (a missing piece then stops the build loudly).
+export PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig:/opt/homebrew/share/pkgconfig
+echo "== pkg-config: $(command -v pkg-config)"
+for m in sdl2 SDL2_ttf SDL2_image SDL2_mixer; do echo "$m $(pkg-config --modversion "$m" 2>&1)"; done
+pkg-config --libs --cflags sdl2 SDL2_ttf SDL2_image SDL2_mixer || { echo "pkg-config can't find SDL2"; ls /opt/homebrew/lib/pkgconfig | grep -i sdl; exit 1; }
+if ! USE_OSX_FRAMEWORKS=0 USE_SDL2=1 ~/venv/bin/pip install -v --no-deps --force-reinstall "./$SRC/" >~/kivy-build.log 2>&1; then
+  grep -n -i -E "sdl2|pkg-config|error" ~/kivy-build.log | tail -n 40; echo "Kivy build failed (log ~/kivy-build.log in the VM)"; exit 1
+fi
+grep -i -E "SDL2 found|Activate SDL2|sdl2 frameworks|fallback on pkg-config|Environ change" ~/kivy-build.log | head
+~/venv/bin/python -c "import kivy.core.window._window_sdl2" || { echo "the rebuilt Kivy has no SDL2 window"; exit 1; }
 cd ~ && rm -rf ~/kivy-src
 
 ~/venv/bin/python -c "import kivy, numpy, scipy, numba, PIL, pytest; print('runtime ok: kivy', kivy.__version__, 'numpy', numpy.__version__)"
