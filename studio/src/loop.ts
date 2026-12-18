@@ -343,6 +343,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         const base = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-council`);
         fs.rmSync(base, { recursive: true, force: true });
         const perRun = COUNCIL_BUDGET_USD / (2 * members.length + 1);
+        s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, chair, at: deps.now() }; save();
         const one = async (role: 'council' | 'chair', model: string, wd: string, text: string): Promise<string | null> => {
           if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd); // each member works in its own copy
           const res = await deps.runRole({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.build.auth }, budgetUsd: Math.min(perRun, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
@@ -367,6 +368,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         members.forEach((m, i) => writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-member${i + 1}.md`), `# Member ${i + 1} (${m})\n\n## First answer\n${first[i]}\n\n## Final answer\n${finals[i]}\n`));
         writeAtomic(councilFile, decision + '\n');
         (s.councils ??= []).push({ round: a.round, attempt: a.attempt, triggers, question: ctx.question, decisionFile: rel(dir, councilFile), costUsd: Math.round((s.costUsd - before) * 1000) / 1000, members, chair });
+        delete s.councilNow;
         save();
         return { decision, stop: false };
       };

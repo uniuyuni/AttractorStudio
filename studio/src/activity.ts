@@ -20,6 +20,8 @@ export interface ActivityItem {
   refused?: boolean;
   /** A test run that reported failures. */
   failed?: boolean;
+  /** The role's own "いま: …" line (what it is about to do and why), when this message had one. */
+  status?: string;
   /** An error line that belongs to a test run (shown in the detail list; the summary puts it on the test block). */
   ofTest?: boolean;
 }
@@ -32,8 +34,10 @@ export interface Todo { text: string; state: 'done' | 'now' | 'todo' }
 export interface Step { group: Group; count: number; targets: string[]; first: string; sub: boolean; failed?: boolean; /** Every error in it was the sandbox refusing (expected). */ refusedOnly?: boolean }
 
 export interface ActivitySummary {
-  /** The latest thing the role is doing, as one short line. */
+  /** The latest thing the role is doing, as one short line (from its tool calls). */
   now: { group: Group; text: string } | null;
+  /** What the role said it is doing and why (its latest `いま:` line), unless that is stale. */
+  intent: string | null;
   /** The role's latest own words, shortened. */
   said: string | null;
   /** The role's own to-do list, as it last wrote it. */
@@ -129,7 +133,10 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
     const sub = !!e.parent_tool_use_id;
     if (e.type === 'assistant') {
       for (const c of e.message?.content ?? []) {
-        if (c.type === 'text' && String(c.text ?? '').trim()) items.push({ kind: 'say', text: cut(oneLine(c.text), 300), sub, group: 'think' });
+        if (c.type === 'text' && String(c.text ?? '').trim()) {
+          const st = statusLine(String(c.text));
+          items.push({ kind: 'say', text: cut(oneLine(c.text), 300), sub, group: 'think', ...(st ? { status: st } : {}) });
+        }
         else if (c.type === 'tool_use') {
           const it: ActivityItem = { ...describeTool(String(c.name), c.input ?? {}, workdir), sub };
           if (c.id) byId.set(String(c.id), it);
@@ -162,6 +169,15 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
   return items.slice(-max).map((i) => ({ ...i, text: mask(i.text), ...(i.target ? { target: mask(i.target) } : {}), ...(i.todos ? { todos: i.todos.map((t) => ({ ...t, text: mask(t.text) })) } : {}) }));
 }
 
+/** The role's `いま: …` line (see PROGRESS_NOTE in context.ts), if a message has one. */
+export function statusLine(text: string): string | null {
+  for (const l of text.split('\n')) {
+    const m = /^\s*[*_>-]*\s*(?:いま|今)\s*[:：]\s*(.+?)\s*[*_]*\s*$/.exec(l);
+    if (m && m[1]!.trim()) return cut(m[1]!.trim(), 80);
+  }
+  return null;
+}
+
 /** "41 passed, 1 failed" (pytest), "# pass 41 / # fail 1" (node), "Tests: 1 failed, 41 passed" (jest/vitest) → a short Japanese tally. */
 export function testTally(out: string): { text: string; failed: boolean } | null {
   const num = (re: RegExp) => { const m = re.exec(out); return m ? Number(m[1]) : null; };
@@ -174,6 +190,9 @@ export function testTally(out: string): { text: string; failed: boolean } | null
 /** The sandbox said no: expected for anything outside the work folder, so shown apart from real failures. */
 const REFUSED = /operation not permitted|permission denied|denied by|not allowed|sandbox/i;
 
+/** After this many steps without a new `いま:` line, the old one is not shown as current. */
+const STALE_INTENT = 25;
+
 const NOW_TEXT: Record<Group, string> = {
   look: 'ファイルを読んで調べています', edit: 'コードを書いています', test: 'テストを走らせています', cmd: 'コマンドを実行しています',
   screen: 'VM でアプリの画面を確かめています', web: 'ウェブで調べています', helper: '手伝い役に任せています', trouble: 'つまずきに対処しています',
@@ -185,13 +204,16 @@ const NOW_TEXT: Record<Group, string> = {
  * its own to-do list, the last thing it said, and its work as a short row of blocks (reading, writing, testing...).
  */
 export function summarizeActivity(items: ActivityItem[], maxSteps = 14): ActivitySummary {
-  const out: ActivitySummary = { now: null, said: null, todos: [], steps: [], mix: {}, files: [], errors: 0, refused: 0 };
+  const out: ActivitySummary = { now: null, intent: null, said: null, todos: [], steps: [], mix: {}, files: [], errors: 0, refused: 0 };
   const files = new Map<string, number>();
+  let sinceIntent = 0;
   for (const it of items) {
     if (it.ofTest) continue;
+    sinceIntent++;
+    if (it.status && !it.sub) { out.intent = it.status; sinceIntent = 0; }
     const g: Group = it.sub && it.group !== 'trouble' ? 'helper' : it.group ?? 'cmd';
     if (it.todos) out.todos = it.todos;
-    if (it.kind === 'say' && !it.sub) out.said = cut(it.text, 160);
+    if (it.kind === 'say' && !it.sub && !(it.status && it.text.replace(/^\s*(いま|今)\s*[:：]/, '').trim().length <= it.status.length + 2)) out.said = cut(it.text, 160);
     if (g === 'trouble') { out.errors++; if (it.refused) out.refused++; }
     if (g === 'edit' && it.target) files.set(it.target, (files.get(it.target) ?? 0) + 1);
     if (g === 'think' || g === 'plan') continue; // words and to-do lists are shown on their own
@@ -204,6 +226,7 @@ export function summarizeActivity(items: ActivityItem[], maxSteps = 14): Activit
       if (g === 'trouble') last.refusedOnly = !!last.refusedOnly && !!it.refused;
     } else out.steps.push({ group: g, count: 1, targets: it.target ? [it.target] : [], first: it.text, sub: !!it.sub, ...(it.failed ? { failed: true } : {}), ...(g === 'trouble' ? { refusedOnly: !!it.refused } : {}) });
   }
+  if (sinceIntent > STALE_INTENT) out.intent = null; // the role moved on without saying so; the tool-call line is better
   for (const st of out.steps) st.targets = st.targets.slice(0, 4);
   out.steps = out.steps.slice(-maxSteps);
   out.files = [...files].map(([file, times]) => ({ file, times })).sort((a, b) => b.times - a.times).slice(0, 10);

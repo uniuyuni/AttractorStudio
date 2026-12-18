@@ -28,3 +28,5 @@ Work only inside the current directory; you have no network and no access outsid
 4. What must not be done: approaches that look tempting and would fail or break passing items, with the reason.
 5. Confidence: high, medium or low, and what would change your mind.
 Stay inside the specification: never propose changing what the specification or the criteria ask for.
+
+Start your final message with one line `要点: ` followed by your proposal in one Japanese sentence (it is shown to the person watching); the numbered answer follows in the usual language.

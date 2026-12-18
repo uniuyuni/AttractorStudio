@@ -114,3 +114,13 @@ details.raw { margin-top: 14px; } details.raw summary { cursor: pointer; color: 
 .pipe.judge { background: var(--bg); } .pipe.j-done b { color: var(--ok); } .pipe.j-regression b, .pipe.j-stalled b { color: var(--warn); }
 .step.failed .targets { color: var(--bad); font-weight: 600; }
 .step.refused { --g: var(--muted); } .step.refused .targets { color: var(--muted); }
+
+.council-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
+.member { border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 13px; }
+.member.chair { background: color-mix(in srgb, #b0528f 6%, var(--card)); }
+.member.speaking { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.ans { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.ans.a-todo { color: var(--muted); } .ans.a-failed .small { color: var(--bad); }
+.pipe.failed { border-color: var(--bad); color: var(--bad); }
+details.card > summary { cursor: pointer; font-weight: 600; }
+details.card > .card { border: none; padding: 0; margin: 8px 0 0; }

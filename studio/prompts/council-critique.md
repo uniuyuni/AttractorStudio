@@ -19,3 +19,5 @@ You are one member of a COUNCIL, in its second and last round. Below are the que
 ## Your final message (nothing else)
 1. Errors you found in the other answers (or in your own first answer), each with the evidence.
 2. Your final proposal, in the same form as before: diagnosis, proposal, evidence, what must not be done, confidence.
+
+Start your final message with two lines, shown to the person watching: `考えを変えた: はい` or `考えを変えた: いいえ` followed by the reason in one short Japanese sentence, and then `要点: ` followed by your final proposal in one Japanese sentence. The numbered answer follows in the usual language.

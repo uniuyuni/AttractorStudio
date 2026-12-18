@@ -89,3 +89,17 @@ test('summary: steps of one kind fold into a block; now, words, to-do list, writ
   assert.deepEqual(testTally('# tests 12\n# pass 12\n# fail 0'), { text: '12件合格', failed: false });
   assert.equal(testTally('nothing here'), null);
 });
+
+test('intent: the role\'s own "いま:" line leads; it goes stale when the role moves on without a new one', async () => {
+  const { summarizeActivity, statusLine } = await import('../src/activity.ts');
+  assert.equal(statusLine('Plan done.\n**いま: フォントの読み込みを調べる**'), 'フォントの読み込みを調べる');
+  assert.equal(statusLine('今：テストを書く'), 'テストを書く');
+  assert.equal(statusLine('nothing'), null);
+  const log = [line({ type: 'assistant', message: { content: [{ type: 'text', text: 'いま: 文字化けの原因を確かめるため、フォントを調べる' }] } }), use('Read', { file_path: '/w/p/a.py' })].join('\n');
+  let sm = summarizeActivity(parseActivity(log, '/w/p'));
+  assert.equal(sm.intent, '文字化けの原因を確かめるため、フォントを調べる');
+  assert.equal(sm.said, null, 'a bare status line is not repeated as a speech bubble');
+  const long = [log, ...Array.from({ length: 30 }, () => use('Read', { file_path: '/w/p/b.py' }))].join('\n');
+  sm = summarizeActivity(parseActivity(long, '/w/p', 100));
+  assert.equal(sm.intent, null);
+});

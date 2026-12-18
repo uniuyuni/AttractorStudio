@@ -20,6 +20,7 @@ import { loadRoles } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
 import { newestShot, runActivity } from './activity.ts';
+import { councilViews } from './councilView.ts';
 import { recheckSafety } from './recheck.ts';
 import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
 import { answersPath } from './loop.ts';
@@ -122,6 +123,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const s = readState(runRoot);
       return runActivity(runRoot, s?.config.workdir ?? null, runBrief(runRoot).status === 'running');
+    },
+    'GET /api/council': (q) => {
+      const runRoot = runRootOf(q.get('project'), q.get('id'));
+      return { councils: councilViews(runRoot, readState(runRoot), runBrief(runRoot).status === 'running') };
     },
     'GET /api/shot': (q) => {
       const s = readState(runRootOf(q.get('project'), q.get('id')));

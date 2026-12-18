@@ -222,7 +222,9 @@ function activityCard(name, id, act, running) {
     sm.errors ? h('span', { class: 'small' + (sm.errors - sm.refused ? ' warn' : ' muted'), title: '閉じ込めで止められた操作は、作業フォルダの外に出ようとしたもので、想定どおりです' },
       `つまずき ${sm.errors - sm.refused} ・ 止められた操作 ${sm.refused}`) : null);
   // 2. What it is doing now, in one line, and what it last said.
-  const nowLine = sm.now ? h('div', { class: 'now g-' + sm.now.group + (live ? ' live' : '') }, h('span', { class: 'big' }, g(sm.now.group)[0]), h('span', {}, live ? sm.now.text : '最後: ' + sm.now.text)) : null;
+  // The role's own words for what it is doing and why come first; the line built from its tool calls goes under them.
+  const nowLine = sm.now || sm.intent ? h('div', { class: 'now g-' + (sm.now ? sm.now.group : 'think') + (live ? ' live' : '') }, h('span', { class: 'big' }, g(sm.now ? sm.now.group : 'think')[0]),
+    h('div', {}, h('div', {}, (live ? '' : '最後: ') + (sm.intent || sm.now.text)), sm.intent && sm.now ? h('div', { class: 'small muted', style: 'font-weight:400' }, sm.now.text) : null)) : null;
   const said = sm.said ? h('div', { class: 'said' }, sm.said) : null;
   const slow = live && quiet > 120 ? h('p', { class: 'small muted' }, 'しばらく新しい動きがありません。長い考えごとや、テストや VM の操作のような時間のかかるコマンドを待っている間は、表示が増えません。') : null;
   // 3. Its own to-do list.
@@ -244,6 +246,26 @@ function activityCard(name, id, act, running) {
     todos || shot ? h('div', { class: 'two' }, main, h('div', {}, todos, shot)) : main, details);
 }
 
+const short = (m) => String(m || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/, ' $1.$2');
+const STEP = { done: '済', now: '動作中', todo: 'これから', failed: '途中で止まった' };
+/** One council: why it met, where it is, and one column per member (first answer, answer after reading the others) plus the chair. */
+function councilCard(c) {
+  const TRIG = { flat: '横ばい', persistent: '居座る指摘', regression: '後退', lead: '設計役の申し出' };
+  const phase = (xs) => (xs.every((x) => x.state === 'done') ? 'done' : xs.some((x) => x.state === 'now') ? 'now' : xs.some((x) => x.state === 'failed') ? 'failed' : xs.some((x) => x.state === 'done') ? 'now' : 'todo');
+  const phases = [['それぞれが答える', phase(c.members.map((m) => m.first))], ['他の答えを読んで答え直す', phase(c.members.map((m) => m.final))], ['議長がまとめる', phase([c.chair.answer])],
+    ['決定を設計役へ渡す', c.live ? 'todo' : 'done']];
+  const strip = h('div', { class: 'pipes' }, phases.map(([label, st]) => h('div', { class: 'pipe ' + (st === 'done' ? 'done' : st === 'now' && c.live ? 'current' : st === 'failed' ? 'failed' : 'todo') }, h('b', {}, label), h('span', { class: 'small muted' }, STEP[st]))));
+  const ans = (title, a, extra) => h('div', { class: 'ans a-' + a.state }, h('div', { class: 'small muted' }, `${title}・${STEP[a.state]}`), a.gist ? h('div', {}, a.gist) : null, extra);
+  const changed = (a) => a.changed === null || a.changed === undefined ? null : h('div', { class: 'small ' + (a.changed ? 'warn' : 'muted') }, a.changed ? '考えを変えた' : '考えは変えていない', a.why ? `：${a.why}` : '');
+  const cols = h('div', { class: 'council-cols' },
+    c.members.map((m, i) => h('div', { class: 'member' + ([m.first, m.final].some((x) => x.state === 'now') ? ' speaking' : '') }, h('b', {}, `委員 ${String.fromCharCode(65 + i)}`), h('span', { class: 'small muted' }, ` ${short(m.model)}`),
+      ans('最初の答え', m.first), ans('答え直し', m.final, changed(m.final)))),
+    h('div', { class: 'member chair' + (c.chair.answer.state === 'now' ? ' speaking' : '') }, h('b', {}, '議長'), h('span', { class: 'small muted' }, ` ${short(c.chair.model)}`), ans('決定', c.chair.answer)));
+  return h('div', { class: 'card' + (c.live ? ' ask' : '') }, h('div', { class: 'row spread' }, h('h2', {}, `評議会（${c.round}巡の前）`), c.live ? h('span', { class: 'role-chip live' }, '開催中') : h('span', { class: 'small muted' }, usd(c.costUsd))),
+    h('p', {}, '開かれた理由: ', c.triggers.map((t) => TRIG[t.kind] || t.kind).join('、')), h('p', { class: 'small muted' }, c.triggers.map((t) => t.detail).join(' / ')),
+    strip, cols);
+}
+
 const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regression: '後退', stalled: '行き詰まり', limit: '上限' };
 /** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. */
 function pipeline(s, activeRole, running) {
@@ -256,13 +278,16 @@ function pipeline(s, activeRole, running) {
   for (const a of s.attempts || []) { if (!rounds.has(a.round)) rounds.set(a.round, []); rounds.get(a.round).push(...a.runs.map((r) => ({ ...r, judged: a.judgement }))); }
   const last = Math.max(0, ...[...rounds.keys()]);
   for (const [round, runs] of [...rounds].sort((x, y) => x[0] - y[0])) {
-    const council = (s.councils || []).filter((cc) => cc.round === round).map((cc) => h('div', { class: 'pipe council', title: '行き詰まりの兆しがあったので、巡の前に複数の委員で進め方を相談しました' }, h('b', {}, '評議会'), h('span', { class: 'small muted' }, `委員 ${cc.members.length}人・${usd(cc.costUsd)}`)));
-    const blocks = council.concat(runs.map((r) => h('div', { class: 'pipe done', title: r.endReason }, h('b', {}, roleName(r.role)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`))));
+    // A council is one block however many member runs it took.
+    const isCouncil = (r) => r.role === 'council' || r.role === 'chair';
+    const council = (s.councils || []).filter((cc) => cc.round === round).map((cc) => h('div', { class: 'pipe council', title: '行き詰まりの兆しがあったので、巡の前に複数の委員で進め方を相談しました' }, h('b', {}, '✓ 評議会'), h('span', { class: 'small muted' }, `委員 ${cc.members.length}人・${usd(cc.costUsd)}`)));
+    if (s.councilNow && s.councilNow.round === round) council.push(h('div', { class: 'pipe current' }, h('b', {}, '評議会'), h('span', { class: 'small' }, `開催中・委員 ${s.councilNow.members.length}人`)));
+    const blocks = council.concat(runs.filter((r) => !isCouncil(r)).map((r) => h('div', { class: 'pipe done', title: r.endReason }, h('b', {}, roleName(r.role)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`))));
     const att = (s.attempts || []).filter((a) => a.round === round).pop();
     if (round === last && running && activeRole && round > 0) {
-      blocks.push(h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, '動作中')));
+      if (activeRole !== 'council' && activeRole !== 'chair') blocks.push(h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, '動作中')));
       const seen = new Set(runs.map((r) => r.role).concat(activeRole));
-      const at = plan.indexOf(activeRole);
+      const at = activeRole === 'council' || activeRole === 'chair' ? -1 : plan.indexOf(activeRole);
       for (const p of plan.slice(at + 1)) if (!seen.has(p)) blocks.push(h('div', { class: 'pipe todo' }, h('b', {}, roleName(p)), h('span', { class: 'small muted' }, p === 'fix' ? '指摘があれば' : 'これから')));
     }
     if (att && att.judgement) blocks.push(h('div', { class: 'pipe judge j-' + att.judgement.state }, h('b', {}, '判定'), h('span', { class: 'small' }, `${JUDGE[att.judgement.state] || att.judgement.state}・合格 ${att.judgement.passCount}`)));
@@ -306,6 +331,8 @@ function questionsCard(name, id, qs) {
 async function runView(name, id) {
   const d = await api('GET', `/api/run?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`);
   const live = await api('GET', `/api/activity?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null);
+  const cv = ((await api('GET', `/api/council?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null)) || { councils: [] }).councils;
+  const liveCouncil = cv.find((c) => c.live);
   const s = d.state; const b = d.brief;
   const msg = h('span', { class: 'small' });
   const act = async (what, label) => {
@@ -352,12 +379,13 @@ async function runView(name, id) {
     catch (err) { viewer.replaceChildren(h('p', { class: 'err' }, err.message)); }
   } }, f)));
 
-  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions) : null, pipeline(s, b.activeRole, b.status === 'running'), live ? activityCard(name, id, live, b.status === 'running') : null,
+  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions) : null, pipeline(s, b.activeRole, b.status === 'running'), liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       (s?.learned ?? []).length ? h('div', {}, h('h3', {}, 'この実行に渡した学び'), h('ul', {}, s.learned.map((i) => h('li', { class: 'small' }, `${i.id}（確信度 ${i.confidence}）${i.when} → ${i.do}`)))) : null,
       (s?.learnLog ?? []).length ? h('div', {}, h('h3', {}, '実行のあとで学んだこと'), h('ul', {}, s.learnLog.map((l) => h('li', { class: 'small' }, l)))) : null,
       councils.length ? h('div', {}, h('h3', {}, '評議会'), h('ul', {}, councils), h('p', { class: 'small muted' }, '決定と各委員の答えは「報告と監査」の loop/councils にあります。')) : null),
+    ...cv.filter((c) => !c.live).map((c) => h('details', { class: 'card' }, h('summary', {}, `評議会（${c.round}巡の前）の委員ごとの答え`), councilCard(c))),
     h('div', { class: 'two' },
       h('div', { class: 'card' }, h('h2', {}, '引き継ぎメモ（STATUS.md）'), d.status ? markdown(d.status) : h('p', { class: 'muted' }, 'まだありません。')),
       h('div', { class: 'card' }, h('h2', {}, '報告と監査'), d.files.length ? files : h('p', { class: 'muted' }, 'まだありません。'), viewer)),
