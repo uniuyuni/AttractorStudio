@@ -69,3 +69,48 @@ label.option:has(input:checked) { border-color: var(--accent); background: color
 label.option input { margin-top: 4px; }
 .tag { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 999px; font-size: 11px; color: var(--accent); border: 1px solid currentColor; font-weight: 400; }
 textarea.short { width: 100%; min-height: 48px; font-family: inherit; font-size: 13px; }
+
+/* The activity view: one line for "now", the role's words, its to-do list, and its work as coloured blocks. */
+.g-look { --g: #3b82c4; } .g-edit { --g: #2f9e62; } .g-test { --g: #8a5cd1; } .g-cmd { --g: #6b7280; } .g-screen { --g: #d07a1f; }
+.g-web { --g: #1497a8; } .g-helper { --g: #b0528f; } .g-trouble { --g: var(--bad); } .g-plan, .g-think { --g: var(--muted); } .g-done { --g: var(--ok); }
+.role-chip { display: inline-block; padding: 2px 12px; border-radius: 999px; font-weight: 700; background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.role-chip.live::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .role-chip.live::before, .step.current, .pipe.current { animation: none; } }
+.now { display: flex; align-items: center; gap: 10px; margin: 12px 0 6px; padding: 10px 12px; border-radius: 10px; font-size: 15px; font-weight: 600; background: color-mix(in srgb, var(--g) 10%, var(--card)); border-left: 4px solid var(--g); }
+.now .big { font-size: 22px; }
+.said { position: relative; margin: 6px 0 12px 18px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 13px; color: var(--ink); }
+.said::before { content: '💬'; position: absolute; left: -22px; top: 6px; }
+.warn { color: var(--warn); }
+.flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
+.step { position: relative; min-width: 84px; max-width: 220px; padding: 6px 10px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--g) 12%, var(--card)); border: 1px solid color-mix(in srgb, var(--g) 45%, var(--line)); }
+.step:not(:last-child)::after { content: '›'; position: absolute; right: -6px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.step .icon { margin-right: 4px; } .step .n { margin-left: 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.step .targets { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.step.current { box-shadow: 0 0 0 2px var(--g); animation: glow 1.6s ease-in-out infinite; }
+@keyframes glow { 0%, 100% { box-shadow: 0 0 0 2px var(--g); } 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--g) 35%, transparent); } }
+.mix { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin-top: 14px; background: var(--line); }
+.mix > span { background: var(--g); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--g); margin-right: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); background: var(--bg); font-family: ui-monospace, Menlo, monospace; }
+.chip .n { color: var(--muted); }
+.todos { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+.todos li { display: flex; gap: 6px; padding: 2px 0; }
+.todos li .icon { width: 1.2em; flex: none; text-align: center; }
+.todos .t-done { color: var(--muted); text-decoration: line-through; } .todos .t-done .icon { color: var(--ok); text-decoration: none; }
+.todos .t-now { font-weight: 600; color: var(--accent); }
+details.raw { margin-top: 14px; } details.raw summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.pipe-row { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
+.pipe-row .round { width: 56px; flex: none; text-align: right; }
+.pipes { display: flex; flex-wrap: wrap; gap: 6px; }
+.pipe { display: flex; flex-direction: column; padding: 4px 10px; border-radius: 8px; font-size: 12px; border: 1px solid var(--line); min-width: 88px; }
+.pipe.done { background: color-mix(in srgb, var(--ok) 8%, var(--card)); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+.pipe.done b::before { content: '✓ '; color: var(--ok); }
+.pipe.current { --g: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); border-color: var(--accent); animation: glow 1.6s ease-in-out infinite; }
+.pipe.todo { border-style: dashed; color: var(--muted); }
+.pipe.council { background: color-mix(in srgb, #b0528f 10%, var(--card)); border-color: color-mix(in srgb, #b0528f 40%, var(--line)); }
+.pipe.judge { background: var(--bg); } .pipe.j-done b { color: var(--ok); } .pipe.j-regression b, .pipe.j-stalled b { color: var(--warn); }
+.step.failed .targets { color: var(--bad); font-weight: 600; }
+.step.refused { --g: var(--muted); } .step.refused .targets { color: var(--muted); }

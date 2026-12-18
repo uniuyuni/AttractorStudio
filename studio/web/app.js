@@ -192,22 +192,89 @@ function optionsTable(o) {
 }
 
 const KIND = { say: '💬', read: '📖', write: '✏️', run: '▶', vm: '🖥', search: '🔎', agent: '👥', other: '・', error: '⚠', done: '✓' };
+/** The plain-language kinds of work (see summarizeActivity in src/activity.ts): icon, word, colour class. */
+const GROUP = {
+  look: ['📖', '調べる'], edit: ['✏️', '書く'], test: ['🧪', 'テスト'], cmd: ['▶', 'コマンド'], screen: ['🖥', '画面確認'], web: ['🌐', 'ウェブ'],
+  helper: ['👥', '手伝い'], trouble: ['⚠', 'つまずき'], plan: ['📝', '整理'], think: ['💭', '考え中'], done: ['✓', '終了'],
+};
+const g = (k) => GROUP[k] || ['・', k];
+
+/** The share of each kind of work as one coloured bar with a legend. */
+function mixBar(mix) {
+  const total = Object.values(mix).reduce((a, b) => a + b, 0);
+  if (!total) return null;
+  const order = ['look', 'edit', 'test', 'cmd', 'screen', 'web', 'helper', 'trouble'];
+  const bar = h('div', { class: 'mix' }, order.filter((k) => mix[k]).map((k) => { const s = h('span', { class: 'g-' + k, title: `${g(k)[1]} ${mix[k]}回` }); s.style.flex = String(mix[k]); return s; }));
+  const legend = h('div', { class: 'legend small muted' }, order.filter((k) => mix[k]).map((k) => h('span', {}, h('i', { class: 'g-' + k }), `${g(k)[1]} ${Math.round((100 * mix[k]) / total)}%`)));
+  return h('div', {}, bar, legend);
+}
+
 function activityCard(name, id, act, running) {
   if (!act.log) return running ? h('div', { class: 'card' }, h('h2', {}, 'いま動いている役'), h('p', { class: 'muted' }, 'まだ役は動き出していません（事前確認や VM の起動中かもしれません）。')) : null;
   const now = Date.now();
-  const since = act.startedAt ? mins(now - act.startedAt) : '-';
+  const sm = act.summary || { steps: [], todos: [], mix: {}, files: [] };
   const quiet = act.lastAt ? (now - act.lastAt) / 1000 : 0;
-  const head = act.running
-    ? `${roleName(act.role)}（${act.log}）が動いています。始まって ${since}、最後の動きは ${ago(act.lastAt)}。`
-    : `最後に動いた役: ${roleName(act.role)}（${act.log}）。`;
+  const live = act.running;
+  // 1. Who, and for how long.
+  const head = h('div', { class: 'row spread' },
+    h('div', { class: 'row' }, h('span', { class: 'role-chip' + (live ? ' live' : '') }, roleName(act.role)),
+      h('span', { class: 'small muted' }, live ? `始まって ${act.startedAt ? mins(now - act.startedAt) : '-'} ・ 最後の動き ${ago(act.lastAt)}` : `終わった役（${ago(act.lastAt)}）`)),
+    sm.errors ? h('span', { class: 'small' + (sm.errors - sm.refused ? ' warn' : ' muted'), title: '閉じ込めで止められた操作は、作業フォルダの外に出ようとしたもので、想定どおりです' },
+      `つまずき ${sm.errors - sm.refused} ・ 止められた操作 ${sm.refused}`) : null);
+  // 2. What it is doing now, in one line, and what it last said.
+  const nowLine = sm.now ? h('div', { class: 'now g-' + sm.now.group + (live ? ' live' : '') }, h('span', { class: 'big' }, g(sm.now.group)[0]), h('span', {}, live ? sm.now.text : '最後: ' + sm.now.text)) : null;
+  const said = sm.said ? h('div', { class: 'said' }, sm.said) : null;
+  const slow = live && quiet > 120 ? h('p', { class: 'small muted' }, 'しばらく新しい動きがありません。長い考えごとや、テストや VM の操作のような時間のかかるコマンドを待っている間は、表示が増えません。') : null;
+  // 3. Its own to-do list.
+  const todos = sm.todos.length ? h('div', {}, h('h3', {}, `この役のやること（${sm.todos.filter((t) => t.state === 'done').length}/${sm.todos.length}）`),
+    h('ul', { class: 'todos' }, sm.todos.map((t) => h('li', { class: 't-' + t.state }, h('span', { class: 'icon' }, t.state === 'done' ? '✓' : t.state === 'now' ? '▶' : '○'), t.text)))) : null;
+  // 4. The flow of its work: consecutive steps of one kind folded into a block.
+  const flow = sm.steps.length ? h('div', {}, h('h3', {}, '作業の流れ（古い → 新しい）'),
+    h('div', { class: 'flow' }, sm.steps.map((st, i) => h('div', { class: 'step g-' + st.group + (st.failed ? ' failed' : '') + (st.refusedOnly ? ' refused' : '') + (live && i === sm.steps.length - 1 ? ' current' : ''), title: st.first },
+      h('div', {}, h('span', { class: 'icon' }, st.refusedOnly ? '🛡' : g(st.group)[0]), h('b', {}, st.refusedOnly ? '外への操作を拒否' : g(st.group)[1]), st.count > 1 ? h('span', { class: 'n' }, `×${st.count}`) : null),
+      st.targets.length ? h('div', { class: 'targets' }, st.targets.join('、')) : null)))) : null;
+  const files = sm.files.length ? h('div', {}, h('h3', {}, '書いたファイル'), h('div', { class: 'chips' }, sm.files.map((f) => h('span', { class: 'chip', title: f.file }, f.file.split('/').pop(), f.times > 1 ? h('span', { class: 'n' }, ` ×${f.times}`) : null)))) : null;
+  // 5. Everything, for when the person wants the detail.
   const list = h('ul', { class: 'activity' }, act.items.slice().reverse().map((it) => h('li', { class: 'k-' + it.kind + (it.sub ? ' sub' : '') }, h('span', { class: 'icon' }, KIND[it.kind] || '・'), h('span', {}, it.text))));
-  const shot = act.shot ? h('a', { href: `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}`, target: '_blank', rel: 'noopener' },
-    h('img', { class: 'shot', alt: 'VM の最新の画面', src: `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` })) : null;
-  return h('div', { class: 'card' }, h('h2', {}, act.running ? 'いま動いている役（新しい順）' : '最後に動いた役（新しい順）'),
-    h('p', { class: 'small' }, head),
-    act.running && quiet > 120 ? h('p', { class: 'small muted' }, 'しばらく新しい動きがありません。長い考えごとや、時間のかかるコマンド（テスト、VM の操作）を待っている間は、終わるまで表示が増えません。') : null,
-    h('div', { class: shot ? 'two' : '' }, act.items.length ? list : h('p', { class: 'muted small' }, 'まだ記録がありません。'),
-      shot ? h('div', {}, h('p', { class: 'small muted' }, `VM の最新の画面（${ago(act.shot.at)}、${act.shot.name}）`), shot) : null));
+  const details = h('details', { class: 'raw' }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件）`), list);
+  const shotUrl = act.shot ? `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` : null;
+  const shot = shotUrl ? h('div', {}, h('h3', {}, 'VM の最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'VM の最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
+  const main = h('div', {}, nowLine, said, slow, flow, mixBar(sm.mix), files);
+  return h('div', { class: 'card' }, h('h2', {}, live ? 'いま動いている役' : '最後に動いた役'), head,
+    todos || shot ? h('div', { class: 'two' }, main, h('div', {}, todos, shot)) : main, details);
+}
+
+const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regression: '後退', stalled: '行き詰まり', limit: '上限' };
+/** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. */
+function pipeline(s, activeRole, running) {
+  if (!s) return null;
+  const c = s.config || {};
+  const plan = c.singleBuilder || !c.coder ? ['build', 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
+  const rows = [];
+  const rounds = new Map();
+  for (const r of s.lensRuns || []) { if (!rounds.has(0)) rounds.set(0, []); rounds.get(0).push(r); }
+  for (const a of s.attempts || []) { if (!rounds.has(a.round)) rounds.set(a.round, []); rounds.get(a.round).push(...a.runs.map((r) => ({ ...r, judged: a.judgement }))); }
+  const last = Math.max(0, ...[...rounds.keys()]);
+  for (const [round, runs] of [...rounds].sort((x, y) => x[0] - y[0])) {
+    const council = (s.councils || []).filter((cc) => cc.round === round).map((cc) => h('div', { class: 'pipe council', title: '行き詰まりの兆しがあったので、巡の前に複数の委員で進め方を相談しました' }, h('b', {}, '評議会'), h('span', { class: 'small muted' }, `委員 ${cc.members.length}人・${usd(cc.costUsd)}`)));
+    const blocks = council.concat(runs.map((r) => h('div', { class: 'pipe done', title: r.endReason }, h('b', {}, roleName(r.role)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`))));
+    const att = (s.attempts || []).filter((a) => a.round === round).pop();
+    if (round === last && running && activeRole && round > 0) {
+      blocks.push(h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, '動作中')));
+      const seen = new Set(runs.map((r) => r.role).concat(activeRole));
+      const at = plan.indexOf(activeRole);
+      for (const p of plan.slice(at + 1)) if (!seen.has(p)) blocks.push(h('div', { class: 'pipe todo' }, h('b', {}, roleName(p)), h('span', { class: 'small muted' }, p === 'fix' ? '指摘があれば' : 'これから')));
+    }
+    if (att && att.judgement) blocks.push(h('div', { class: 'pipe judge j-' + att.judgement.state }, h('b', {}, '判定'), h('span', { class: 'small' }, `${JUDGE[att.judgement.state] || att.judgement.state}・合格 ${att.judgement.passCount}`)));
+    rows.push(h('div', { class: 'pipe-row' }, h('span', { class: 'round small muted' }, round === 0 ? '開始前' : `${round}巡`), h('div', { class: 'pipes' }, blocks)));
+  }
+  // A round that has started but has no finished role yet.
+  if (running && activeRole && !rounds.has(last + 1) && (s.attempts || []).every((a) => a.judgement)) {
+    const blocks = [h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, '動作中'))];
+    for (const p of plan.slice(plan.indexOf(activeRole) + 1)) blocks.push(h('div', { class: 'pipe todo' }, h('b', {}, roleName(p)), h('span', { class: 'small muted' }, p === 'fix' ? '指摘があれば' : 'これから')));
+    rows.push(h('div', { class: 'pipe-row' }, h('span', { class: 'round small muted' }, `${last + 1}巡`), h('div', { class: 'pipes' }, blocks)));
+  }
+  return rows.length ? h('div', { class: 'card' }, h('h2', {}, '進み具合'), rows) : null;
 }
 
 /** The lead's questions as cards: pick an option (the lead's choice is preselected and marked) or write your own. */
@@ -285,7 +352,7 @@ async function runView(name, id) {
     catch (err) { viewer.replaceChildren(h('p', { class: 'err' }, err.message)); }
   } }, f)));
 
-  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
+  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions) : null, pipeline(s, b.activeRole, b.status === 'running'), live ? activityCard(name, id, live, b.status === 'running') : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       (s?.learned ?? []).length ? h('div', {}, h('h3', {}, 'この実行に渡した学び'), h('ul', {}, s.learned.map((i) => h('li', { class: 'small' }, `${i.id}（確信度 ${i.confidence}）${i.when} → ${i.do}`)))) : null,

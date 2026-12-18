@@ -56,3 +56,36 @@ test('runActivity: the open role log of a run, and the newest VM screenshot of i
   a = runActivity(run, wd, false);
   assert.equal(a.shot?.name, 'one.png'); assert.equal(a.running, false);
 });
+
+test('summary: steps of one kind fold into a block; now, words, to-do list, written files and refusals are picked out', async () => {
+  const { summarizeActivity, commandKind } = await import('../src/activity.ts');
+  const wd = '/w/p';
+  const log = [
+    line({ type: 'assistant', message: { content: [{ type: 'text', text: 'Reading the spec first.' }] } }),
+    use('Read', { file_path: '/w/p/spec.md' }), use('Grep', { pattern: 'def curve' }), use('Read', { file_path: '/w/p/core/curve.py' }),
+    use('TodoWrite', { todos: [{ content: 'Curve module', status: 'completed' }, { content: 'Preset list', status: 'in_progress' }, { content: 'Tests', status: 'pending' }] }),
+    use('Edit', { file_path: '/w/p/core/curve.py' }), use('Edit', { file_path: '/w/p/core/curve.py' }), use('Write', { file_path: '/w/p/ui/presets.py' }),
+    line({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cd /w/p && python -m pytest -q' } }] } }),
+    line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'Exit code 1\n1 failed, 41 passed in 2.1s' }] } }),
+    line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', is_error: true, content: 'ls: /Users/x: Operation not permitted' }] } }),
+    use('Bash', { command: '.studio-vm/vm shot main' }),
+  ].join('\n');
+  const sm = summarizeActivity(parseActivity(log, wd, 100));
+  assert.deepEqual(sm.steps.map((s) => [s.group, s.count]), [['look', 3], ['edit', 3], ['test', 1], ['trouble', 1], ['screen', 1]]);
+  assert.deepEqual(sm.steps[0]!.targets, ['spec.md', 'def curve', 'curve.py']);
+  assert.deepEqual(sm.steps[2]!.targets, ['41件合格・1件失敗']); assert.equal(sm.steps[2]!.failed, true); // the test result sits on the test block
+  assert.equal(sm.steps[3]!.targets[0], 'フォルダ外は拒否（想定どおり）'); assert.equal(sm.steps[3]!.refusedOnly, true);
+  assert.equal(sm.said, 'Reading the spec first.');
+  assert.deepEqual(sm.todos.map((t) => t.state), ['done', 'now', 'todo']);
+  assert.deepEqual(sm.files, [{ file: 'core/curve.py', times: 2 }, { file: 'ui/presets.py', times: 1 }]);
+  assert.equal(sm.errors, 1); assert.equal(sm.refused, 1);
+  assert.equal(sm.now?.group, 'screen'); assert.match(sm.now!.text, /VM/);
+  assert.equal(sm.mix.edit, 3);
+  assert.equal(commandKind('node --experimental-strip-types --test test/a.test.ts').group, 'test');
+  assert.equal(commandKind('npm test').group, 'test');
+  assert.equal(commandKind('ls -la src').group, 'look');
+  assert.equal(commandKind('git diff --stat').label, 'git diff');
+  const { testTally } = await import('../src/activity.ts');
+  assert.deepEqual(testTally('# tests 12\n# pass 12\n# fail 0'), { text: '12件合格', failed: false });
+  assert.equal(testTally('nothing here'), null);
+});
