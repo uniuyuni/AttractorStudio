@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "about": "Which information each step of a round is given. Items and fixed limits: src/visibility.ts (ITEMS, MANDATORY, FORBIDDEN, USABLE). The reviewer and the auditor never see the builders' reasoning, whatever this table says.",
+  "steps": {
+    "build": ["task", "specReview", "codeReview", "councilDecision"],
+    "plan": ["task", "specReview", "codeReview", "councilDecision"],
+    "code": ["task", "workOrder", "specReview", "codeReview", "councilDecision"],
+    "fix": ["task", "workOrder", "coderReport", "review", "specReview", "codeReview", "councilDecision"],
+    "review": ["spec", "prevVersion"],
+    "audit": ["spec", "criteria", "prevVersion", "prevFindings", "changedFiles", "builderReport"],
+    "council": ["spec", "criteria", "prevAudit", "reports"],
+    "chair": ["spec", "criteria", "prevAudit", "reports"]
+  }
+}

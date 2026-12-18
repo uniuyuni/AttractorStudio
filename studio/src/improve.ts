@@ -10,9 +10,11 @@ import type { LoopState } from './loopState.ts';
 import type { Audit } from './audit.ts';
 import { readCriteria } from './criteria.ts';
 import { auditorPrompt, builderPrompt, PROMPTS_DIR, renderTemplate } from './prompts.ts';
+import { parseVisibility } from './visibility.ts';
 
 /** The templates the improver may change. The improver's and reviewer's own instructions are not among them. */
-export const POLICY_FILES = ['builder-first.md', 'builder-next.md', 'auditor.md'] as const;
+/** What the improver may edit: three instruction templates and the table of who sees what (validated, fixed limits in visibility.ts). */
+export const POLICY_FILES = ['builder-first.md', 'builder-next.md', 'auditor.md', 'visibility.json'] as const;
 export const MAX_CHANGES = 2;
 /** A proposal may not grow or shrink a template by more than this share of its length. */
 export const MAX_SIZE_CHANGE = 0.3;
@@ -132,10 +134,14 @@ export function checkPolicyEdits(dir: string, proposal: Proposal, promptsDir = P
     const after = fs.readFileSync(file, 'utf8');
     const changed = before !== after;
     if (changed) {
-      if (placeholders(before).join() !== placeholders(after).join()) p.push('placeholders were added, removed or renamed');
-      if (Math.abs(after.length - before.length) > before.length * MAX_SIZE_CHANGE) p.push(`size changed by more than ${MAX_SIZE_CHANGE * 100}%`);
+      if (f.endsWith('.json')) { // the visibility table: must still parse and keep the fixed limits
+        try { parseVisibility(JSON.parse(after)); } catch (e) { p.push((e as Error).message); }
+      } else {
+        if (placeholders(before).join() !== placeholders(after).join()) p.push('placeholders were added, removed or renamed');
+        if (Math.abs(after.length - before.length) > before.length * MAX_SIZE_CHANGE) p.push(`size changed by more than ${MAX_SIZE_CHANGE * 100}%`);
+        try { renderTemplate(after, Object.fromEntries(placeholders(after).map((n) => [n, 'x']))); } catch (e) { p.push(`template does not render: ${(e as Error).message}`); }
+      }
       if (!explained.has(f)) p.push('changed but not explained in proposal.json');
-      try { renderTemplate(after, Object.fromEntries(placeholders(after).map((n) => [n, 'x']))); } catch (e) { p.push(`template does not render: ${(e as Error).message}`); }
     } else if (explained.has(f)) p.push('listed in proposal.json but not changed');
     return { file: f, changed, problems: p };
   });

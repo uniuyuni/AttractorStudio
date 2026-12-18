@@ -6,13 +6,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
-import { readCriteria, type Criteria } from './criteria.ts';
+import { readCriteria, renderCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
 import { changedSince, commitAll, ensureRepo, exportSnapshot, restoreTo } from './gitOps.ts';
 import { renderStatus } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { planLens, stageLens } from './lens.ts';
+import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
 import { auditorPrompt, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
@@ -98,6 +99,13 @@ const MAX_NOTES = 12_000;
 const clip = (t: string) => (t.length > MAX_NOTES ? t.slice(0, MAX_NOTES) + '\n[...cut; the full text is in the run folder]' : t);
 
 /** Appended to the first builder prompt: the specification review is a list of leads, never a new requirement. */
+/** For a coder step that is not given the whole task (see prompts/visibility.json). */
+export function specAndCriteria(spec: string, criteria: Criteria): string {
+  return `## Specification\n${spec.trim()}\n\n## Acceptance criteria\n${renderCriteria(criteria)}\n`;
+}
+
+export const WITHHELD_REPORT = "(the builder's report is not shown to you in this setup: judge only what you run and read, and leave \"claimChecks\" empty)";
+
 export function specNotesSection(notes: string): string {
   return '\n\n## Notes from a specification review (advisory)\n' +
     'A separate reviewer read the specification before you started. The specification and the acceptance criteria are unchanged and remain the only requirements. ' +
@@ -127,6 +135,10 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const cfg = s.config;
   const spec = fs.readFileSync(path.join(loopDir(dir), 'spec.md'), 'utf8');
   const criteria = readCriteria(path.join(loopDir(dir), 'criteria.json'));
+  // The table of who sees what is fixed for the whole run: copied in at the start, read from the run on resume.
+  const visFile = path.join(loopDir(dir), VISIBILITY_FILE);
+  if (!fs.existsSync(visFile)) fs.copyFileSync(path.join(PROMPTS_DIR, VISIBILITY_FILE), visFile);
+  const vis = loadVisibility(loopDir(dir));
   const ctx = loadContext(dir);
   const ctx_ = ctx;
   const framed = (role: 'build' | 'audit', prompt: string) => frame(prompt, { fixed: ctx.fixed, projectRules: ctx.projectRules, skills: ctx.skills[role] });
@@ -206,10 +218,20 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     if (step.kind === 'build') {
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
-      let prompt = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined });
-      if (!prevAudit && fs.existsSync(specReviewPath)) prompt += specNotesSection(fs.readFileSync(specReviewPath, 'utf8'));
+      // What each step is given comes from the visibility table (prompts/visibility.json).
+      const roundTask = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined });
+      const specNotes = !prevAudit && fs.existsSync(specReviewPath) ? specNotesSection(fs.readFileSync(specReviewPath, 'utf8')) : '';
       const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
-      if (acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile))) prompt += codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8'));
+      const codeNotes = acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile)) ? codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8')) : '';
+      let councilNote = '';
+      const taskFor = (step: Step): string => {
+        const whole = step === 'build' || step === 'plan' || sees(vis, step, 'task');
+        let t = whole ? roundTask : specAndCriteria(spec, criteria);
+        if (specNotes && sees(vis, step, 'specReview')) t += specNotes;
+        if (codeNotes && sees(vis, step, 'codeReview')) t += codeNotes;
+        if (councilNote && sees(vis, step, 'councilDecision')) t += councilNote;
+        return t;
+      };
       // The council: before the build when the records show the work is stuck, or when the lead asks for one.
       const councilFile = path.join(loopDir(dir), 'councils', `r${a.round}-a${a.attempt}.md`);
       let councilHeld = !!s.councils?.some((c) => c.round === a.round && c.attempt === a.attempt);
@@ -225,7 +247,8 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
         const reports = [acc?.reportFile, acc ? `loop/reports/r${acc.round}-a${acc.attempt}-plan.md` : undefined]
           .filter((f): f is string => !!f && fs.existsSync(path.join(dir.root, f))).map((f) => `### ${path.basename(f)}\n${fs.readFileSync(path.join(dir.root, f), 'utf8')}`).join('\n\n');
-        const ctx: CouncilContext = { triggers, question: questionFor(triggers), spec, criteria, audit: prevAudit, reports };
+        const ctx: CouncilContext = { triggers, question: questionFor(triggers), spec, criteria, audit: prevAudit, reports: sees(vis, 'council', 'reports') ? reports : '' };
+        const chairCtx: CouncilContext = { ...ctx, reports: sees(vis, 'chair', 'reports') ? reports : '' };
         const base = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-council`);
         fs.rmSync(base, { recursive: true, force: true });
         const perRun = COUNCIL_BUDGET_USD / (2 * members.length + 1);
@@ -247,7 +270,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
           if (r === null) return { decision: null, stop: true };
           finals.push(r);
         }
-        const decision = await one('chair', chair, path.join(base, 'chair'), chairPrompt(ctx, finals));
+        const decision = await one('chair', chair, path.join(base, 'chair'), chairPrompt(chairCtx, finals));
         if (decision === null) return { decision: null, stop: true };
         const dirC = path.dirname(councilFile);
         members.forEach((m, i) => writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-member${i + 1}.md`), `# Member ${i + 1} (${m})\n\n## First answer\n${first[i]}\n\n## Final answer\n${finals[i]}\n`));
@@ -261,7 +284,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         if (triggers.length) {
           const c = await holdCouncil(triggers);
           if (c.stop) break;
-          if (c.decision) prompt += decisionSection(c.decision);
+          if (c.decision) councilNote += decisionSection(c.decision);
         }
       }
       // One builder, or (when a coder is configured): the lead plans -> the coder writes -> a reviewer who saw neither
@@ -283,10 +306,10 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       };
       let finalReport: string | null;
       if (!cfg.coder) {
-        finalReport = await part('build', cfg.build, prompt);
+        finalReport = await part('build', cfg.build, taskFor('build'));
       } else {
         finalReport = null;
-        let plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: prompt }));
+        let plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: taskFor('plan') }));
         if (plan !== null) {
           const [order, question] = splitCouncilRequest(plan);
           plan = order;
@@ -294,13 +317,13 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
             const c = await holdCouncil([{ kind: 'lead', detail: question }]);
             if (c.stop) { stop = true; plan = null; }
             else if (c.decision) {
-              prompt += decisionSection(c.decision);
-              plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: prompt }) + '\n\nThe council has decided the question you raised (see "Council decision" above). Write the final work order now; do not ask for a council again.');
+              councilNote += decisionSection(c.decision);
+              plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: taskFor('plan') }) + '\n\nThe council has decided the question you raised (see "Council decision" above). Write the final work order now; do not ask for a council again.');
               if (plan !== null) plan = splitCouncilRequest(plan)[0];
             }
           }
         }
-        const coded = plan === null ? null : await part('code', cfg.coder, renderTemplate(loadPart('coder'), { task: prompt, plan }));
+        const coded = plan === null ? null : await part('code', cfg.coder, renderTemplate(loadPart('coder'), { task: taskFor('code'), plan }));
         if (plan !== null && coded !== null) {
           finalReport = coded;
           const over = outOfBudget();
@@ -311,14 +334,18 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
             const wd = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-review`);
             fs.rmSync(wd, { recursive: true, force: true });
             exportSnapshot(cfg.workdir, coderCommit, wd);
-            if (s.accepted) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
+            if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
             fs.writeFileSync(path.join(wd, 'spec.md'), spec);
             const store = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-review.md`);
             if (!(await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs))) stop = true;
             else {
               const review = fs.readFileSync(store, 'utf8');
               if (reviewAsksForFixes(review)) {
-                finalReport = await part('fix', cfg.coder, renderTemplate(loadPart('coder-fix'), { task: prompt, plan, coderReport: coded, review: clip(review) }));
+                const hidden = '(not shown to you in this setup)';
+                finalReport = await part('fix', cfg.coder, renderTemplate(loadPart('coder-fix'), {
+                  task: taskFor('fix'), plan: sees(vis, 'fix', 'workOrder') ? plan : hidden,
+                  coderReport: sees(vis, 'fix', 'coderReport') ? coded : hidden, review: clip(review),
+                }));
               }
             }
           }
@@ -338,8 +365,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       if (s.accepted) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(snap, PREV_DIR)); // lets the auditor tell 'broke now' from 'was always broken'
       a.snapshotDir = snap; a.phase = 'snapshotted'; save();
     } else if (step.kind === 'audit') {
-      const report = a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
-      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles: s.accepted ? changedSince(cfg.workdir, s.accepted.commit) : undefined });
+      const report = !sees(vis, 'audit', 'builderReport') ? WITHHELD_REPORT : a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
+      const changedFiles = s.accepted && sees(vis, 'audit', 'changedFiles') ? changedSince(cfg.workdir, s.accepted.commit) : undefined;
+      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
       const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
@@ -367,7 +395,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         const wd = `${a.snapshotDir!}-code-review`;
         fs.rmSync(wd, { recursive: true, force: true });
         exportSnapshot(cfg.workdir, a.buildCommit!, wd);
-        if (s.accepted) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
+        if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
         fs.writeFileSync(path.join(wd, 'spec.md'), spec);
         const store = path.join(loopDir(dir), 'code-reviews', `r${a.round}-a${a.attempt}.md`);
         a.codeReviewFile = rel(dir, store);

@@ -74,7 +74,7 @@ test('mechanical checks reject: placeholder change, unexplained edit, oversized 
   assert.ok(checks.problems.some((p) => /at most/.test(p)));
   const res = decide(checks, null, POLICY_FILES.map((f) => ({ file: f, decision: 'accept' as const, reasons: 'ok' })), []);
   assert.deepEqual(res.accepted, []);
-  assert.equal(res.rejected.length, 3);
+  assert.equal(res.rejected.length, POLICY_FILES.length);
 });
 
 test('the reviewer can reject, and a file without a decision is not adopted', () => {
@@ -118,4 +118,15 @@ test('two changes for one file are refused; the improver gets a fully expanded r
   assert.match(aud, /FINDING-X/);
   assert.doesNotMatch(aud, /\{\{/);
   assert.ok(fs.existsSync(path.join(dir, 'rendered-example', 'builder-next.md')));
+});
+
+test('the improver may edit the visibility table, but not to break independence', () => {
+  let dir = staged();
+  edit(dir, 'visibility.json', (s) => { const t = JSON.parse(s); t.steps.audit.push('review'); return JSON.stringify(t, null, 2); });
+  let checks = checkPolicyEdits(dir, { changes: [change('visibility.json')] });
+  assert.match(checks.files.find((f) => f.file === 'visibility.json')!.problems.join(), /never be shown/);
+  dir = staged();
+  edit(dir, 'visibility.json', (s) => { const t = JSON.parse(s); t.steps.audit = t.steps.audit.filter((x: string) => x !== 'changedFiles'); return JSON.stringify(t, null, 2); });
+  checks = checkPolicyEdits(dir, { changes: [change('visibility.json')] });
+  assert.deepEqual(checks.files.find((f) => f.file === 'visibility.json')!.problems, []);
 });

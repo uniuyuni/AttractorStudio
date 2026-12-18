@@ -8,6 +8,7 @@ import type { Verdict } from '../src/audit.ts';
 import { DEFAULT_LIMITS, type Limits } from '../src/judge.ts';
 import { createLoop, loadState, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
 import type { RunRecord } from '../src/record.ts';
+import { PROMPTS_DIR } from '../src/prompts.ts';
 import { openRunDir } from '../src/runDir.ts';
 import { audit } from './auditkit.ts';
 
@@ -339,4 +340,30 @@ test('council: switched off, or out of room, the work goes on without it', async
   const { state } = await runLoop(f.dir, f.deps);
   assert.equal(state.final?.kind, 'done');
   assert.ok(!f.calls.some((c) => c.role === 'council' || c.role === 'chair'));
+});
+
+test('the visibility table decides what each step is given (coder without the task, fix without the first report, audit without the report)', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.coder = { model: 'c', auth: 'subscription' };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const table = JSON.parse(fs.readFileSync(path.join(PROMPTS_DIR, 'visibility.json'), 'utf8'));
+  table.steps.code = ['spec', 'criteria', 'workOrder'];
+  table.steps.fix = ['task', 'workOrder', 'review'];
+  table.steps.audit = ['spec', 'criteria', 'prevVersion', 'prevFindings'];
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'visibility.json'), JSON.stringify(table));
+  const inner = f.deps.runRole;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'plan') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'PLAN: two modules' } as RoleResult; }
+    if (c.role === 'code') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'CODER: done, 3 tests' } as RoleResult; }
+    if (c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: '**Must fix:**\n1. x' } as RoleResult; }
+    if (c.role === 'fix') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'CODER: fixed' } as RoleResult; }
+    return inner(c);
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  const by = (r: string) => f.calls.find((c) => c.role === r)!.prompt;
+  assert.match(by('code'), /SPEC BODY/); assert.match(by('code'), /## Acceptance criteria/); assert.match(by('code'), /PLAN: two modules/);
+  assert.doesNotMatch(by('code'), /You are the BUILDER/); // not the whole round's instructions
+  assert.doesNotMatch(by('fix'), /CODER: done, 3 tests/); assert.match(by('fix'), /not shown to you/);
+  assert.doesNotMatch(by('audit'), /CODER: fixed/); assert.match(by('audit'), /leave \\?"claimChecks\\?" empty/);
 });
