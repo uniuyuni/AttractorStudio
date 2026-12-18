@@ -120,12 +120,12 @@ export function splitResearchRequest(plan: string): [string, string | null] {
 }
 /** Spend cap for one web research run. */
 export const RESEARCH_BUDGET_USD = 1;
-export const answersPath = (d: RunDir, round: number, attempt: number) => path.join(loopDir(d), 'answers', `r${round}-a${attempt}.md`);
+export const answersPath = (d: RunDir, round: number, attempt: number, key?: string) => path.join(loopDir(d), 'answers', `${key ?? `r${round}-a${attempt}`}.md`);
 /** Every answer the person gave so far, oldest first, as a section of the specification. */
 export function decisionsSection(d: RunDir): string {
   const dirA = path.join(loopDir(d), 'answers');
   if (!fs.existsSync(dirA)) return '';
-  const files = fs.readdirSync(dirA).filter((f) => /^r\d+-a\d+\.md$/.test(f)).sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
+  const files = fs.readdirSync(dirA).filter((f) => /^r\d+-a\d+(-open)?\.md$/.test(f)).sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
   if (!files.length) return '';
   const parts = files.map((f) => `### ${f.replace(/\.md$/, '')}\n${fs.readFileSync(path.join(dirA, f), 'utf8').trim()}`);
   return `\n\n## Decisions the person made during the run\nThese are part of the specification; where they differ from the text above, they win.\n\n${parts.join('\n\n')}\n`;
@@ -266,6 +266,19 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     }
 
     if (step.kind === 'build') {
+      // The previous round's builder left questions for the person: wait for the answers before building on them.
+      const asked = s.attempts.length >= 2 ? s.attempts[s.attempts.length - 2]! : undefined;
+      if (asked?.openQuestions && asked.judgement?.action === 'continue' && a.runs.length === 0 && cfg.askPerson !== false) {
+        const key = `r${asked.round}-a${asked.attempt}-open`;
+        if (!fs.existsSync(answersPath(dir, 0, 0, key))) {
+          s.waiting = { kind: 'questions', round: a.round, attempt: a.attempt, questions: asked.openQuestions, at: deps.now(), key };
+          save();
+          deps.log(`WAITING: the round ${asked.round} report has questions for the person; answer them, then resume with the same --id`);
+          break;
+        }
+        if (s.waiting?.key === key) { delete s.waiting; save(); }
+        spec = baseSpec + decisionsSection(dir);
+      }
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
       // What each step is given comes from the visibility table (prompts/visibility.json).
@@ -459,6 +472,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         }
       }
       if (stop || finalReport === null) break;
+      // Questions the builder left for the person (open readings, approvals it needs) are asked before the next round.
+      const open = cfg.askPerson === false ? null : personQuestions(finalReport);
+      if (open) a.openQuestions = open; else delete a.openQuestions;
       const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
       writeAtomic(reportFile, finalReport); // the last voice of the build step is the report the auditor checks
       a.reportFile = rel(dir, reportFile); a.phase = 'built'; save();

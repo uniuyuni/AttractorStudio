@@ -23,4 +23,18 @@ Items that passed in the last audit and must keep passing: {{passingIds}}
 - Keep `COMPONENTS.md` at the project root current: one line per module and per function or class other parts use, saying where it is and what it does. It is how the next person, or the next role, finds a part instead of rewriting it.
 
 ## Completion report (your final message)
-List, per finding or non-passing item: fixed (what you changed and how you verified it on the FINAL code), or not fixed (why). Then "Not verified": whatever you could not check. Claim only what you actually verified, with the command or method. Do not edit files after your last verification.
+Under "Done", go per finding or non-passing item: fixed (what you changed), or not fixed (why). Do not edit files after your last verification. Use these headings, in this order, so that the next role and the person find each part:
+### Done
+What you changed (files) and why.
+### Verified
+Each claim with the command or method you used on the FINAL code (for example "ran `npm test`: 24 passed"). Claim only what you checked.
+### Not verified
+What you could not check, did not do, or left as it was.
+### Recommendation
+What the next round should do first.
+## Questions for the person
+Only when needed; otherwise leave this section out. List readings of the specification you had to settle provisionally, and anything that needs the person's approval (a library to install, behaviour outside the specification, removing something). The person answers before the next round starts. Use this form, with `[x]` on what you did:
+### Q1. The question, in one sentence
+- [x] What you did: what follows from it
+- [ ] The alternative: what follows from it
+

@@ -514,3 +514,25 @@ test('research: only the lead\'s questions go to the web researcher (empty folde
   assert.match(f.calls[2]!.prompt, /Research report[\s\S]*X exists/);
   assert.match(f.calls[3]!.prompt, /PLAN v2 uses lib X/); assert.doesNotMatch(f.calls[3]!.prompt, /Research request/);
 });
+
+test('questions in the builder\'s report are asked before the next round; the answers become decisions for every later role', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }]);
+  const inner = f.deps.runRole;
+  let builds = 0;
+  f.deps.runRole = async (c) => {
+    const r = await inner(c);
+    if (c.role === 'build' && r.status === 'done' && ++builds === 1) r.reportText = '### Done\nx\n## Questions for the person\n### Q1. Install numpy?\n- [x] No: pure Python\n- [ ] Yes: faster';
+    return r;
+  };
+  const first = await runLoop(f.dir, f.deps);
+  assert.equal(first.state.final, null);
+  assert.equal(first.state.waiting?.key, 'r1-a1-open'); assert.match(first.state.waiting!.questions, /Install numpy/);
+  assert.deepEqual(f.calls.map((c) => c.role), ['build', 'audit']);
+  fs.mkdirSync(path.join(f.dir.root, 'loop', 'answers'), { recursive: true });
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'answers', 'r1-a1-open.md'), '- Q1. Install numpy?\n  Answer: Yes (faster)\n');
+  f.calls.length = 0;
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done'); assert.equal(state.waiting, undefined);
+  assert.deepEqual(f.calls.map((c) => c.role), ['build', 'audit']);
+  for (const c of f.calls) assert.match(c.prompt, /Decisions the person made during the run[\s\S]*Answer: Yes/);
+});

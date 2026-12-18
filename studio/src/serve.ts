@@ -199,8 +199,9 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         id: x.id, ...(Number.isInteger(x.choice) ? { choice: x.choice } : {}), ...(typeof x.text === 'string' ? { text: x.text.slice(0, 4000) } : {}),
       })));
       const dir = openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot));
-      fs.mkdirSync(path.dirname(answersPath(dir, s.waiting.round, s.waiting.attempt)), { recursive: true });
-      fs.writeFileSync(answersPath(dir, s.waiting.round, s.waiting.attempt), text);
+      const file = answersPath(dir, s.waiting.round, s.waiting.attempt, s.waiting.key);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
       // Answering is the go-ahead to continue this run within its cap.
       return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
     },

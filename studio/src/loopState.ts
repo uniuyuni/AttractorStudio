@@ -81,6 +81,8 @@ export interface Attempt {
   auditProblems: string[];
   /** Stored copy of the builder's report, relative to the run folder. */
   reportFile: string | null;
+  /** The "## Questions for the person" of the build step's final report: asked before the next round starts. */
+  openQuestions?: string;
   /** Stored copy of the code-review lens report, relative to the run folder (only when that lens is on). */
   codeReviewFile?: string | null;
   judgement: Judgement | null;
@@ -100,7 +102,7 @@ export interface LoopState {
   /** Moves between playbooks so far. */
   switches?: PlaybookSwitch[];
   /** Set while the run is paused for the person to answer the lead's questions (see personQuestions in loop.ts). */
-  waiting?: { kind: 'questions'; round: number; attempt: number; questions: string; at: string };
+  waiting?: { kind: 'questions'; round: number; attempt: number; questions: string; at: string; /** answers file name (no .md) when not rR-aA */ key?: string };
   /** Safety stops that a re-check with a corrected detector found to be false alarms (see recheck.ts). */
   rechecks?: SafetyRecheck[];
   schema: 1;
