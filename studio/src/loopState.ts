@@ -26,6 +26,8 @@ export interface LoopConfig {
   lenses?: { specReview?: boolean; codeReview?: boolean };
   /** GUI checks: the prepared macOS VM (Tart name) that build and audit roles may use, and what is in it. */
   vm?: { golden: string; note?: string };
+  /** false = never pause for the lead's questions to the person (unattended runs). Absent = ask. */
+  askPerson?: boolean;
   /** The playbook this run follows (catalog/playbooks); absent = build. */
   playbook?: string;
   /** Where the run moves on its own when its work grows (e.g. a quick fix that turns out large); cleared once used. */
@@ -95,6 +97,8 @@ export interface LoopState {
   councils?: import('./council.ts').CouncilRecord[];
   /** Moves between playbooks so far. */
   switches?: PlaybookSwitch[];
+  /** Set while the run is paused for the person to answer the lead's questions (see personQuestions in loop.ts). */
+  waiting?: { kind: 'questions'; round: number; attempt: number; questions: string; at: string };
   /** Safety stops that a re-check with a corrected detector found to be false alarms (see recheck.ts). */
   rechecks?: SafetyRecheck[];
   schema: 1;

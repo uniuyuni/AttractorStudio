@@ -20,7 +20,7 @@ function h(tag, attrs, ...kids) {
   for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return el;
 }
-const show = (...nodes) => { view.replaceChildren(...nodes); };
+const show = (...nodes) => { view.replaceChildren(...nodes.filter((n) => n !== null && n !== undefined)); };
 
 async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json', 'x-studio-token': TOKEN } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -36,7 +36,7 @@ const ago = (t) => {
   const s = (Date.now() - t) / 1000;
   return s < 90 ? `${Math.round(s)}秒前` : s < 5400 ? `${Math.round(s / 60)}分前` : s < 172800 ? `${Math.round(s / 3600)}時間前` : new Date(t).toLocaleString('ja-JP');
 };
-const STATUS = { done: '完了', running: '実行中', stopped: '途中で停止', new: '未開始' };
+const STATUS = { done: '完了', running: '実行中', stopped: '途中で停止', waiting: '質問の答え待ち', new: '未開始' };
 const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全停止', 'preflight-failed': '事前確認で停止', 'audit-invalid': '監査が無効' };
 function badge(status) {
   const [k, r] = status.split(':');
@@ -210,6 +210,32 @@ function activityCard(name, id, act, running) {
       shot ? h('div', {}, h('p', { class: 'small muted' }, `VM の最新の画面（${ago(act.shot.at)}、${act.shot.name}）`), shot) : null));
 }
 
+/** The lead's questions as cards: pick an option (the lead's choice is preselected and marked) or write your own. */
+function questionsCard(name, id, qs) {
+  const msg = h('span', { class: 'small' });
+  const picks = qs.map((q) => {
+    const group = `q-${id}-${q.id}`;
+    const radios = q.options.map((o, i) => h('label', { class: 'option' + (o.chosen ? ' recommended' : '') },
+      h('input', { type: 'radio', name: group, value: String(i), ...(o.chosen ? { checked: true } : {}) }),
+      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag' }, '設計役の仮の選択') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
+    const own = h('textarea', { class: 'short', placeholder: q.options.length ? '任意。選択肢にない答えや補足' : '答えを書いてください（空なら設計役の読み方で進みます）' });
+    const card = h('div', { class: 'question' }, h('h3', {}, `${q.id}. ${q.text}`), q.detail ? h('p', { class: 'small muted' }, q.detail) : null, ...radios, own);
+    return { q, card, own, group };
+  });
+  const send = async () => {
+    msg.textContent = '送っています…'; msg.className = 'small';
+    const answers = picks.map(({ q, own, group }) => {
+      const r = document.querySelector(`input[name="${CSS.escape(group)}"]:checked`);
+      return { id: q.id, ...(r ? { choice: Number(r.value) } : {}), ...(own.value.trim() ? { text: own.value.trim() } : {}) };
+    });
+    try { await api('POST', '/api/answer', { project: name, id, answers }); msg.textContent = '答えを渡して再開しました'; render(); }
+    catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+  };
+  return h('div', { class: 'card ask' }, h('h2', {}, '設計役からの質問（答えると続きから再開します）'),
+    h('p', { class: 'small muted' }, '仕様の読み方に関わる点だけを聞いています。選んだ答えはこの先の全ての役に仕様の一部として渡ります。'),
+    ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, '答えて再開'), msg));
+}
+
 async function runView(name, id) {
   const d = await api('GET', `/api/run?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`);
   const live = await api('GET', `/api/activity?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null);
@@ -230,7 +256,7 @@ async function runView(name, id) {
   };
   const buttons = h('div', { class: 'row' },
     d.stoppable ? h('button', { class: 'danger', onclick: () => act('stop', '停止') }, '停止') : null,
-    !d.stoppable && s && !s.final ? h('button', { class: 'primary', onclick: () => act('resume', '再開') }, `続きから再開（上限 ${usd(s.config.limits.maxCostUsd)} の残り）`) : null,
+    !d.stoppable && s && !s.final && !s.waiting ? h('button', { class: 'primary', onclick: () => act('resume', '再開') }, `続きから再開（上限 ${usd(s.config.limits.maxCostUsd)} の残り）`) : null,
     !d.stoppable && s?.final?.reason === 'safety' ? h('button', { onclick: recheck }, '安全判定を調べ直す（費用なし）') : null, msg);
   const head = h('div', { class: 'card' },
     h('div', { class: 'row spread' }, h('h1', {}, id), badge(b.status)),
@@ -259,7 +285,7 @@ async function runView(name, id) {
     catch (err) { viewer.replaceChildren(h('p', { class: 'err' }, err.message)); }
   } }, f)));
 
-  show(head, live ? activityCard(name, id, live, b.status === 'running') : null,
+  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       councils.length ? h('div', {}, h('h3', {}, '評議会'), h('ul', {}, councils), h('p', { class: 'small muted' }, '決定と各委員の答えは「報告と監査」の loop/councils にあります。')) : null),
@@ -267,6 +293,7 @@ async function runView(name, id) {
       h('div', { class: 'card' }, h('h2', {}, '引き継ぎメモ（STATUS.md）'), d.status ? markdown(d.status) : h('p', { class: 'muted' }, 'まだありません。')),
       h('div', { class: 'card' }, h('h2', {}, '報告と監査'), d.files.length ? files : h('p', { class: 'muted' }, 'まだありません。'), viewer)),
     h('div', { class: 'card' }, h('h2', {}, '進行役のログ'), d.log !== null ? h('pre', {}, d.log || '（まだ出力なし）') : h('p', { class: 'muted small' }, 'この画面から起動した実行だけ表示できます。')));
+  if (d.questions && d.questions.length && !d.stoppable) return null; // do not wipe answers being chosen
   return b.status === 'running' ? 4000 : 15000;
 }
 

@@ -454,3 +454,33 @@ test('resume after a cleared safety stop: the plan and the code that already fin
   assert.match(f.calls[1]!.prompt, /CODER: done/);
   assert.equal(state.costUsd, 0.25 + 0.25 + 0.1 + 0.5);
 });
+
+test('the lead\'s questions pause the run before coding; the answers reach the coder and, as decisions, every later role', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.coder = { model: 'c', auth: 'subscription' };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const inner = f.deps.runRole;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'plan') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'PLAN: two modules\n## Questions for the person\n### Q1. Which gamut?\n- [x] sRGB: common\n- [ ] P3: wide' } as RoleResult; }
+    if (c.role === 'code') { f.calls.push(c); fs.writeFileSync(path.join(c.workdir, 'built-code.txt'), 'x'); return { ...record(c, 0, 0.25), reportText: 'CODER: done' } as RoleResult; }
+    if (c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'Looks good.' } as RoleResult; }
+    return inner(c);
+  };
+  const first = await runLoop(f.dir, f.deps);
+  assert.equal(first.state.final, null);
+  assert.equal(first.state.waiting?.round, 1); assert.match(first.state.waiting!.questions, /Which gamut/);
+  assert.deepEqual(f.calls.map((c) => c.role), ['plan']);
+  // resuming without answers pauses again and pays nothing
+  f.calls.length = 0;
+  assert.ok((await runLoop(f.dir, f.deps)).state.waiting);
+  assert.deepEqual(f.calls.map((c) => c.role), []);
+  // the person answers
+  fs.mkdirSync(path.join(f.dir.root, 'loop', 'answers'), { recursive: true });
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'answers', 'r1-a1.md'), '- Q1. Which gamut?\n  Answer: P3 (wide)\n');
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done'); assert.equal(state.waiting, undefined);
+  assert.deepEqual(f.calls.map((c) => c.role), ['code', 'lens-code-review', 'audit']);
+  assert.match(f.calls[0]!.prompt, /The person's answers[\s\S]*Answer: P3/);
+  assert.match(f.calls[2]!.prompt, /Decisions the person made during the run[\s\S]*Answer: P3/);
+  assert.equal(state.costUsd, 0.25 + 0.25 + 0.1 + 0.5);
+});

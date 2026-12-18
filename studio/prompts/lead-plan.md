@@ -14,6 +14,14 @@ Reply with the work order, and nothing else. It must let a competent coder finis
 4. Tests: one test per behaviour the criteria name, with the exact input and expected output for the tricky ones. Say which existing tests must keep passing.
 5. Not to touch: what the coder must leave alone.
 6. Screen: if the work has a screen, give the layout and the rules it must meet, but not exact colours, sizes or styles of controls; you cannot see the screen, so leave those to the coder, who must check them on screenshots against the project rules.
+7. Questions for the person (only when needed): a provisional choice that decides what the specification means for the person — what the product does, what input it accepts, what the user sees or can do — is theirs to make. List at most 5 such choices under a section headed `## Questions for the person`, each in this form:
+   ```
+   ### Q1. The question, in one sentence
+   One line on why it matters (optional).
+   - [x] The option you chose for now: what follows from it (cost, time, quality)
+   - [ ] Another option: what follows from it
+   ```
+   Mark exactly one option `[x]`: your recommendation, which the work order already follows. Do not ask about constants, internal structure, libraries or styling: decide those yourself and list them under Decisions. If there is nothing to ask, leave the section out. When there are questions, the run pauses before coding; the person's answers are added below your work order and override your choices.
 Keep it as short as it can be while leaving no decision open.
 
 ## Asking for a council (rare)

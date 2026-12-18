@@ -103,6 +103,24 @@ function summarize(role: RoleName, a: { round: number; attempt: number }, rec: R
   };
 }
 
+/** The lead's "## Questions for the person" section (provisional choices that decide what the spec means), or null. */
+export function personQuestions(plan: string): string | null {
+  const m = /^#{2,3}\s*Questions for the person\s*\n([\s\S]*?)(?=^#{1,2}\s|(?![\s\S]))/im.exec(plan);
+  const q = m?.[1]?.trim();
+  return q && !/^(none|n\/a|-)\.?$/i.test(q) ? q : null;
+}
+export const answersPath = (d: RunDir, round: number, attempt: number) => path.join(loopDir(d), 'answers', `r${round}-a${attempt}.md`);
+/** Every answer the person gave so far, oldest first, as a section of the specification. */
+export function decisionsSection(d: RunDir): string {
+  const dirA = path.join(loopDir(d), 'answers');
+  if (!fs.existsSync(dirA)) return '';
+  const files = fs.readdirSync(dirA).filter((f) => /^r\d+-a\d+\.md$/.test(f)).sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
+  if (!files.length) return '';
+  const parts = files.map((f) => `### ${f.replace(/\.md$/, '')}\n${fs.readFileSync(path.join(dirA, f), 'utf8').trim()}`);
+  return `\n\n## Decisions the person made during the run\nThese are part of the specification; where they differ from the text above, they win.\n\n${parts.join('\n\n')}\n`;
+}
+const answersSection = (text: string) => `\n\n## The person's answers to the questions above\nThese override the lead's provisional choices wherever they differ; follow them.\n\n${text.trim()}\n`;
+
 /** Spend caps for one lens run (the real spend seen so far: about $2 for a spec review, $0.2 for a code review). */
 export const LENS_BUDGET_USD = { spec: 3, code: 1 };
 const MAX_NOTES = 12_000;
@@ -150,7 +168,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const s = loadState(dir);
   if (!s) throw new Error(`no loop state in ${dir.root}`);
   const cfg = s.config;
-  const spec = fs.readFileSync(path.join(loopDir(dir), 'spec.md'), 'utf8');
+  const baseSpec = fs.readFileSync(path.join(loopDir(dir), 'spec.md'), 'utf8');
+  // What the person decided when asked during the run is part of the specification from then on, for every role.
+  let spec = baseSpec + decisionsSection(dir);
   const criteria = readCriteria(path.join(loopDir(dir), 'criteria.json'));
   // The table of who sees what is fixed for the whole run: copied in at the start, read from the run on resume.
   const visFile = path.join(loopDir(dir), VISIBILITY_FILE);
@@ -228,6 +248,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     }
 
     const a = cur();
+    spec = baseSpec + decisionsSection(dir);
     if (step.kind === 'build' || step.kind === 'audit') {
       const limit = outOfBudget();
       if (limit) { finish({ kind: 'aborted', reason: 'limit', detail: limit }); break; }
@@ -349,6 +370,20 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
               if (plan !== null) plan = splitCouncilRequest(plan)[0];
             }
           }
+        }
+        // Provisional choices that decide what the specification means go to the person before any code is written.
+        const questions = plan === null || cfg.askPerson === false ? null : personQuestions(plan);
+        if (plan !== null && questions) {
+          const ans = answersPath(dir, a.round, a.attempt);
+          if (!fs.existsSync(ans)) {
+            s.waiting = { kind: 'questions', round: a.round, attempt: a.attempt, questions, at: deps.now() };
+            save();
+            deps.log(`WAITING: the lead has questions for the person (round ${a.round}); answer them, then resume with the same --id`);
+            break;
+          }
+          delete s.waiting; save();
+          plan += answersSection(fs.readFileSync(ans, 'utf8'));
+          deps.log('  the person answered the lead\'s questions; the coder gets the answers with the work order');
         }
         const coded = plan === null ? null : await part('code', cfg.coder, renderTemplate(loadPart('coder'), { task: taskFor('code'), plan }));
         if (plan !== null && coded !== null) {

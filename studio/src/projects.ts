@@ -149,7 +149,7 @@ export function runBrief(runRoot: string): RunBrief {
   const running = !!gui && isAlive(gui.pid);
   let criteria: number | null = null;
   try { criteria = (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'criteria.json'), 'utf8')) as Criteria).items.length; } catch { /* not started */ }
-  const status = s?.final ? (s.final.kind === 'done' ? 'done' : `aborted:${s.final.reason}`) : running ? 'running' : s ? 'stopped' : 'new';
+  const status = s?.final ? (s.final.kind === 'done' ? 'done' : `aborted:${s.final.reason}`) : running ? 'running' : s?.waiting ? 'waiting' : s ? 'stopped' : 'new';
   return {
     id: path.basename(runRoot), status, costUsd: s?.costUsd ?? 0, maxCostUsd: s?.config.limits.maxCostUsd ?? null,
     rounds: s ? new Set(s.attempts.map((a) => a.round)).size : 0, passHistory: s?.passHistory ?? [], criteria,

@@ -21,6 +21,8 @@ import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
 import { newestShot, runActivity } from './activity.ts';
 import { recheckSafety } from './recheck.ts';
+import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
+import { answersPath } from './loop.ts';
 import { getAdapter } from './adapters/index.ts';
 import { openRunDir } from './runDir.ts';
 
@@ -113,6 +115,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         brief: runBrief(runRoot), state: readState(runRoot), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
         status: fs.existsSync(path.join(runRoot, 'STATUS.md')) ? fs.readFileSync(path.join(runRoot, 'STATUS.md'), 'utf8') : null,
         log: g ? tail(g.log) : null, stoppable: !!g && isAlive(g.pid),
+        questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
       };
     },
     'GET /api/activity': (q) => {
@@ -184,6 +187,21 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (!s) throw new HttpError(400, 'this run has no saved state to resume');
       if (s.final) throw new HttpError(409, 'this run has finished; start a new one');
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
+      return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
+    },
+    'POST /api/answer': (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      const s = readState(runRoot);
+      if (!s?.waiting) throw new HttpError(409, 'this run is not waiting for answers');
+      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
+      const answers = Array.isArray(b?.answers) ? (b.answers as Answer[]).filter((x) => x && typeof x.id === 'string') : [];
+      const text = renderAnswers(parseQuestions(s.waiting.questions), answers.map((x) => ({
+        id: x.id, ...(Number.isInteger(x.choice) ? { choice: x.choice } : {}), ...(typeof x.text === 'string' ? { text: x.text.slice(0, 4000) } : {}),
+      })));
+      const dir = openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot));
+      fs.mkdirSync(path.dirname(answersPath(dir, s.waiting.round, s.waiting.attempt)), { recursive: true });
+      fs.writeFileSync(answersPath(dir, s.waiting.round, s.waiting.attempt), text);
+      // Answering is the go-ahead to continue this run within its cap.
       return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
     },
     'POST /api/recheck': (_q, b) => {

@@ -15,7 +15,7 @@ h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 24px 0 8p
 .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .spread { justify-content: space-between; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
-.s-done { color: var(--ok); } .s-running { color: var(--accent); } .s-stopped, .s-new { color: var(--muted); } .s-aborted { color: var(--warn); } .s-safety { color: var(--bad); }
+.s-done { color: var(--ok); } .s-running { color: var(--accent); } .s-stopped, .s-new { color: var(--muted); } .s-aborted { color: var(--warn); } .s-waiting { color: var(--accent); font-weight: 600; } .s-safety { color: var(--bad); }
 .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; min-width: 120px; flex: 1; }
 .bar > span { display: block; height: 100%; background: var(--accent); }
 .passes { display: flex; gap: 4px; align-items: flex-end; height: 40px; }
@@ -60,3 +60,12 @@ input.narrow { width: 110px; }
 .activity li.k-run, .activity li.k-vm { font-family: ui-monospace, Menlo, monospace; }
 .activity li.k-error { color: var(--bad); }
 img.shot { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+.card.ask { border-color: var(--accent); }
+.question { border-top: 1px solid var(--line); padding: 10px 0; }
+.question h3 { margin: 0 0 6px; }
+label.option { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; cursor: pointer; }
+label.option:hover { border-color: var(--accent); }
+label.option:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+label.option input { margin-top: 4px; }
+.tag { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 999px; font-size: 11px; color: var(--accent); border: 1px solid currentColor; font-weight: 400; }
+textarea.short { width: 100%; min-height: 48px; font-family: inherit; font-size: 13px; }
