@@ -29,8 +29,9 @@ KV=$(~/venv/bin/pip show kivy | awk '/^Version:/{print $2}')
 echo "== rebuilding Kivy $KV without the accelerated-only request"
 rm -rf ~/kivy-src && mkdir ~/kivy-src && cd ~/kivy-src
 ~/venv/bin/pip download --no-binary :all: --no-deps "kivy==$KV" -d .
-tar xzf kivy-*.tar.gz
-SRC=$(ls -d kivy-*/ | head -1)
+# The archive's top folder may be "Kivy-…" or "kivy-…": unpack into a folder of our own.
+mkdir src && tar xzf kivy-*.tar.gz -C src --strip-components=1
+SRC=src
 ~/venv/bin/python - "$SRC/kivy/core/window/_window_sdl2.pyx" <<'EOF'
 import sys
 p = sys.argv[1]
@@ -40,7 +41,7 @@ assert s.count(line) == 1, f"expected the line once in {p}"
 open(p, "w").write(s.replace(line, "pass  # studio VM: let SDL take the software renderer"))
 print("patched", p)
 EOF
-USE_OSX_FRAMEWORKS=0 ~/venv/bin/pip install --no-deps --force-reinstall "./$SRC"
+USE_OSX_FRAMEWORKS=0 ~/venv/bin/pip install --no-deps --force-reinstall "./$SRC/"
 cd ~ && rm -rf ~/kivy-src
 
 ~/venv/bin/python -c "import kivy, numpy, scipy, numba, PIL, pytest; print('runtime ok: kivy', kivy.__version__, 'numpy', numpy.__version__)"
