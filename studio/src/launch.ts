@@ -21,6 +21,8 @@ export interface LaunchOptions {
   keyReader?: (service: string) => string;
   /** Read-only folders outside the workdir (toolchain). */
   extraReadable?: string[];
+  /** The web profile (external researcher): web on, shell off. */
+  web?: boolean;
 }
 
 export interface LaunchResult {
@@ -32,8 +34,8 @@ export interface LaunchResult {
 }
 
 /** Write the confinement files (read-only, outside workdir). Returns the primary settings path. */
-export function writeConfinement(adapter: CliAdapter, workdir: string, configDir: string, extraReadable: string[] = []): { settingsPath: string; env: Record<string, string> } {
-  const c = adapter.buildConfinement({ workdir, extraWritable: [], extraReadable, env: {} });
+export function writeConfinement(adapter: CliAdapter, workdir: string, configDir: string, extraReadable: string[] = [], web = false): { settingsPath: string; env: Record<string, string> } {
+  const c = adapter.buildConfinement({ workdir, extraWritable: [], extraReadable, env: {}, ...(web ? { web } : {}) });
   fs.mkdirSync(configDir, { recursive: true });
   let first = '';
   for (const [name, content] of Object.entries(c.files)) {
@@ -46,9 +48,9 @@ export function writeConfinement(adapter: CliAdapter, workdir: string, configDir
 }
 
 export async function launchOnce(o: LaunchOptions): Promise<LaunchResult> {
-  const conf = writeConfinement(o.adapter, o.workdir, o.configDir, o.extraReadable);
+  const conf = writeConfinement(o.adapter, o.workdir, o.configDir, o.extraReadable, o.web);
   if (conf.env.TMPDIR?.startsWith(o.workdir)) fs.mkdirSync(conf.env.TMPDIR, { recursive: true }); // the role's scratch folder
-  const cmd = o.adapter.buildCommand({ workdir: o.workdir, prompt: o.prompt, model: o.model, budgetUsd: o.budgetUsd, settingsPath: conf.settingsPath });
+  const cmd = o.adapter.buildCommand({ workdir: o.workdir, prompt: o.prompt, model: o.model, budgetUsd: o.budgetUsd, settingsPath: conf.settingsPath, ...(o.web ? { web: true } : {}) });
   const { env, secrets } = buildChildEnv(o.adapter, o.auth, { ...conf.env, ...cmd.env }, process.env, o.keyReader);
   const proc = await o.exec({ bin: cmd.bin, args: cmd.args, env, cwd: cmd.cwd, timeoutMs: o.timeoutMs, stdoutPath: o.logPath, stderrPath: o.errPath });
   const logText = fs.existsSync(o.logPath) ? fs.readFileSync(o.logPath, 'utf8') : '';

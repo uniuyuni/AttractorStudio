@@ -26,6 +26,8 @@ export interface LoopConfig {
   lenses?: { specReview?: boolean; codeReview?: boolean };
   /** GUI checks: the prepared macOS VM (Tart name) that build and audit roles may use, and what is in it. */
   vm?: { golden: string; note?: string };
+  /** false = the lead cannot send questions to the external researcher (no web at all in this run). */
+  research?: boolean;
   /** false = never pause for the lead's questions to the person (unattended runs). Absent = ask. */
   askPerson?: boolean;
   /** The playbook this run follows (catalog/playbooks); absent = build. */
@@ -38,7 +40,7 @@ export interface LoopConfig {
 export interface PlaybookSwitch { round: number; attempt: number; from: string; to: string; reason: string; at: string }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review';
+export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research';
 
 export interface RunSummary {
   role: RoleName;

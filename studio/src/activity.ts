@@ -42,6 +42,8 @@ function describeTool(name: string, input: Record<string, any>, workdir: string 
     case 'Write': return { kind: 'write', text: `書く ${rel(input.file_path, workdir)}` };
     case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { kind: 'write', text: `直す ${rel(input.file_path ?? input.notebook_path, workdir)}` };
     case 'Glob': return { kind: 'search', text: `探す ${input.pattern ?? ''}` };
+    case 'WebSearch': return { kind: 'search', text: `ウェブ検索 ${String(input.query ?? '').slice(0, 200)}` };
+    case 'WebFetch': return { kind: 'read', text: `ページを読む ${String(input.url ?? '').slice(0, 200)}` };
     case 'Grep': return { kind: 'search', text: `検索 ${input.pattern ?? ''}${input.path ? ' (' + rel(input.path, workdir) + ')' : ''}` };
     case 'Task': case 'Agent': return { kind: 'agent', text: `手伝いを頼む: ${oneLine(String(input.description ?? input.prompt ?? ''))}` };
     case 'TodoWrite': {

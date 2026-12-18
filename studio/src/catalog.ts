@@ -18,7 +18,7 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'p
 export const ROLE_MODELS = ['build', 'coder', 'audit', 'council', 'chair', 'dispatch'] as const;
 export type RoleModel = (typeof ROLE_MODELS)[number];
 export const FILE_ACCESS = ['workdir', 'copy', 'scratch'] as const;
-const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'chair', 'audit', 'lens-spec-review', 'lens-code-review'];
+const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research'];
 
 export interface CatalogRole {
   schema: 1;
@@ -96,8 +96,8 @@ export function checkCatalog(c: Catalog, promptsDir = PROMPTS): Catalog {
     if (!p || !FILE_ACCESS.includes(p.files) || (p.network !== 'none' && p.network !== 'web-read') || typeof p.vm !== 'boolean') { errs.push(`${at}: bad permissions`); continue; }
     if (p.network === 'web-read') {
       if (p.files !== 'scratch') errs.push(`${at}: a role that uses the web must work in its own empty folder`);
-      if (r.runsAs.length) errs.push(`${at}: a role that uses the web cannot be a step of the loop`);
-      if (r.status === 'active') errs.push(`${at}: web access is not available yet (the adapter cannot confine it)`);
+      // The web profile (src/adapters/claude.ts) gives web search and fetch and takes every tool that runs a program.
+      if (r.runsAs.some((n) => n !== 'research')) errs.push(`${at}: a role that uses the web can only run as "research"`);
     }
   }
   for (const n of RUN_NAMES) if (!c.roles.some((r) => r.status === 'active' && r.runsAs?.includes(n))) errs.push(`no active role runs as "${n}"`);

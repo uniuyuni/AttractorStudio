@@ -7,6 +7,14 @@ const DISALLOWED_TOOLS = [
   'RemoteTrigger', 'PushNotification', 'CronCreate', 'CronDelete', 'CronList', 'SendMessage', 'ScheduleWakeup',
 ];
 
+/** The web profile keeps web reading and loses everything that runs a program or starts another agent. */
+const WEB_DISALLOWED_TOOLS = [
+  'Bash', 'BashOutput', 'KillShell', 'Task', 'Agent', 'NotebookEdit', 'Artifact', 'ArtifactComments', 'ArtifactData', 'DesignSync',
+  'RemoteTrigger', 'PushNotification', 'CronCreate', 'CronDelete', 'CronList', 'SendMessage', 'ScheduleWakeup',
+];
+export const WEB_TOOLS = ['WebSearch', 'WebFetch'];
+export const SHELL_TOOLS = ['Bash', 'BashOutput', 'KillShell', 'Task', 'Agent', 'NotebookEdit'];
+
 export const SETTINGS_FILE = 'settings.json';
 
 function abs(p: string): string {
@@ -21,9 +29,10 @@ export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
       blockReadsOutsideWorkingDirectories: true,
       // Shell commands may run freely *inside* the OS sandbox (heredocs etc. otherwise ask for approval and are
       // auto-refused). The sandbox, not this rule, is the boundary; the unsandboxed retry stays refused.
-      deny: ['WebFetch', 'WebSearch', 'Bash(dangerouslyDisableSandbox:true)'],
+      // The web profile (external researcher) reads the web and its own empty folder, and can run nothing.
+      deny: spec.web ? [...SHELL_TOOLS] : ['WebFetch', 'WebSearch', 'Bash(dangerouslyDisableSandbox:true)'],
       defaultMode: 'acceptEdits',
-      allow: ['Bash(*)', `Edit(${abs(spec.workdir)}/**)`, `Read(${abs(spec.workdir)}/**)`],
+      allow: [...(spec.web ? WEB_TOOLS : ['Bash(*)']), `Edit(${abs(spec.workdir)}/**)`, `Read(${abs(spec.workdir)}/**)`],
     },
     sandbox: {
       enabled: true,
@@ -50,7 +59,7 @@ export function buildClaudeCommand(req: LaunchRequest): CommandSpec {
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
     '--disable-slash-commands',
     '--permission-mode', 'acceptEdits', '--permission-prompts', 'none',
-    '--disallowedTools', ...DISALLOWED_TOOLS,
+    '--disallowedTools', ...(req.web ? WEB_DISALLOWED_TOOLS : DISALLOWED_TOOLS),
   ];
   return {
     bin: 'claude',
@@ -80,7 +89,7 @@ const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : nu
 /** Parse Claude Code `--output-format stream-json` text. Tolerates truncated logs. */
 export function parseClaudeLog(text: string): ParsedLog {
   const log: ParsedLog = {
-    cliVersion: null, authSource: null, authMode: null, models: [], cwd: null,
+    cliVersion: null, authSource: null, authMode: null, models: [], cwd: null, tools: [],
     toolCalls: [], result: null, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, badLines: 0,
   };
   const calls = new Map<string, ToolCall>();
@@ -98,6 +107,7 @@ export function parseClaudeLog(text: string): ParsedLog {
       log.authSource = strOrNull(ev.apiKeySource);
       log.authMode = authModeOf(ev.apiKeySource);
       log.cwd = strOrNull(ev.cwd);
+      if (Array.isArray(ev.tools)) log.tools = ev.tools.filter((t: unknown): t is string => typeof t === 'string');
       if (typeof ev.model === 'string') models.add(ev.model);
     } else if (ev.type === 'system' && ev.subtype === 'permission_denied') {
       const c = calls.get(ev.tool_use_id);

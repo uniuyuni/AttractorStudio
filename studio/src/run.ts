@@ -21,6 +21,8 @@ export interface SetupOptions {
   extraReadable?: string[];
   /** Commands the preflight must see working inside the confinement. */
   requireCmds?: string[];
+  /** The web profile (external researcher): web search and fetch on, no shell, nothing outside its folder. */
+  web?: boolean;
 }
 
 export interface Prepared {
@@ -46,7 +48,7 @@ export async function preflightOnly(o: SetupOptions & { model?: string }): Promi
   const result = await runPreflight({
     adapter: o.adapter, auth: o.auth, workdir: prepared.workdir, dir: layout.preflightDir(prepared.dir),
     model: o.model ?? PREFLIGHT_MODEL, budgetUsd: PREFLIGHT_BUDGET_USD, timeoutMs: PREFLIGHT_TIMEOUT_MS,
-    exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable, requireCmds: o.requireCmds,
+    exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable, requireCmds: o.requireCmds, ...(o.web ? { web: true } : {}),
   });
   return { prepared, result };
 }
@@ -78,7 +80,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const logPath = layout.roundLog(dir, round, o.role);
   const run = await launchOnce({
     adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
-    configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable,
+    configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.web ? [] : o.extraReadable, ...(o.web ? { web: true } : {}),
   });
   const recordPath = layout.roundRecord(dir, round, o.role);
   const record = recordFromLog({

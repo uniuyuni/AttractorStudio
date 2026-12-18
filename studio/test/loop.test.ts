@@ -484,3 +484,33 @@ test('the lead\'s questions pause the run before coding; the answers reach the c
   assert.match(f.calls[2]!.prompt, /Decisions the person made during the run[\s\S]*Answer: P3/);
   assert.equal(state.costUsd, 0.25 + 0.25 + 0.1 + 0.5);
 });
+
+test('research: only the lead\'s questions go to the web researcher (empty folder, web profile); the lead re-plans with the report', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.coder = { model: 'c', auth: 'subscription' };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const inner = f.deps.runRole;
+  let plans = 0;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'plan') {
+      f.calls.push(c); plans++;
+      return { ...record(c, 0, 0.25), reportText: plans === 1 ? 'PLAN v1\n## Research request\n1. Is there a maintained PCHIP library?\n## Not to touch\nx' : 'PLAN v2 uses lib X' } as RoleResult;
+    }
+    if (c.role === 'research') {
+      f.calls.push(c);
+      assert.equal(c.web, true);
+      assert.deepEqual(fs.readdirSync(c.workdir), [], 'an empty folder');
+      assert.ok(path.relative(f.workdir, c.workdir).startsWith('..'));
+      assert.match(c.prompt, /maintained PCHIP library/); assert.doesNotMatch(c.prompt, /SPEC BODY/);
+      return { ...record(c, 0, 0.3), reportText: 'X exists (MIT). Sources: https://example.org' } as RoleResult;
+    }
+    if (c.role === 'code') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'CODER: done' } as RoleResult; }
+    if (c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'Looks good.' } as RoleResult; }
+    return inner(c);
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['plan', 'research', 'plan', 'code', 'lens-code-review', 'audit']);
+  assert.match(f.calls[2]!.prompt, /Research report[\s\S]*X exists/);
+  assert.match(f.calls[3]!.prompt, /PLAN v2 uses lib X/); assert.doesNotMatch(f.calls[3]!.prompt, /Research request/);
+});

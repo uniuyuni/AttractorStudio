@@ -39,7 +39,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       try {
         out = await runRole({
           adapter: o.adapter, auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, exec: o.exec, keyReader: o.keyReader,
-          role: c.role, promptFile, model: c.cfg.model, budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds,
+          role: c.role, promptFile, model: c.cfg.model, budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds, ...(c.web ? { web: true } : {}),
         });
       } finally {
         if (broker) await broker.stop();

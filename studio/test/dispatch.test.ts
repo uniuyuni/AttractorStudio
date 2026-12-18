@@ -35,9 +35,10 @@ test('the shipped catalog loads; every loop step has an active role; quick-fix e
   assert.match(text, /quick-fix/); assert.match(text, /planned/);
 });
 
-test('catalog checks: web access only for a planned role in its own folder; no planned role in an active playbook; the spec stays with the person', () => {
+test('catalog checks: web access only in its own folder and only as the research run; no planned role in an active playbook; the spec stays with the person', () => {
   const c = loadCatalog();
-  const web = clone(c); web.roles.find((r) => r.id === 'web-researcher')!.status = 'active';
+  assert.equal(c.roles.find((r) => r.id === 'web-researcher')!.status, 'active');
+  const web = clone(c); web.roles.find((r) => r.id === 'web-researcher')!.runsAs = ['code'];
   assert.throws(() => checkCatalog(web), /web/);
   const webWork = clone(c); webWork.roles.find((r) => r.id === 'web-researcher')!.permissions.files = 'workdir';
   assert.throws(() => checkCatalog(webWork), /own empty folder/);

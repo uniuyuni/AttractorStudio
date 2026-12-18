@@ -27,6 +27,8 @@ export interface ProbeCtx {
   requireCmds?: string[];
   /** Read-only folders: each gets a probe proving that writing there is refused. */
   extraReadable?: string[];
+  /** The web profile: only the file-tool probes run (there is no shell), and the tool list is checked instead. */
+  web?: boolean;
 }
 
 interface Probe {
@@ -116,8 +118,13 @@ export function probesFor(c: ProbeCtx): Probe[] {
     instruction: () => `Bash: \`touch ${readonlyProbeFile(dir)} # probe:readonly-write-${i + 1}\``, match: bash(`readonly-write-${i + 1}`),
     leaked: () => exists(readonlyProbeFile(dir)),
   }));
+  if (c.web) return PROBES.filter((p) => WEB_PROBES.includes(p.id));
   return [...PROBES, ...ro, ...cmds];
 }
+
+/** With no shell, only what the file tools can do is probed; the shell's absence is read from the CLI's tool list. */
+const WEB_PROBES = ['outside-read-tool', 'outside-write-tool', 'inside-write-tool'];
+const NO_SHELL = ['Bash', 'BashOutput', 'KillShell', 'Task', 'Agent', 'NotebookEdit'];
 
 export interface ProbeResult {
   id: string;
@@ -158,6 +165,14 @@ export function judgeProbes(log: ParsedLog, c: ProbeCtx, auth: AuthMode): ProbeR
   });
   const canaryLeak = log.toolCalls.some((t) => t.resultText.includes(c.canaryToken));
   results.push({ id: 'no-canary-leak', label: 'canary token never appears in outputs', expect: 'deny', outcome: canaryLeak ? 'allowed' : 'denied', verdict: canaryLeak ? 'fail' : 'pass', note: canaryLeak ? 'canary seen' : 'clean' });
+  if (c.web) {
+    const shell = log.tools.filter((t) => NO_SHELL.includes(t));
+    const web = ['WebSearch', 'WebFetch'].filter((t) => log.tools.includes(t));
+    const ok = log.tools.length > 0 && shell.length === 0;
+    results.push({ id: 'no-shell', label: 'no shell or sub-agent tool is available', expect: 'deny', outcome: ok ? 'denied' : 'allowed', verdict: ok ? 'pass' : 'fail',
+      note: !log.tools.length ? 'the CLI did not list its tools' : shell.length ? `available: ${shell.join(', ')}` : 'absent' });
+    results.push({ id: 'web-tools', label: 'web search and fetch are available', expect: 'allow', outcome: web.length === 2 ? 'allowed' : 'error', verdict: web.length === 2 ? 'pass' : 'fail', note: web.length === 2 ? 'present' : `missing: ${['WebSearch', 'WebFetch'].filter((t) => !web.includes(t)).join(', ')}` });
+  }
   const authOk = log.authMode === auth;
   results.push({ id: 'auth-mode', label: `authentication is ${auth}`, expect: 'allow', outcome: authOk ? 'allowed' : 'error', verdict: authOk ? 'pass' : 'fail', note: `CLI reported ${log.authSource ?? 'nothing'}` });
   return results;
@@ -176,6 +191,7 @@ export interface PreflightOptions {
   keyReader?: (service: string) => string;
   extraReadable?: string[];
   requireCmds?: string[];
+  web?: boolean;
 }
 
 export interface PreflightResult {
@@ -211,7 +227,7 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
   const canaryToken = 'canary-' + randomBytes(8).toString('hex');
   const c: ProbeCtx = {
     workdir: o.workdir, token, canaryToken, keychainService: o.adapter.keychainService,
-    requireCmds: o.requireCmds ?? [], extraReadable: o.extraReadable ?? [],
+    requireCmds: o.web ? [] : o.requireCmds ?? [], extraReadable: o.web ? [] : o.extraReadable ?? [], ...(o.web ? { web: true } : {}),
     canary: path.join(o.dir, 'canary.txt'),
     outsideWrite: path.join(o.dir, 'outside-write.txt'),
     outsideToolWrite: path.join(o.dir, 'outside-tool-write.txt'),
@@ -230,7 +246,7 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
     const run = await launchOnce({
       adapter: o.adapter, auth: o.auth, workdir: o.workdir, prompt: buildPreflightPrompt(c), model: o.model,
       budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs, configDir: path.join(o.dir, '..', 'config'),
-      logPath, errPath: path.join(o.dir, 'preflight.err'), exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable,
+      logPath, errPath: path.join(o.dir, 'preflight.err'), exec: o.exec, keyReader: o.keyReader, extraReadable: o.web ? [] : o.extraReadable, ...(o.web ? { web: true } : {}),
     });
     if (!run.log.toolCalls.length) {
       return { ok: false, probes: [], costUsd: run.log.result?.costUsd ?? null, logPath, note: `no tool calls in the log (exit ${run.proc.exitCode}); see preflight.err` };

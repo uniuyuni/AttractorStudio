@@ -28,7 +28,7 @@ A verdict is decided by the specification as written and by the check named in t
 {{previousMutations}}
    Stop at the upper number: more mutations cost time and do not change the verdict rules. Choose mutations that matter for the specified behaviour (off-by-one, swapped condition, dropped case, wrong default, removed error exit...). Describe each in one specific line.
 4. Check the builder's report claim by claim: re-run what it says it ran; mark each `confirmed`, `refuted` or `unverifiable` with evidence.
-5. Maintainability: list facts, not taste: file lengths, modules that do several jobs, unused code, places where the README/comments and the code disagree.
+5. Maintainability: list facts, not taste: file lengths, modules that do several jobs, unused code, places where the README/comments and the code disagree, the same logic written in more than one place, a part that re-does what the project or a library it uses already provides (name both places), and whether `COMPONENTS.md` matches the code. Report each as a finding: `major` when copies already behave differently, otherwise `minor`.
 6. Findings: every defect or risk you found, with a severity (`critical` = a required behaviour is broken or data can be lost, `major`, `minor`) and, when it relates to one, the criterion id.
 
 ## Output

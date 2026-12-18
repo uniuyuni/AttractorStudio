@@ -71,3 +71,20 @@ test('buildSettings: extraReadable is readable but never writable', () => {
   assert.deepEqual(s.sandbox.filesystem.allowWrite, []);
   assert.ok(!JSON.stringify(s.permissions.allow).includes('/Users/u/tool/env'));
 });
+
+test('web profile (external researcher): web search and fetch allowed, every tool that runs a program refused, files only in its folder', () => {
+  const s: any = buildSettings({ workdir: WD, extraWritable: [], env: {}, web: true });
+  assert.ok(s.permissions.allow.includes('WebSearch') && s.permissions.allow.includes('WebFetch'));
+  assert.ok(!s.permissions.allow.includes('Bash(*)'));
+  for (const t of ['Bash', 'Task', 'Agent']) assert.ok(s.permissions.deny.includes(t), t);
+  assert.ok(!s.permissions.deny.includes('WebFetch'));
+  assert.equal(s.permissions.blockReadsOutsideWorkingDirectories, true);
+  const a = buildClaudeCommand({ workdir: WD, prompt: 'q', model: 'm', settingsPath: '/c', web: true }).args;
+  const off = a.slice(a.indexOf('--disallowedTools') + 1);
+  for (const t of ['Bash', 'Task', 'Agent']) assert.ok(off.includes(t), t);
+  assert.ok(!off.includes('WebFetch') && !off.includes('WebSearch'));
+  // the normal profile keeps the web off
+  const n: any = buildSettings({ workdir: WD, extraWritable: [], env: {} });
+  assert.ok(n.permissions.deny.includes('WebFetch') && n.permissions.deny.includes('WebSearch'));
+  assert.ok(parseClaudeLog(JSON.stringify({ type: 'system', subtype: 'init', tools: ['Read', 'WebSearch'] }) + '\n').tools.includes('WebSearch'));
+});

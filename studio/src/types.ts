@@ -32,6 +32,8 @@ export interface ParsedLog {
   authMode: AuthMode | null;
   models: string[];
   cwd: string | null;
+  /** The tools the CLI said it has (its init line); empty when it did not say. */
+  tools: string[];
   toolCalls: ToolCall[];
   /** null when the log has no final result line (killed / crashed). */
   result: {
@@ -60,6 +62,8 @@ export interface ConfinementSpec {
   /** Extra READ-ONLY folders (a toolchain such as the node install). Never writable. Empty by default. */
   extraReadable?: string[];
   env: Record<string, string>;
+  /** The web profile: WebSearch and WebFetch allowed, the shell (and anything that could run one) refused. */
+  web?: boolean;
 }
 
 /** Files and env that make up one confinement. Files are written outside the workdir. */
@@ -75,6 +79,8 @@ export interface LaunchRequest {
   budgetUsd?: number;
   /** Absolute path of the settings file written for this run. */
   settingsPath: string;
+  /** The web profile (external researcher): web search and fetch on, no shell. */
+  web?: boolean;
 }
 
 export interface CommandSpec {

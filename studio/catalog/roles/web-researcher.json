@@ -2,10 +2,12 @@
   "schema": 1,
   "id": "web-researcher",
   "name": "外部調査役",
-  "status": "planned",
+  "status": "active",
   "purpose": "ウェブ検索とページの取得で調べ、出典付きで報告する。コードと仕様は受け取らず、設計役の問いだけを受け取る。シェルは持たない。",
   "sees": null,
-  "prompts": [],
+  "prompts": [
+    "researcher.md"
+  ],
   "output": "出典 URL 付きの報告（受け取る側は参考資料として扱う）",
   "permissions": {
     "files": "scratch",
@@ -14,5 +16,7 @@
   },
   "done": "報告を書き終える",
   "model": "build",
-  "runsAs": []
+  "runsAs": [
+    "research"
+  ]
 }

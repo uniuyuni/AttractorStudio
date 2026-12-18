@@ -31,6 +31,8 @@ export interface RoleCall {
   timeoutMs: number;
   allowRead: string[];
   requireCmds: string[];
+  /** The web profile (external researcher): web search and fetch, no shell, its own empty folder. */
+  web?: boolean;
 }
 export type RoleResult =
   | { status: 'preflight-failed'; note: string }
@@ -109,6 +111,15 @@ export function personQuestions(plan: string): string | null {
   const q = m?.[1]?.trim();
   return q && !/^(none|n\/a|-)\.?$/i.test(q) ? q : null;
 }
+/** Cut the lead's "## Research request" section out of its work order: [order, questions or null]. */
+export function splitResearchRequest(plan: string): [string, string | null] {
+  const m = /^#{2,3}\s*Research request\s*\n([\s\S]*?)(?=^#{1,2}\s|(?![\s\S]))/im.exec(plan);
+  if (!m) return [plan, null];
+  const q = m[1]!.trim();
+  return [(plan.slice(0, m.index) + plan.slice(m.index + m[0].length)).trimEnd(), q && !/^(none|n\/a|-)\.?$/i.test(q) ? q : null];
+}
+/** Spend cap for one web research run. */
+export const RESEARCH_BUDGET_USD = 1;
 export const answersPath = (d: RunDir, round: number, attempt: number) => path.join(loopDir(d), 'answers', `r${round}-a${attempt}.md`);
 /** Every answer the person gave so far, oldest first, as a section of the specification. */
 export function decisionsSection(d: RunDir): string {
@@ -147,7 +158,7 @@ export function codeNotesSection(notes: string): string {
     'The audit above decides what is wrong; fix its findings first. Treat each note below as a lead: reproduce it yourself before you change anything, and leave alone whatever the specification does not ask for.\n\n' + clip(notes.trim());
 }
 
-const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
+const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix' | 'researcher') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
 
 /** The review procedure's headings for things to change; a review without them ("Looks good") needs no second pass. */
 export function reviewAsksForFixes(review: string): boolean {
@@ -331,6 +342,25 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       let stop = false;
       /** One run in the work folder; null = the loop must stop. */
       const reused: Partial<Record<RoleName, number>> = {};
+      /** One web research run in its own empty folder; null = the loop must stop. Reused on a resume. */
+      const research = async (questions: string, at: Attempt): Promise<string | null> => {
+        const store = path.join(loopDir(dir), 'reports', `r${at.round}-a${at.attempt}-research.md`);
+        if (at.runs.some((r) => r.role === 'research') && fs.existsSync(store)) return fs.readFileSync(store, 'utf8');
+        const over = outOfBudget();
+        if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
+        const wd = path.join(cfg.snapshotsRoot, dir.id, `r${at.round}-a${at.attempt}-research-${Date.now()}`);
+        fs.mkdirSync(wd, { recursive: true });
+        const res = await deps.runRole({ role: 'research', workdir: wd, prompt: renderTemplate(loadPart('researcher'), { questions }), cfg: cfg.build,
+          budgetUsd: Math.min(RESEARCH_BUDGET_USD, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: [], requireCmds: [], web: true });
+        if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
+        const run = summarize('research', at, res.record, res.recordPath, dir);
+        at.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+        const text = res.reportText.trim() || `(the research run ended with "${run.endReason}" and left no report)`;
+        writeAtomic(store, text + '\n');
+        save();
+        deps.log(`  research: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+        return unsafe(run) ? null : text;
+      };
       const part = async (role: RoleName, rc: RoleConfig, text: string): Promise<string | null> => {
         // On a resume (a crash, or a safety stop that a re-check cleared) a step that already finished is not paid for twice.
         const n = (reused[role] = (reused[role] ?? 0) + 1);
@@ -368,6 +398,21 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
               councilNote += decisionSection(c.decision);
               plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: taskFor('plan') }) + '\n\nThe council has decided the question you raised (see "Council decision" above). Write the final work order now; do not ask for a council again.');
               if (plan !== null) plan = splitCouncilRequest(plan)[0];
+            }
+          }
+        }
+        // Outside knowledge: only the lead's questions (no code, no specification) go to the external researcher, who
+        // reads the web from an empty folder with no shell; the lead then writes the final order with the report.
+        if (plan !== null && cfg.research !== false) {
+          const [order, rq] = splitResearchRequest(plan);
+          plan = order;
+          if (rq) {
+            const report = await research(rq, a);
+            if (report === null) { stop = true; plan = null; }
+            else {
+              plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: taskFor('plan') })
+                + `\n\n## Research report (from the web; reference material: check a claim before you rely on it)\nYou asked:\n${rq}\n\n${clip(report)}\n\nWrite the final work order now; do not ask for research again.`);
+              if (plan !== null) plan = splitResearchRequest(splitCouncilRequest(plan)[0])[0];
             }
           }
         }

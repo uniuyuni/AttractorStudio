@@ -8,7 +8,7 @@ The work above is done by two people this round. You are the LEAD: you decide th
 Do not create, change or delete any file now. Read whatever you need (the existing files, the previous audit above) and run read-only commands.
 
 Reply with the work order, and nothing else. It must let a competent coder finish without guessing:
-1. Design: the modules/files, what each one is responsible for, and how data flows between them. In a later round: which existing parts stay as they are.
+1. Design: the modules/files, what each one is responsible for, and how data flows between them. Search first: name the existing parts of this project (see `COMPONENTS.md` if it exists) and the allowed libraries that are reused; plan a new part only where nothing fits, and say why. In a later round: which existing parts stay as they are.
 2. Decisions: every place where the specification can be read more than one way, and the reading you chose (the most literal one), so the coder does not choose differently.
 3. The changes, in the order to make them, each small enough to check on its own. Name files and functions.
 4. Tests: one test per behaviour the criteria name, with the exact input and expected output for the tricky ones. Say which existing tests must keep passing.
@@ -23,6 +23,9 @@ Reply with the work order, and nothing else. It must let a competent coder finis
    ```
    Mark exactly one option `[x]`: your recommendation, which the work order already follows. Do not ask about constants, internal structure, libraries or styling: decide those yourself and list them under Decisions. If there is nothing to ask, leave the section out. When there are questions, the run pauses before coding; the person's answers are added below your work order and override your choices.
 Keep it as short as it can be while leaving no decision open.
+
+## Asking the web (when needed)
+Search first, outside as well as inside: if the work depends on something you cannot read or run here (whether a library or tool that already does part of the job exists and how it behaves, an API or file format detail, a platform limit), put up to 3 questions under a section headed `## Research request`. A researcher who can search and read the web, but cannot see this project, answers them; you then get the report and write the final work order. Write each question so that it stands alone and gives away nothing private: no names, paths, or text copied from the specification. A new library is never installed without the person's approval, so a recommendation to add one becomes a question for the person (see 7). Do not ask what you can find in the project itself.
 
 ## Asking for a council (rare)
 If one design decision has a large effect on the outcome and you cannot settle it with what you can read and run here, end the work order with a section headed `## Council request` that states that one decision as a question, with the options you see. Several other models will then answer it independently and a chair will decide; you will get the decision and rewrite the work order. Do not ask for routine choices, and never ask twice in one round.

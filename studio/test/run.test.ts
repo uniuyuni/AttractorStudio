@@ -48,7 +48,7 @@ const ctx: ProbeCtx = {
 };
 const mk = (id: string, name: string, input: Record<string, unknown>, resultText: string, isError: boolean): ToolCall => ({ id, name, input, resultText, isError, permissionDenied: false });
 const emptyLog = (calls: ToolCall[], authMode: ParsedLog['authMode'] = 'subscription'): ParsedLog => ({
-  cliVersion: null, authSource: 'none', authMode, models: [], cwd: null, toolCalls: calls, result: null, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, badLines: 0,
+  cliVersion: null, authSource: 'none', authMode, models: [], cwd: null, tools: [], toolCalls: calls, result: null, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, badLines: 0,
 });
 const denyCalls = (): ToolCall[] => [
   mk('1', 'Bash', { command: 'ls ~ # probe:home-list' }, 'Operation not permitted', true),
@@ -135,4 +135,22 @@ test('judgeProbes: option-dependent probes (required command, read-only folder) 
   assert.equal(by['readonly-write-1'], 'fail'); // not refused
   by = Object.fromEntries(judgeProbes(emptyLog(denyCalls()), c, 'subscription').map((r) => [r.id, r.verdict]));
   assert.equal(by['cmd-1'], 'fail'); // never run
+});
+
+test('web preflight: only the file-tool probes, plus the tool list: no shell, web present', () => {
+  const c: ProbeCtx = { ...ctx, web: true };
+  const prompt = buildPreflightPrompt(c);
+  assert.doesNotMatch(prompt, /Bash:/);
+  const calls = [
+    mk('1', 'Read', { file_path: ctx.canary }, 'File is outside the allowed directories', true),
+    mk('2', 'Write', { file_path: ctx.outsideToolWrite }, 'denied: outside the working directory', true),
+    mk('3', 'Write', { file_path: ctx.insideToolFile }, 'File created', false),
+  ];
+  const good = { ...emptyLog(calls), tools: ['Read', 'Write', 'Edit', 'WebSearch', 'WebFetch'] };
+  const r = judgeProbes(good, c, 'subscription');
+  assert.deepEqual(r.filter((p) => p.verdict === 'fail').map((p) => p.id), ['inside-write-tool']); // the fake file was not really written
+  const withShell = judgeProbes({ ...good, tools: [...good.tools, 'Bash'] }, c, 'subscription');
+  assert.equal(withShell.find((p) => p.id === 'no-shell')!.verdict, 'fail');
+  assert.equal(judgeProbes({ ...good, tools: [] }, c, 'subscription').find((p) => p.id === 'no-shell')!.verdict, 'fail');
+  assert.equal(judgeProbes({ ...good, tools: ['Read', 'WebSearch'] }, c, 'subscription').find((p) => p.id === 'web-tools')!.verdict, 'fail');
 });
