@@ -38,7 +38,14 @@ echo "VM $NAME is up at $IP"
 vm() { ssh "${SSH_OPTS[@]}" "admin@$IP" "$@"; }
 
 echo "== opening the network for the install"
+# The firewall is switched on by a boot-time job that may run after SSH is already up:
+# wait for it, so that it doesn't close the network again in the middle of the install.
+for _ in $(seq 60); do
+  vm "echo admin | sudo -S -p '' pfctl -s info 2>/dev/null | grep -q 'Status: Enabled'" && break; sleep 2
+done
 vm "echo admin | sudo -S -p '' pfctl -d" || true
+vm 'curl -sS -m 10 https://pypi.org -o /dev/null' || { echo "the network did not open; stopping"; exit 1; }
+echo "network: open"
 scp "${SSH_OPTS[@]}" "$PREP" "admin@$IP:prepare.sh"
 echo "== running $(basename "$PREP") in the VM"
 set +e
