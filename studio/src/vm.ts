@@ -94,8 +94,10 @@ export function planRequest(argv: string[]): Plan {
       // Programs go through the logged-in user's GUI session (launchctl asuser), not the SSH session,
       // so that windows can open. The VM is throwaway and its sudo password is the image default.
       if (bg) {
+        // The launcher's own output goes to /dev/null: otherwise the sudo/launchctl chain keeps the
+        // SSH session open for as long as the program runs, and the request waits out its timeout.
         const inner = `cd ~/work && nohup bash -lc ${q(cmd)} >~/logs/${bg}.log 2>&1 </dev/null & echo $! >~/logs/${bg}.pid`;
-        return { kind: 'ssh', timeoutMs: 30_000, cmd: `mkdir -p ~/logs && ${AS_USER} bash -lc ${q(inner)} && sleep 2 && echo "started ${bg} (pid $(cat ~/logs/${bg}.pid)); output: .studio-vm/vm log ${bg}" && tail -n 20 ~/logs/${bg}.log` };
+        return { kind: 'ssh', timeoutMs: 30_000, cmd: `mkdir -p ~/logs && { ${AS_USER} bash -lc ${q(inner)}; } </dev/null >/dev/null 2>&1; sleep 2 && echo "started ${bg} (pid $(cat ~/logs/${bg}.pid)); output: .studio-vm/vm log ${bg}" && tail -n 20 ~/logs/${bg}.log` };
       }
       const inner = `cd ~/work && perl -e 'alarm shift; exec @ARGV' ${timeout} bash -lc ${q(cmd)} 2>&1`;
       return { kind: 'ssh', timeoutMs: timeout * 1000 + 10_000, cmd: `${AS_USER} bash -lc ${q(inner)}; c=$?; [ $c = 142 ] && echo "[stopped after ${timeout} s]"; exit $c` };
@@ -207,7 +209,8 @@ export function vmNote(runtime?: string): string {
     "- `.studio-vm/vm run 'COMMAND'` runs COMMAND in `~/work` in the VM and prints its output (limit 120 s; put `--timeout SECONDS`, at most 600, before the command for longer).",
     "- `.studio-vm/vm run --bg NAME 'COMMAND'` starts a program that keeps running, such as the app's window, and returns; `.studio-vm/vm log NAME` shows its output and `.studio-vm/vm kill NAME` stops it.",
     '- `.studio-vm/vm shot NAME` takes a screenshot and saves it here as `.studio-vm/shots/NAME.png`; read that file to look at it. The answer gives the screen size in points.',
-    '- `.studio-vm/vm ui [APP]` lists the controls in the windows of APP (default: the frontmost app) with position and size in points.',
+    '- `.studio-vm/vm ui [APP]` lists the controls in the windows of APP (default: the frontmost app) with position and size in points. Apps that draw their own widgets (Kivy, games, OpenGL views) show only their window here: find controls on a screenshot instead (pixels / 2 = points on this screen; add the window position from `ui`).',
+    '- The VM draws OpenGL in software (Apple Software Renderer, OpenGL 2.1): drawing is slower than on a real Mac and fine details may differ, so judge layout and behaviour here, not exact rendering.',
     '- `.studio-vm/vm click X Y [double|right]`, `move X Y`, `drag X1 Y1 X2 Y2`, `type TEXT`, `key NAME [cmd,shift,alt,ctrl]` (names as in cliclick: return, esc, tab, space, delete, arrow-left ...). Coordinates are screen points, not screenshot pixels.',
     '- `.studio-vm/vm reset` replaces the VM with a fresh copy.',
     `In the VM: ${runtime?.trim() || 'what the project rules say was prepared for it'}. Nothing can be installed there. Tests that need no window run here as usual.`,
