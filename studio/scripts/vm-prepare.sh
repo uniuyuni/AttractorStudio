@@ -6,7 +6,8 @@
 # again and checked. The roles later get throwaway copies of NAME, which have no
 # network, so everything the app needs must be installed here.
 #
-# Usage: scripts/vm-prepare.sh NAME PREP_SCRIPT [LOG_DIR]   (LOG_DIR default ~/Prototype/vm-probe)
+# Usage: [REPLACE=1] scripts/vm-prepare.sh NAME PREP_SCRIPT [LOG_DIR]   (LOG_DIR default ~/Prototype/vm-probe;
+#   REPLACE=1 deletes an existing VM of that name first)
 #   e.g. scripts/vm-prepare.sh studio-gui-color trials/color-enhancer/vm-prepare.sh
 set -euo pipefail
 NAME=${1:?NAME}; PREP=${2:?PREP_SCRIPT}
@@ -22,7 +23,8 @@ mkdir -p "$LOGDIR"
 exec > >(tee "$LOGDIR/prepare-$NAME.log") 2>&1
 
 if "$TART" list --quiet 2>/dev/null | grep -qx "$NAME"; then
-  echo "$NAME already exists. To make it again: $TART delete $NAME"; exit 1
+  if [ "${REPLACE:-0}" = 1 ]; then echo "replacing $NAME"; "$TART" delete "$NAME"
+  else echo "$NAME already exists. To make it again: REPLACE=1 $0 $*"; exit 1; fi
 fi
 "$TART" clone "$GOLD" "$NAME"
 "$TART" run --no-graphics "$NAME" >>"$DIR/prepare-run.log" 2>&1 &
