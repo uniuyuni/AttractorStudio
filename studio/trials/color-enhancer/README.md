@@ -4,7 +4,7 @@ ShadeWave に組み込む前の色補正プロトタイプを、進行役で最�
 画面の確認は macOS の VM（`studio-gui-color`）で行う。
 
 - `spec.md`: うにさんの案件定義（原文のまま）
-- `criteria.json`: 合格基準 30 項目（`/mnt/project-files/step1/acceptance-criteria.md` を元に、確かめ方を VM 前提で書いたもの）
+- `criteria.json`: 合格基準 31 項目（必須30、デザインの G1 は必須でない。`/mnt/project-files/step1/acceptance-criteria.md` を元に、確かめ方を VM 前提で書いたもの）
 - `rules.md`: このプロジェクトの決まり（Python 3.11 + Kivy、テストとアプリは VM で動かす、など）
 - `vm-prepare.sh`: VM の中身（Python、Kivy をソフトウェア描画向けに組み直し、NumPy など）
 
