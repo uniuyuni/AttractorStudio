@@ -118,14 +118,23 @@ export function splitResearchRequest(plan: string): [string, string | null] {
   const q = m[1]!.trim();
   return [(plan.slice(0, m.index) + plan.slice(m.index + m[0].length)).trimEnd(), q && !/^(none|n\/a|-)\.?$/i.test(q) ? q : null];
 }
-/** What is wrong with a report's "### Self-check" (missing, or a line that is not pass or n/a), or null when it is complete. */
+/**
+ * What is wrong with a report's "### Self-check" (missing, or a line that is not pass or n/a), or null when it is
+ * complete. The last one counts: in a staged build, the last stage checks the whole project.
+ */
 export function selfCheckProblem(report: string): string | null {
-  const m = /^#{2,3}\s*Self-check\s*\n([\s\S]*?)(?=^#{1,3}\s|(?![\s\S]))/im.exec(report);
+  const m = [...report.matchAll(/^#{2,3}\s*Self-check\s*\n([\s\S]*?)(?=^#{1,3}\s|(?![\s\S]))/gim)].pop();
   if (!m) return 'the report has no "### Self-check" section';
   const lines = m[1]!.split('\n').map((l) => l.trim()).filter((l) => /^[-*]\s/.test(l));
   if (!lines.length) return 'the self-check lists nothing';
   const bad = lines.filter((l) => !/^[-*]\s*[^:]+:\s*(pass|n\/a)\b/i.test(l));
   return bad.length ? `not passing: ${bad.slice(0, 5).join(' | ')}` : null;
+}
+/** The stage names of a work order split with "### Stage N: name" headings (at most 3 are used), or [] when not split. */
+export function workStages(plan: string): string[] {
+  const out: string[] = [];
+  for (const m of plan.matchAll(/^#{3,4}\s*Stage\s+(\d+)\s*[:.)-]?\s*(.*)$/gim)) out.push(m[2]!.trim() || `stage ${m[1]}`);
+  return out.slice(0, 3);
 }
 /** Spend cap for one web research run. */
 export const RESEARCH_BUDGET_USD = 1;
@@ -452,7 +461,25 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
           plan += answersSection(fs.readFileSync(ans, 'utf8'));
           deps.log('  the person answered the lead\'s questions; the coder gets the answers with the work order');
         }
-        const coded = plan === null ? null : await part('code', cfg.coder, renderTemplate(loadPart('coder'), { task: taskFor('code'), plan }));
+        // A large work order split into stages is coded one stage per fresh session, so that no session drags the whole
+        // history along (the conversation is re-read on every step); each stage gets the previous stage's report.
+        let coded: string | null = null;
+        if (plan !== null) {
+          const stages = workStages(plan);
+          const coderBase = renderTemplate(loadPart('coder'), { task: taskFor('code'), plan });
+          if (stages.length < 2) coded = await part('code', cfg.coder, coderBase);
+          else {
+            const reports: string[] = [];
+            for (const [i, name] of stages.entries()) {
+              const prev = reports.length ? `\n\n## Report of the previous stage (its session has ended; the files are in the folder)\n${clip(reports[reports.length - 1]!)}` : '';
+              const r = await part('code', cfg.coder, `${coderBase}\n\n## This session: stage ${i + 1} of ${stages.length} (${name})\nDo only this stage of the work order. ${i ? 'The earlier stages are done; build on their files and do not redo them.' : ''} ${i < stages.length - 1 ? 'Later stages are done in later sessions: leave them, and end with a report that tells the next session what it needs (the headings above).' : 'This is the last stage: the self-check covers the whole project.'}${prev}`);
+              if (r === null) { reports.length = 0; break; }
+              reports.push(r);
+              deps.log(`  code: stage ${i + 1}/${stages.length} done`);
+            }
+            coded = reports.length === stages.length ? reports.map((r, i) => `## Stage ${i + 1} (${stages[i]})\n${r.trim()}`).join('\n\n') + '\n' : null;
+          }
+        }
         if (plan !== null && coded !== null) {
           finalReport = coded;
           const over = outOfBudget();

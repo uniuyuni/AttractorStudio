@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { Verdict } from '../src/audit.ts';
 import { DEFAULT_LIMITS, type Limits } from '../src/judge.ts';
-import { selfCheckProblem } from '../src/loop.ts';
+import { selfCheckProblem, workStages } from '../src/loop.ts';
 import { createLoop, loadState, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
 import type { RunRecord } from '../src/record.ts';
 import { PROMPTS_DIR } from '../src/prompts.ts';
@@ -557,4 +557,26 @@ test('self-check: a report without a complete self-check goes back once before t
   assert.deepEqual(f.calls.map((c) => c.role), ['build', 'build', 'audit']);
   assert.match(f.calls[1]!.prompt, /finish your self-check[\s\S]*no "### Self-check"/);
   assert.match(f.calls[2]!.prompt, /fixed/);
+});
+
+test('a work order in stages is coded one fresh session per stage, each given the previous stage\'s report', async () => {
+  assert.deepEqual(workStages('x\n### Stage 1: calculation\na\n### Stage 2: screen\nb'), ['calculation', 'screen']);
+  assert.deepEqual(workStages('no stages'), []);
+  assert.equal(selfCheckProblem('### Self-check\n- tests: fail\n### Done\n## Stage 2\n### Self-check\n- tests: pass - t\n'), null);
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.coder = { model: 'c', auth: 'subscription' };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const inner = f.deps.runRole; let codes = 0;
+  f.deps.runRole = async (c) => {
+    if (c.role === 'plan') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'PLAN\n### Stage 1: calculation\nA\n### Stage 2: screen\nB' } as RoleResult; }
+    if (c.role === 'code') { f.calls.push(c); codes++; return { ...record(c, 0, 0.2), reportText: `CODER stage ${codes} done` } as RoleResult; }
+    if (c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'Looks good.' } as RoleResult; }
+    return inner(c);
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['plan', 'code', 'code', 'lens-code-review', 'audit']);
+  assert.match(f.calls[1]!.prompt, /stage 1 of 2 \(calculation\)/); assert.doesNotMatch(f.calls[1]!.prompt, /Report of the previous stage/);
+  assert.match(f.calls[2]!.prompt, /stage 2 of 2 \(screen\)[\s\S]*Report of the previous stage[\s\S]*CODER stage 1 done/);
+  assert.match(f.calls[4]!.prompt, /Stage 1 \(calculation\)[\s\S]*CODER stage 1 done[\s\S]*Stage 2 \(screen\)[\s\S]*CODER stage 2 done/);
 });
