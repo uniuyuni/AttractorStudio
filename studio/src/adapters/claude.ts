@@ -29,6 +29,8 @@ export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
+      // No Apple Events or Launch Services: otherwise a role could script Finder or open apps outside the sandbox.
+      allowAppleEvents: false,
       autoAllowBashIfSandboxed: true,
       filesystem: { denyRead: ['/Users/', '/Volumes/'], allowRead: readable, allowWrite: spec.extraWritable },
       network: { allowedDomains: [], strictAllowlist: true },
