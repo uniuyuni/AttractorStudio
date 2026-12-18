@@ -22,7 +22,7 @@ import { createProject } from './projects.ts';
 import { VM_DIR, VmBroker } from './vm.ts';
 
 const USAGE = `usage:
-  studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype)
+  studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype/AttractorStudio/projects)
   studio preflight --workdir DIR [--auth subscription|apiKey] [--runs-root DIR] [--id ID] [--model M]
   studio run --role NAME --workdir DIR --prompt-file F --model M [--budget USD] [--timeout SEC]
              [--auth subscription|apiKey] [--criteria F] [--runs-root DIR] [--id ID]
@@ -44,7 +44,7 @@ const USAGE = `usage:
               [--model M] [--auth A] [--budget USD] [--allow-read DIR]... [--require-cmd NAME]...
               (one confined review with a vendored procedure; DIR is a scratch copy, the lens only reports)
   studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
-              (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype)
+              (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype/AttractorStudio/projects)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
@@ -68,6 +68,13 @@ const OPTIONS = {
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
 } as const;
+
+/** Where GUI projects live; made on first use. */
+function projectsRoot(root: string | undefined): string {
+  const dir = path.resolve(root ?? path.join(os.homedir(), 'Prototype', 'AttractorStudio', 'projects'));
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
 
 function need<T>(v: T | undefined, name: string): T {
   if (v === undefined) throw new Error(`--${name} is required`);
@@ -108,7 +115,7 @@ async function main(): Promise<number> {
   const common = { adapter, auth: authOf(v.auth ?? 'subscription'), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']) };
 
   if (cmd === 'serve') {
-    const { url } = await serve({ root: path.resolve(v.root ?? path.join(os.homedir(), 'Prototype')), port: Number(v.port ?? 8787) });
+    const { url } = await serve({ root: projectsRoot(v.root), port: Number(v.port ?? 8787) });
     console.log(`AttractorStudio GUI: ${url}  (this machine only; stop with Ctrl-C, runs keep going)`);
     return new Promise<number>(() => { /* serve until stopped */ });
   }
@@ -116,7 +123,7 @@ async function main(): Promise<number> {
     const from = path.resolve(need(v.from, 'from'));
     const read = (f: string) => fs.readFileSync(path.join(from, f), 'utf8');
     const rules = path.join(from, 'rules.md');
-    const p = createProject(path.resolve(v.root ?? path.join(os.homedir(), 'Prototype')), {
+    const p = createProject(projectsRoot(v.root), {
       name: need(v.name, 'name'), spec: read('spec.md'), criteria: JSON.parse(read('criteria.json')),
       rules: fs.existsSync(rules) ? fs.readFileSync(rules, 'utf8') : undefined,
       options: { vm: v.vm ?? '', vmNote: v['vm-note'] ?? '', ...(v['max-rounds'] ? { maxRounds: Number(v['max-rounds']) } : {}) },

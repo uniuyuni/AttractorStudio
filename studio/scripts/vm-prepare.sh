@@ -6,12 +6,12 @@
 # again and checked. The roles later get throwaway copies of NAME, which have no
 # network, so everything the app needs must be installed here.
 #
-# Usage: [REPLACE=1] scripts/vm-prepare.sh NAME PREP_SCRIPT [LOG_DIR]   (LOG_DIR default ~/Prototype/vm-probe;
+# Usage: [REPLACE=1] scripts/vm-prepare.sh NAME PREP_SCRIPT [LOG_DIR]   (LOG_DIR default ~/Prototype/AttractorStudio/vm-logs;
 #   REPLACE=1 deletes an existing VM of that name first; REUSE=1 reruns the script in it)
 #   e.g. scripts/vm-prepare.sh studio-gui-color trials/color-enhancer/vm-prepare.sh
 set -euo pipefail
 NAME=${1:?NAME}; PREP=${2:?PREP_SCRIPT}
-LOGDIR=${3:-$HOME/Prototype/vm-probe}
+LOGDIR=${3:-$HOME/Prototype/AttractorStudio/vm-logs}
 GOLD=${GOLD:-studio-gui-base}
 DIR="$HOME/.studio-vm"
 TART="$DIR/tart-2.43.0/tart.app/Contents/MacOS/tart"

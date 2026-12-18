@@ -11,12 +11,12 @@
 # - opens the VM's window once so the person can allow screen recording
 # - reboots the VM and checks that the firewall is still on
 #
-# Usage: scripts/vm-setup.sh [LOG_DIR]   (default ~/Prototype/vm-probe)
+# Usage: scripts/vm-setup.sh [LOG_DIR]   (default ~/Prototype/AttractorStudio/vm-logs)
 set -euo pipefail
 BASE_IMAGE=${BASE_IMAGE:-ghcr.io/cirruslabs/macos-sequoia-base:latest}
 GOLD=${GOLD:-studio-gui-base}
 DIR="$HOME/.studio-vm"
-LOGDIR=${1:-$HOME/Prototype/vm-probe}
+LOGDIR=${1:-$HOME/Prototype/AttractorStudio/vm-logs}
 TART_VERSION=2.43.0
 TART_SHA256=5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411
 TART="$DIR/tart-$TART_VERSION/tart.app/Contents/MacOS/tart"
