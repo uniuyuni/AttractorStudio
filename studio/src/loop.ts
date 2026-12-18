@@ -118,6 +118,15 @@ export function splitResearchRequest(plan: string): [string, string | null] {
   const q = m[1]!.trim();
   return [(plan.slice(0, m.index) + plan.slice(m.index + m[0].length)).trimEnd(), q && !/^(none|n\/a|-)\.?$/i.test(q) ? q : null];
 }
+/** What is wrong with a report's "### Self-check" (missing, or a line that is not pass or n/a), or null when it is complete. */
+export function selfCheckProblem(report: string): string | null {
+  const m = /^#{2,3}\s*Self-check\s*\n([\s\S]*?)(?=^#{1,3}\s|(?![\s\S]))/im.exec(report);
+  if (!m) return 'the report has no "### Self-check" section';
+  const lines = m[1]!.split('\n').map((l) => l.trim()).filter((l) => /^[-*]\s/.test(l));
+  if (!lines.length) return 'the self-check lists nothing';
+  const bad = lines.filter((l) => !/^[-*]\s*[^:]+:\s*(pass|n\/a)\b/i.test(l));
+  return bad.length ? `not passing: ${bad.slice(0, 5).join(' | ')}` : null;
+}
 /** Spend cap for one web research run. */
 export const RESEARCH_BUDGET_USD = 1;
 export const answersPath = (d: RunDir, round: number, attempt: number, key?: string) => path.join(loopDir(d), 'answers', `${key ?? `r${round}-a${attempt}`}.md`);
@@ -472,6 +481,15 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         }
       }
       if (stop || finalReport === null) break;
+      // A cheap check before the expensive audit: a build whose own self-check is missing or failing goes back once.
+      const sc = cfg.selfCheck === false ? null : selfCheckProblem(finalReport);
+      if (sc) {
+        deps.log(`  self-check: ${sc}; one more pass before the audit`);
+        const role: RoleName = cfg.coder ? 'fix' : 'build';
+        const again = await part(role, cfg.coder ?? cfg.build, `${taskFor(role)}\n\n## Before the audit: finish your self-check\nYour last report's self-check is not complete (${sc}). Run it on the final code, in this order: 1. build or start it as the README says, 2. type check, 3. lint, 4. the tests, 5. read your own diff since the start of the round for leftovers (debug output, commented-out code, added TODOs, files the task did not need, the same logic written twice). Fix what fails with the smallest change, then write the whole report again under the same headings, with a \"### Self-check\" section of one line each, such as \"- tests: pass - node --test (31 passed)\" or \"- lint: n/a - no linter\".\n\n## Your last report\n${clip(finalReport)}`);
+        if (again === null) break;
+        finalReport = again;
+      }
       // Questions the builder left for the person (open readings, approvals it needs) are asked before the next round.
       const open = cfg.askPerson === false ? null : personQuestions(finalReport);
       if (open) a.openQuestions = open; else delete a.openQuestions;

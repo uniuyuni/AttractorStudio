@@ -10,7 +10,7 @@ The work above is done by several people this round. A LEAD wrote the work order
 - Leave alone anything the specification does not ask for, even if the review suggests it; list it in your report as "left for the person to decide". Ignore "Nice to have".
 - Every "Must fix" and "Should fix" item ends in one of two states: fixed (reproduced, changed, and checked by running the changed path), or not fixed with the reason (could not reproduce, outside the specification, too large for this round). In your report, list the items that are not fixed under the heading "Open review items", one line each with its reason; the next round starts from that list. A fix whose path you did not run is not fixed: say so.
 - Re-run the tests after your changes.
-- Your final message is the completion report for the whole round (your first pass plus these fixes), with the same headings as your first report: Done, Verified, Not verified, Recommendation, and "Questions for the person" when needed (keep any open question from your first report that is still open). State only what you verified yourself on the final code.
+- Your final message is the completion report for the whole round (your first pass plus these fixes), with the same headings as your first report: Done, Verified, Self-check (run it again on the final code), Not verified, Recommendation, and "Questions for the person" when needed (keep any open question from your first report that is still open). State only what you verified yourself on the final code.
 
 ## The lead's work order
 {{plan}}

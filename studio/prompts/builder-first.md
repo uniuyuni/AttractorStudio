@@ -19,6 +19,8 @@ Do not edit files after your last verification. Use these headings, in this orde
 What you changed (files) and why.
 ### Verified
 Each claim with the command or method you used on the FINAL code (for example "ran `npm test`: 24 passed"). Claim only what you checked.
+### Self-check
+Before you report, run these in order on the final code, and fix what fails before going on: 1. build or start it as the README says, 2. type check, 3. lint, 4. the tests, 5. read your own diff since the start of this round (`git diff`) for leftovers: debug output, commented-out code, TODOs you added, files the task did not need, the same logic written twice. One line each, such as `- tests: pass - node --test (31 passed)` or `- lint: n/a - no linter in this project`. Report only when every line is pass or n/a; a self-check that is missing or shows a failure sends the work back before the audit.
 ### Not verified
 What you could not check, did not do, or left as it was.
 ### Recommendation

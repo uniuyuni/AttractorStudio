@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { Verdict } from '../src/audit.ts';
 import { DEFAULT_LIMITS, type Limits } from '../src/judge.ts';
+import { selfCheckProblem } from '../src/loop.ts';
 import { createLoop, loadState, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
 import type { RunRecord } from '../src/record.ts';
 import { PROMPTS_DIR } from '../src/prompts.ts';
@@ -44,6 +45,7 @@ function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: numb
       workdir, snapshotsRoot: path.join(root, 'work-studio-snapshots'), limits: { ...DEFAULT_LIMITS, ...opts.limits }, roleTimeoutMs: 1000,
       build: { model: 'b', auth: 'subscription' }, audit: { model: 'a', auth: 'subscription' }, cli: 'fake',
       ...(opts.council ? {} : { council: { off: true } }), // most tests are about other things
+      selfCheck: false,
     },
   });
   const calls: RoleCall[] = [];
@@ -535,4 +537,24 @@ test('questions in the builder\'s report are asked before the next round; the an
   assert.equal(state.final?.kind, 'done'); assert.equal(state.waiting, undefined);
   assert.deepEqual(f.calls.map((c) => c.role), ['build', 'audit']);
   for (const c of f.calls) assert.match(c.prompt, /Decisions the person made during the run[\s\S]*Answer: Yes/);
+});
+
+test('self-check: a report without a complete self-check goes back once before the audit', async () => {
+  assert.match(selfCheckProblem('### Done\nx')!, /no "### Self-check"/);
+  assert.match(selfCheckProblem('### Self-check\n- build: pass - make\n- tests: FAIL - 2 failed\n### Done')!, /tests: FAIL/);
+  assert.equal(selfCheckProblem('### Self-check\n- build: pass - make\n- lint: n/a - none\n- tests: pass - node --test\n### Done\nx'), null);
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const st = loadState(f.dir)!; st.config.selfCheck = true;
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const inner = f.deps.runRole; let builds = 0;
+  f.deps.runRole = async (c) => {
+    const r = await inner(c);
+    if (c.role === 'build' && r.status === 'done') r.reportText = ++builds === 1 ? '### Done\nx' : '### Self-check\n- tests: pass - t\n### Done\nfixed';
+    return r;
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['build', 'build', 'audit']);
+  assert.match(f.calls[1]!.prompt, /finish your self-check[\s\S]*no "### Self-check"/);
+  assert.match(f.calls[2]!.prompt, /fixed/);
 });

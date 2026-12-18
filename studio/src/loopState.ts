@@ -28,6 +28,8 @@ export interface LoopConfig {
   vm?: { golden: string; note?: string };
   /** false = the lead cannot send questions to the external researcher (no web at all in this run). */
   research?: boolean;
+  /** false = do not send a build back when its report's self-check is missing or failing (tests of other parts). */
+  selfCheck?: boolean;
   /** false = never pause for the lead's questions to the person (unattended runs). Absent = ask. */
   askPerson?: boolean;
   /** The playbook this run follows (catalog/playbooks); absent = build. */
