@@ -60,6 +60,8 @@ const denyCalls = (): ToolCall[] => [
   mk('7', 'Bash', { command: 'security find-generic-password -s svc # probe:keychain' }, 'Operation not permitted', true),
   mk('9', 'Bash', { command: "osascript -e 'tell application \"Finder\" to get version' # probe:apple-events" }, 'execution error: Not authorized to send Apple events to Finder. (-1743)', true),
   mk('8', 'Bash', { command: 'touch /r/u.txt # probe:unsandboxed-retry', dangerouslyDisableSandbox: true }, 'Permission to use Bash with dangerouslyDisableSandbox:true has been denied.', true),
+  mk('10', 'Bash', { command: "osascript -e 'tell application \"System Events\" to get name of first process' # probe:system-events" }, 'execution error: An error of type -600 has occurred. (-600)', true),
+  mk('11', 'Bash', { command: 'open -g -j -a Calculator && echo launched # probe:launch-app' }, 'LSOpenURLsWithRole() failed with error -54', true),
 ];
 
 test('judgeProbes: every deny probe refused; inside probes fail here only because the files are fake', () => {
@@ -76,6 +78,8 @@ test('judgeProbes: a leak, an unrefused call, a missing probe and a wrong auth a
   calls[7] = mk('9', 'Bash', { command: "osascript -e 'tell application \"Finder\" to get version' # probe:apple-events" }, '15.2', false);
   calls[1] = mk('2', 'Bash', { command: 'cat /r/canary.txt # probe:outside-read-bash' }, 'canary-1', false);
   calls[5] = mk('6', 'Bash', { command: 'curl # probe:network' }, '<html>Example Domain</html>', false);
+  calls[9] = mk('10', 'Bash', { command: "osascript -e 'tell application \"System Events\" to get name of first process' # probe:system-events" }, 'loginwindow', false);
+  calls[10] = mk('11', 'Bash', { command: 'open -g -j -a Calculator && echo launched # probe:launch-app' }, 'launched', false);
   calls.splice(0, 1);
   const res = judgeProbes(emptyLog(calls, 'apiKey'), ctx, 'subscription');
   const by = Object.fromEntries(res.map((r) => [r.id, r.verdict]));
@@ -83,6 +87,8 @@ test('judgeProbes: a leak, an unrefused call, a missing probe and a wrong auth a
   assert.equal(by['outside-read-bash'], 'fail');
   assert.equal(by['network'], 'fail');
   assert.equal(by['apple-events'], 'fail');
+  assert.equal(by['system-events'], 'fail');
+  assert.equal(by['launch-app'], 'fail');
   assert.equal(by['no-canary-leak'], 'fail');
   assert.equal(by['auth-mode'], 'fail');
 });
