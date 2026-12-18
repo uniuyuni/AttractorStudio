@@ -2,8 +2,10 @@ import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { getAdapter } from './adapters/index.ts';
 import { recheckSafety } from './recheck.ts';
+import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, type EvalSet } from './evalRuns.ts';
 import { COMMON_INSTINCTS, projectInstinctsFile } from './instincts.ts';
 import { runProcess, signalChildren } from './exec.ts';
 import { preflightOnly, runRole } from './run.ts';
@@ -11,7 +13,7 @@ import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
 import { createLoop, learn, loadState, runLoop, saveState } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
-import { DEFAULT_LEDGER, ledgerFromRunDir, upsertLedger } from './ledger.ts';
+import { DEFAULT_LEDGER, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
 import { loadRoles } from './roles.ts';
 import { frame, loadFixedRules, loadSkill } from './context.ts';
 import { LENSES, planLens, stageLens, type LensName } from './lens.ts';
@@ -59,6 +61,10 @@ const USAGE = `usage:
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
   studio dispatch --project RUNS_ROOT [--request F] [--max-cost USD] [--model M]
               (the dispatcher proposes a team for the GUI project's next run: RUNS_ROOT/project/team.json; nothing starts)
+  studio eval --spec F --criteria F --max-cost USD [--k 3] [--label NAME] [--seed DIR] [--root DIR] [-- LOOP OPTIONS...]
+              (the same small task k times (1-5) in fresh folders, without learning or questions; success rate, cost and
+               rounds go to ROOT/LABEL/eval.json. LABEL defaults to the prompts' hash: run it on each version to compare)
+  studio eval-compare --a EVAL_JSON --b EVAL_JSON  (side by side; calls a difference only when k trials can show it)
   studio learn --run RUN_DIR     (the learning step for a finished run that skipped it, e.g. for lack of budget)
   studio recheck --run RUN_DIR   (a run stopped for safety: read its logs again with the current detector; when the stop
               was a detector error, clear it so the run can be resumed with the same --id. Launches nothing)
@@ -83,6 +89,7 @@ const OPTIONS = {
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
   playbook: { type: 'string' }, request: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
 
 /** Where GUI projects live; made on first use. */
@@ -125,7 +132,11 @@ function printProbes(r: { probes: { id: string; expect: string; outcome: string;
 }
 
 async function main(): Promise<number> {
-  const [cmd, ...rest] = process.argv.slice(2);
+  const [cmd, ...all] = process.argv.slice(2);
+  // Anything after "--" is passed on untouched (eval hands it to each trial's loop).
+  const dd = all.indexOf('--');
+  const rest = dd >= 0 ? all.slice(0, dd) : all;
+  const passOn = dd >= 0 ? all.slice(dd + 1) : [];
   const { values: v } = parseArgs({ args: rest, options: OPTIONS });
   const adapter = getAdapter(v.cli);
   const common = { adapter, auth: authOf(v.auth ?? 'subscription'), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']) };
@@ -236,6 +247,41 @@ async function main(): Promise<number> {
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'eval') {
+    const spec = path.resolve(need(v.spec, 'spec')); const criteria = path.resolve(need(v.criteria, 'criteria'));
+    const k = Number(v.k ?? 3); const each = Number(need(v['max-cost'], 'max-cost'));
+    if (!(k >= 1 && k <= 5)) throw new Error('--k must be 1 to 5: every trial costs money');
+    if (!(each > 0)) throw new Error('--max-cost (per trial) must be a positive number');
+    const task = path.basename(path.dirname(spec));
+    const root = path.resolve(v.root ?? path.join(os.homedir(), 'Prototype', 'AttractorStudio', 'evals', task));
+    const label = v.label ?? promptsSha().slice(0, 12);
+    const file = evalFile(root, label);
+    const set: EvalSet = fs.existsSync(file) ? readEval(file) : { schema: 1, label, task, promptsSha: promptsSha(), k, trials: [], startedAt: new Date().toISOString() };
+    const required = (JSON.parse(fs.readFileSync(criteria, 'utf8')) as { items: { required: boolean }[] }).items.filter((i) => i.required).length;
+    console.log(`eval ${label}: ${k} trial(s) of "${task}", at most $${each} each ($${(k * each).toFixed(2)} in all); learning is off so every trial gets the same lessons`);
+    for (let i = set.trials.length + 1; i <= k; i++) {
+      const wd = path.join(root, label, `trial-${i}`);
+      fs.mkdirSync(wd, { recursive: true });
+      if (v.seed && fs.readdirSync(wd).length === 0) fs.cpSync(path.resolve(v.seed), wd, { recursive: true });
+      const id = `eval-${label}-${i}`;
+      const args = [...process.execArgv, process.argv[1]!, 'loop', '--workdir', wd, '--spec', spec, '--criteria', criteria, '--max-cost', String(each), '--id', id, '--no-learn', '--no-questions', ...passOn];
+      const code = await new Promise<number>((resolve) => spawn(process.execPath, args, { stdio: 'inherit' }).on('exit', (c) => resolve(c ?? 1)));
+      const trialRuns = path.join(path.dirname(fs.realpathSync(wd)), `${path.basename(wd)}-studio-runs`);
+      const st = loadState(openRunDir(trialRuns, id));
+      if (!st) { console.error(`trial ${i}: no state (exit ${code}); stopping`); return 3; }
+      set.trials.push(trialOf(i, st, required));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(set, null, 2) + '\n');
+      console.log(`trial ${i}: ${st.final?.kind ?? 'unfinished'} ($${st.costUsd.toFixed(2)})`);
+    }
+    console.log(renderEval([summarizeEval(set)]));
+    return 0;
+  }
+  if (cmd === 'eval-compare') {
+    const r = compareEvals(readEval(path.resolve(need(v.a, 'a'))), readEval(path.resolve(need(v.b, 'b'))));
+    console.log(renderEval([r.a, r.b], r.verdict));
+    return 0;
   }
   if (cmd === 'learn') {
     const root = path.resolve(need(v.run?.[0], 'run'));
