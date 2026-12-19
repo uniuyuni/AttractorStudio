@@ -52,3 +52,16 @@ error: those are what the tool set may still need, to be added one at a time aft
 
 The history is removed so the fix cannot be read from git. The request names the area (loading and reloading a pane,
 the busy indicator, the Git lookups behind it) but not the problem.
+
+## Fixing the chosen findings, with the tests in the VM (2026-12-19)
+
+In the confinement only 194 of QuadFinder's 374 tests run: the others write straight into the system temp folder,
+which the confinement refuses (TMPDIR does not move it). The person chose to run the tests in the VM instead.
+
+1. Make the VM once (no model, no cost; downloads the Command Line Tools into the VM):
+   `scripts/vm-prepare.sh studio-swift trials/quadfinder/vm-prepare.sh` - it must end with `SELF-CHECK OK`.
+2. Give the project the VM: `QF_VM=studio-swift trials/quadfinder/prepare-a.sh` (changes nothing in the work folder;
+   it refreshes the project's settings).
+3. Restart `studio serve`, open the finished inspection run (quadfinder-a-4) and press 「修正を始める」 twice with a cap.
+   The fix run (`quadfinder-a-4-fix`) builds and runs the whole suite in a throwaway copy of the VM; the auditor gets
+   the inspected version as `.base/` and runs the suite on both.

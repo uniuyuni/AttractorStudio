@@ -67,7 +67,7 @@ const USAGE = `usage:
   studio lens --lens code-review|spec-review --workdir DIR --out DIR [--target F] [--context F]... [--step S]
               [--model M] [--auth A] [--budget USD] [--allow-read DIR]... [--require-cmd NAME]...
               (one confined review with a vendored procedure; DIR is a scratch copy, the lens only reports)
-  studio project-adopt --name NAME --request FILE [--expect KEY.json] [--toolkit T]... [--max-cost USD] [--root DIR] [--update]
+  studio project-adopt --name NAME --request FILE [--expect KEY.json] [--toolkit T]... [--max-cost USD] [--vm NAME [--vm-note TEXT]] [--root DIR] [--update]
       (an inspection project for the existing folder <root>/NAME; the folder is not changed; --update rewrites
        the request and answer key of one that exists, for its next run)
   studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
@@ -167,7 +167,7 @@ async function main(): Promise<number> {
     const p = adoptInspection(projectsRoot(v.root), {
       name: need(v.name, 'name'), request: fs.readFileSync(path.resolve(need(v.request, 'request')), 'utf8'),
       ...(v.expect ? { expect: JSON.parse(fs.readFileSync(path.resolve(v.expect), 'utf8')) } : {}),
-      options: { toolkits: common.toolkits, ...(v['max-cost'] ? { maxCostUsd: Number(v['max-cost']) } : {}) }, update: !!v.update,
+      options: { toolkits: common.toolkits, ...(v.vm !== undefined ? { vm: v.vm, vmNote: v['vm-note'] ?? '' } : {}), ...(v['max-cost'] ? { maxCostUsd: Number(v['max-cost']) } : {}) }, update: !!v.update,
     });
     console.log(`inspection project ${p.name}: work folder ${p.workdir} (not changed), records ${p.runsRoot}. Start it from the GUI (studio serve).`);
     return 0;

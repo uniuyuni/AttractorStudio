@@ -120,12 +120,17 @@ export function adoptInspection(root: string, input: AdoptInspection, now = new 
   const old = readProject(runsRoot);
   if (old && !input.update) throw new Error(`already a project: ${runsRoot}`);
   if (old && old.options.playbook !== 'inspect') throw new Error(`not an inspection project: ${runsRoot}`);
-  // Refreshing changes only what the next run is asked and scored with; runs already made keep their own copies.
+  // Refreshing changes only what the next run is asked, scored and set up with; runs already made keep their own copies.
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'request.md'), input.request.trim() + '\n');
   if (key) fs.writeFileSync(path.join(inputsDir(runsRoot), 'expect.json'), JSON.stringify(key, null, 2) + '\n');
   else fs.rmSync(path.join(inputsDir(runsRoot), 'expect.json'), { force: true });
-  if (old) return old;
+  if (old) {
+    // Options given now replace those of the same name; the rest stay as they were.
+    const updated: Project = { ...old, options: checkOptions({ ...old.options, ...input.options, playbook: 'inspect' }) };
+    fs.writeFileSync(projectFile(runsRoot), JSON.stringify(updated, null, 2) + '\n');
+    return updated;
+  }
   const p: Project = { schema: 1, name: input.name, createdAt: now, workdir, runsRoot, options: options! };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
   return p;

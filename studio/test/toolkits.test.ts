@@ -160,6 +160,9 @@ test('inspection project: adopts an existing folder without touching it; starts 
   assert.equal(fs.readFileSync(path.join(p.runsRoot, 'project', 'request.md'), 'utf8'), 'look wider\n');
   assert.match(fs.readFileSync(path.join(p.runsRoot, 'project', 'expect.json'), 'utf8'), /読み込み/);
   adoptInspection(root, { name: 'qa', request: 'look at loading', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['loading'] }] }, update: true });
+  adoptInspection(root, { name: 'qa', request: 'look at loading', options: { vm: 'studio-swift', vmNote: 'run tests here' }, update: true });
+  const saved = JSON.parse(fs.readFileSync(path.join(p.runsRoot, 'project.json'), 'utf8'));
+  assert.deepEqual([saved.options.vm, saved.options.vmNote, saved.options.toolkits, saved.options.maxCostUsd], ['studio-swift', 'run tests here', ['swift'], 8], 'an update sets what it names and keeps the rest');
   const brief = listProjects(root).find((x) => x.name === 'qa')!;
   assert.equal(brief.request, 'look at loading\n');
   const a = loopArgs(p, 'qa-1');

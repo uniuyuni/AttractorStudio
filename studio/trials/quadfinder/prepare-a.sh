@@ -72,5 +72,12 @@ echo "--- the fix the answer key is built from (for checking the key; the roles 
 git -C "$SRC" show --stat --format='%h %s' "$FIX" | head -20
 
 # 4. Register (or refresh) the inspection project for the GUI (studio serve). STUDIO_NODE: how to run node.
+#    QF_VM=studio-swift: the VM made by `scripts/vm-prepare.sh studio-swift trials/quadfinder/vm-prepare.sh`. A fix run
+#    (the GUI's "選んだ指摘を直す") then runs the project's whole test suite there: in the confinement about half of
+#    QuadFinder's tests cannot run, because they write straight into the system temp folder.
+VM_ARGS=()
+if [ -n "${QF_VM:-}" ]; then
+  VM_ARGS=(--vm "$QF_VM" --vm-note "Swift from the Command Line Tools (XCTest and Swift Testing work). Run the project's whole test suite here, not in the confinement: about half of QuadFinder's tests write into the system temp folder, which the confinement refuses. The first build takes several minutes, so use --bg: .studio-vm/vm sync, then .studio-vm/vm run --bg tests 'swift test --no-parallel; echo EXIT=\$?', then .studio-vm/vm log tests. All 374 tests pass on a normal Mac.")
+fi
 ${STUDIO_NODE:-pixi run --manifest-path "$STUDIO/../pixi.toml" node} "$STUDIO/src/cli.ts" project-adopt --root "$ROOT" --name quadfinder-a \
-  --request "$INPUTS/request.md" --expect "$INPUTS/expect.json" --toolkit swift --max-cost 8 --update
+  --request "$INPUTS/request.md" --expect "$INPUTS/expect.json" --toolkit swift --max-cost 8 ${VM_ARGS[@]+"${VM_ARGS[@]}"} --update
