@@ -240,7 +240,7 @@ export function runFiles(runRoot: string): string[] {
     const d = path.join(runRoot, sub);
     if (fs.existsSync(d)) for (const f of fs.readdirSync(d).sort()) if (/\.(md|json)$/.test(f)) out.push(`${sub}/${f}`);
   }
-  for (const f of ['spec-review.md', 'request.md', 'team.json']) if (fs.existsSync(path.join(runRoot, 'loop', f))) out.push(`loop/${f}`);
+  for (const f of ['INSPECTION.md', 'inspection.json', 'fix-request.md', 'spec-review.md', 'request.md', 'team.json']) if (fs.existsSync(path.join(runRoot, 'loop', f))) out.push(`loop/${f}`);
   return out;
 }
 

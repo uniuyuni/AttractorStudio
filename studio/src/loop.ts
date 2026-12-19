@@ -20,6 +20,7 @@ import { auditorPrompt, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } f
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
+import { checkAnswerKey, fixQuestions, fixRequest, parseFindings, parseVerdicts, renderFindings, renderInspection, scoreFindings, type InspectionScore } from './inspect.ts';
 import { applicable, applySignals, LEARN_ROLES, learnedSection, loadInstincts, MAX_NEW, parseLearnerOutput, saveInstincts, skillCandidates } from './instincts.ts';
 
 export interface RoleCall {
@@ -179,7 +180,7 @@ export function codeNotesSection(notes: string): string {
     'The audit above decides what is wrong; fix its findings first. Treat each note below as a lead: reproduce it yourself before you change anything, and leave alone whatever the specification does not ask for.\n\n' + clip(notes.trim());
 }
 
-const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix' | 'researcher') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
+const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix' | 'researcher' | 'inspector' | 'verifier') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
 
 /** The review procedure's headings for things to change; a review without them ("Looks good") needs no second pass. */
 export function reviewAsksForFixes(review: string): boolean {
@@ -271,7 +272,76 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     await runLens('lens-spec-review', wd, plan.prompt, LENS_BUDGET_USD.spec, { round: 0, attempt: 0 }, specReviewPath, s.lensRuns);
   }
 
-  for (let guard = 0; guard < 200; guard++) {
+  // The inspect playbook: inspector -> verifier -> (score) -> the person picks what to fix. Nothing in the work folder changes.
+  const inspect = async (): Promise<void> => {
+    const scope = fs.existsSync(requestPath(dir)) ? fs.readFileSync(requestPath(dir), 'utf8') : baseSpec;
+    ensureRepo(cfg.workdir);
+    if (!s.attempts.length) {
+      const base = commitAll(cfg.workdir, 'studio: before inspection');
+      s.attempts.push({ round: 1, attempt: 1, phase: 'start', baseCommit: base, buildCommit: null, snapshotDir: null, auditTries: 0, auditFile: null, auditProblems: [], reportFile: null, judgement: null, runs: [] });
+      save();
+    }
+    const a = cur();
+    const reports = path.join(loopDir(dir), 'reports');
+    /** One role in its own fresh copy of the project; a finished one is reused on a resume. null = stop. */
+    const one = async (role: 'inspect' | 'verify', file: string, prompt: string, rc: RoleConfig, cap: number): Promise<string | null> => {
+      if (fs.existsSync(file) && a.runs.some((r) => r.role === role)) return fs.readFileSync(file, 'utf8');
+      const over = outOfBudget();
+      if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
+      const wd = path.join(cfg.snapshotsRoot, dir.id, `r1-${role}-${Date.now()}`);
+      exportSnapshot(cfg.workdir, a.baseCommit!, wd);
+      const res = await deps.runRole({ role, workdir: wd, prompt, cfg: rc, budgetUsd: Math.min(cap, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+      if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
+      const run = summarize(role, a, res.record, res.recordPath, dir);
+      a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+      writeAtomic(file, res.reportText.trim() ? res.reportText : `(the ${role} run ended with "${run.endReason}" and left no report)\n`);
+      save();
+      deps.log(`  ${role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+      return unsafe(run) ? null : res.reportText;
+    };
+    const inspFile = path.join(reports, 'r1-a1-inspect.md');
+    // The inspector gets most of the cap; the verifier only has to redo what was found.
+    const report = await one('inspect', inspFile, framed('build', renderTemplate(loadPart('inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6);
+    if (report === null) return;
+    a.reportFile = rel(dir, inspFile);
+    const findings = parseFindings(report);
+    const problems: string[] = [];
+    if (!findings.length && !/^##\s*Findings\s*$/im.test(report)) problems.push('the inspector\'s report has no "## Findings" section');
+    let verdicts: ReturnType<typeof parseVerdicts>['verdicts'] = [];
+    if (findings.length) {
+      const text = await one('verify', path.join(reports, 'r1-a1-verify.md'), framed('audit', renderTemplate(loadPart('verifier'), { scope: scope.trim(), findings: renderFindings(findings) }), 'verify'), cfg.audit, remaining());
+      if (text === null) return;
+      const v = parseVerdicts(text, findings.map((f) => f.id));
+      verdicts = v.verdicts; problems.push(...v.problems);
+    }
+    const keyFile = path.join(loopDir(dir), 'expect.json');
+    let score: InspectionScore | null = null;
+    if (fs.existsSync(keyFile)) score = scoreFindings(findings, verdicts, checkAnswerKey(JSON.parse(fs.readFileSync(keyFile, 'utf8'))));
+    writeAtomic(path.join(loopDir(dir), 'inspection.json'), JSON.stringify({ findings, verdicts, score, problems }, null, 2) + '\n');
+    writeAtomic(path.join(loopDir(dir), 'INSPECTION.md'), renderInspection(findings, verdicts, score, problems));
+    a.phase = 'audited'; save();
+    // The person picks which confirmed findings to fix (question cards in the GUI); the choice becomes a quick fix's request.
+    const questions = fixQuestions(findings, verdicts);
+    let fix = '';
+    if (questions && cfg.askPerson !== false) {
+      const key = 'r1-a1-fix';
+      const ans = answersPath(dir, 0, 0, key);
+      if (!fs.existsSync(ans)) {
+        s.waiting = { kind: 'questions', round: 1, attempt: 1, questions, at: deps.now(), key };
+        save();
+        deps.log('WAITING: choose which confirmed findings to fix, then resume with the same --id');
+        return;
+      }
+      if (s.waiting) { delete s.waiting; save(); }
+      fix = fixRequest(findings, verdicts, fs.readFileSync(ans, 'utf8'));
+      if (fix) writeAtomic(path.join(loopDir(dir), 'fix-request.md'), fix);
+    }
+    const sc = score ? `; known problems found ${score.found.length}/${score.expected}` : '';
+    finish({ kind: 'done', reason: 'done', detail: `${findings.length} finding(s), ${verdicts.filter((v) => v.verdict === 'confirmed').length} confirmed, ${verdicts.filter((v) => v.verdict !== 'confirmed').length} not confirmed${sc}${fix ? '; the chosen ones are in loop/fix-request.md' : ''}` });
+  };
+  if (cfg.playbook === 'inspect' && !s.final) await inspect();
+
+  for (let guard = 0; cfg.playbook !== 'inspect' && guard < 200; guard++) {
     const step = nextStep(s);
     if (step.kind === 'finished') break;
 

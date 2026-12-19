@@ -43,7 +43,7 @@ function badge(status) {
   const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
   return h('span', { class: 'badge ' + cls }, k === 'aborted' ? `打ち切り（${REASON[r] || r}）` : STATUS[k] || k);
 }
-const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査' };
+const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び' };
 const roleName = (r) => ROLE[r] || r;
 
 function costBar(cost, cap) {
@@ -271,7 +271,7 @@ const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regressio
 function pipeline(s, activeRole, running) {
   if (!s) return null;
   const c = s.config || {};
-  const plan = c.singleBuilder || !c.coder ? ['build', 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
+  const plan = c.playbook === 'inspect' ? ['inspect', 'verify'] : c.singleBuilder || !c.coder ? ['build', 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
   const rows = [];
   const rounds = new Map();
   for (const r of s.lensRuns || []) { if (!rounds.has(0)) rounds.set(0, []); rounds.get(0).push(r); }
@@ -303,13 +303,13 @@ function pipeline(s, activeRole, running) {
 }
 
 /** The lead's questions as cards: pick an option (the lead's choice is preselected and marked) or write your own. */
-function questionsCard(name, id, qs) {
+function questionsCard(name, id, qs, inspect) {
   const msg = h('span', { class: 'small' });
   const picks = qs.map((q) => {
     const group = `q-${id}-${q.id}`;
     const radios = q.options.map((o, i) => h('label', { class: 'option' + (o.chosen ? ' recommended' : '') },
       h('input', { type: 'radio', name: group, value: String(i), ...(o.chosen ? { checked: true } : {}) }),
-      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag' }, '設計役の仮の選択') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
+      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag' }, inspect ? 'おすすめ' : '設計役の仮の選択') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
     const own = h('textarea', { class: 'short', placeholder: q.options.length ? '任意。選択肢にない答えや補足' : '答えを書いてください（空なら設計役の読み方で進みます）' });
     const card = h('div', { class: 'question' }, h('h3', {}, `${q.id}. ${q.text}`), q.detail ? h('p', { class: 'small muted' }, q.detail) : null, ...radios, own);
     return { q, card, own, group };
@@ -323,9 +323,30 @@ function questionsCard(name, id, qs) {
     try { await api('POST', '/api/answer', { project: name, id, answers }); msg.textContent = '答えを渡して再開しました'; render(); }
     catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   };
-  return h('div', { class: 'card ask' }, h('h2', {}, '設計役からの質問（答えると続きから再開します）'),
-    h('p', { class: 'small muted' }, '仕様の読み方に関わる点だけを聞いています。選んだ答えはこの先の全ての役に仕様の一部として渡ります。'),
-    ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, '答えて再開'), msg));
+  return h('div', { class: 'card ask' }, h('h2', {}, inspect ? '直す指摘を選んでください（答えると点検を終えます）' : '設計役からの質問（答えると続きから再開します）'),
+    h('p', { class: 'small muted' }, inspect ? '確認役が再現できた指摘だけを出しています。「直す」を選んだものが、次の小さな修正の依頼（loop/fix-request.md）になります。'
+      : '仕様の読み方に関わる点だけを聞いています。選んだ答えはこの先の全ての役に仕様の一部として渡ります。'),
+    ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, inspect ? '選んで点検を終える' : '答えて再開'), msg));
+}
+
+/** The inspect playbook's result: each finding with the verifier's verdict, and the score against the answer key if one was given. */
+function inspectionCard(ins) {
+  const V = { confirmed: ['再現した', 'ok'], 'not-reproduced': ['再現しなかった', 'muted'], 'not-a-problem': ['問題ではない', 'muted'] };
+  const sc = ins.score;
+  const rows = ins.findings.map((f) => {
+    const v = ins.verdicts.find((x) => x.id === f.id);
+    const [label, cls] = v ? V[v.verdict] : ['未確認', 'warn'];
+    return h('tr', {}, h('td', {}, h('b', {}, f.id), ' ', f.title), h('td', {}, v && v.severity && v.severity !== 'unknown' ? v.severity : f.severity), h('td', { class: 'small' }, f.where),
+      h('td', { class: 'verdict v-' + (v ? v.verdict : 'none') }, label), h('td', { class: 'small muted' }, v ? v.note : ''));
+  });
+  return h('div', { class: 'card' }, h('h2', {}, '点検の結果'),
+    sc ? h('div', { class: 'row' },
+      h('div', { class: 'stat' }, h('b', {}, `${sc.found.length}/${sc.expected}`), h('span', { class: 'small muted' }, '既知の問題を発見')),
+      h('div', { class: 'stat' }, h('b', {}, String(sc.confirmed)), h('span', { class: 'small muted' }, '再現した指摘')),
+      h('div', { class: 'stat' + (sc.falseAlarms ? ' bad' : '') }, h('b', {}, String(sc.falseAlarms)), h('span', { class: 'small muted' }, '誤った指摘')),
+      sc.missed.length ? h('span', { class: 'small muted' }, `見逃し: ${sc.missed.join(', ')}`) : null) : null,
+    ins.findings.length ? h('table', {}, h('tr', {}, h('th', {}, '指摘'), h('th', {}, '重さ'), h('th', {}, '場所'), h('th', {}, '確認役'), h('th', {}, 'メモ')), rows) : h('p', {}, '点検役は問題を見つけませんでした。'),
+    ins.problems.length ? h('p', { class: 'small warn' }, ins.problems.join(' / ')) : null);
 }
 
 async function runView(name, id) {
@@ -333,6 +354,8 @@ async function runView(name, id) {
   const live = await api('GET', `/api/activity?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null);
   const cv = ((await api('GET', `/api/council?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null)) || { councils: [] }).councils;
   const liveCouncil = cv.find((c) => c.live);
+  const ins = d.files.includes('loop/inspection.json')
+    ? await api('GET', `/api/file?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&path=${encodeURIComponent('loop/inspection.json')}`).then((r) => JSON.parse(r.text)).catch(() => null) : null;
   const s = d.state; const b = d.brief;
   const msg = h('span', { class: 'small' });
   const act = async (what, label) => {
@@ -379,7 +402,7 @@ async function runView(name, id) {
     catch (err) { viewer.replaceChildren(h('p', { class: 'err' }, err.message)); }
   } }, f)));
 
-  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions) : null, pipeline(s, b.activeRole, b.status === 'running'), liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
+  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, s?.config?.playbook === 'inspect') : null, pipeline(s, b.activeRole, b.status === 'running'), ins ? inspectionCard(ins) : null, liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       (s?.learned ?? []).length ? h('div', {}, h('h3', {}, 'この実行に渡した学び'), h('ul', {}, s.learned.map((i) => h('li', { class: 'small' }, `${i.id}（確信度 ${i.confidence}）${i.when} → ${i.do}`)))) : null,

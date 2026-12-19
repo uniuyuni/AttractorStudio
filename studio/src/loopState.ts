@@ -44,7 +44,7 @@ export interface LoopConfig {
 export interface PlaybookSwitch { round: number; attempt: number; from: string; to: string; reason: string; at: string }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn';
+export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify';
 
 export interface RunSummary {
   role: RoleName;

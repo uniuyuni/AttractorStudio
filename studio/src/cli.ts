@@ -17,6 +17,10 @@ import { DEFAULT_LEDGER, ledgerFromRunDir, promptsSha, upsertLedger } from './le
 import { loadRoles } from './roles.ts';
 import { frame, loadFixedRules, loadSkill } from './context.ts';
 import { LENSES, planLens, stageLens, type LensName } from './lens.ts';
+import { checkAnswerKey } from './inspect.ts';
+import { fileURLToPath } from 'node:url';
+
+const TRIALS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'trials');
 import { applyAccepted, checkPolicyEdits, decide, MAX_CHANGES, parseProposal, parseReview, POLICY_FILES, prepareImproveDir, stageForReview, writeResult } from './improve.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
@@ -47,6 +51,10 @@ const USAGE = `usage:
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
+              --playbook inspect --request F [--expect KEY.json]  (an inspector reads and runs a copy and reports findings with
+              evidence, a verifier reproduces each in another copy, the person picks what to fix; nothing in DIR changes.
+              --spec and --criteria are optional here. KEY.json lists known problems {schema:1, items:[{id, summary,
+              files:[...], keywords:[...]}]}: kept in the run folder, never shown to a role, used to count found / missed)
               (an existing --id resumes that run; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
@@ -88,7 +96,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, request: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
 
@@ -214,7 +222,10 @@ async function main(): Promise<number> {
       };
       createLoop({
         context,
-        dir, specFile: path.resolve(need(v.spec, 'spec')), criteriaFile: path.resolve(need(v.criteria, 'criteria')), now: new Date().toISOString(),
+        dir, now: new Date().toISOString(),
+        // An inspection has no specification of its own: the request says what to look at.
+        specFile: path.resolve(pb.id === 'inspect' && !v.spec ? path.join(TRIALS_DIR, 'inspect', 'spec.md') : need(v.spec, 'spec')),
+        criteriaFile: path.resolve(pb.id === 'inspect' && !v.criteria ? path.join(TRIALS_DIR, 'inspect', 'criteria.json') : need(v.criteria, 'criteria')),
         ...(v.request ? { requestFile: path.resolve(v.request) } : {}), ...(v.team ? { teamFile: path.resolve(v.team) } : {}),
         config: {
           workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
@@ -234,6 +245,11 @@ async function main(): Promise<number> {
           ...(v.vm ? { vm: { golden: v.vm, ...(v['vm-note'] ? { note: v['vm-note'] } : {}) } } : {}),
         },
       });
+    }
+    // The answer key of an inspection stays in the run folder, where no role can read it.
+    if (v.expect) {
+      const key = checkAnswerKey(JSON.parse(fs.readFileSync(path.resolve(v.expect), 'utf8')));
+      fs.writeFileSync(path.join(dir.root, 'loop', 'expect.json'), JSON.stringify(key, null, 2) + '\n');
     }
     // A stop request (the GUI's stop button, Ctrl-C) takes the running CLI down too; the saved state lets the same --id resume.
     for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {

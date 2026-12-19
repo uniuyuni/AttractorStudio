@@ -124,3 +124,6 @@ details.raw { margin-top: 14px; } details.raw summary { cursor: pointer; color: 
 .pipe.failed { border-color: var(--bad); color: var(--bad); }
 details.card > summary { cursor: pointer; font-weight: 600; }
 details.card > .card { border: none; padding: 0; margin: 8px 0 0; }
+.stat { display: flex; flex-direction: column; padding: 6px 14px; border: 1px solid var(--line); border-radius: 10px; min-width: 110px; }
+.stat b { font-size: 20px; font-variant-numeric: tabular-nums; } .stat.bad b { color: var(--bad); }
+td.verdict { font-weight: 600; white-space: nowrap; } td.v-confirmed { color: var(--ok); } td.v-not-reproduced, td.v-not-a-problem { color: var(--muted); text-decoration: line-through; } td.v-none { color: var(--warn); }

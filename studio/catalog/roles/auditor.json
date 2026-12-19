@@ -3,10 +3,11 @@
   "id": "auditor",
   "name": "監査役",
   "status": "active",
-  "purpose": "合格基準を1項目ずつ実行で確かめ、変異テストを行う。",
+  "purpose": "合格基準を1項目ずつ実行で確かめ、変異テストを行う。点検では、指摘を1件ずつ再現して確かめる。",
   "sees": "audit",
   "prompts": [
-    "auditor.md"
+    "auditor.md",
+    "verifier.md"
   ],
   "output": "audit.json（項目ごとの判定と証拠、指摘、変異）",
   "permissions": {
@@ -17,6 +18,7 @@
   "done": "audit.json が形式チェックを通る",
   "model": "audit",
   "runsAs": [
-    "audit"
+    "audit",
+    "verify"
   ]
 }
