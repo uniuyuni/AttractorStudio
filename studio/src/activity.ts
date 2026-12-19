@@ -126,6 +126,7 @@ function describeTool(name: string, input: Record<string, any>, workdir: string 
 export function parseActivity(text: string, workdir: string | null, max = 40): ActivityItem[] {
   const items: ActivityItem[] = [];
   const byId = new Map<string, ActivityItem>();
+  const cmdById = new Map<string, string>();
   for (const raw of text.split('\n')) {
     if (!raw.trim()) continue;
     let e: any;
@@ -139,7 +140,7 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
         }
         else if (c.type === 'tool_use') {
           const it: ActivityItem = { ...describeTool(String(c.name), c.input ?? {}, workdir), sub };
-          if (c.id) byId.set(String(c.id), it);
+          if (c.id) { byId.set(String(c.id), it); if (c.name === 'Bash') cmdById.set(String(c.id), String(c.input?.command ?? '')); }
           items.push(it);
         }
       }
@@ -157,9 +158,14 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
           continue;
         }
         if (c.is_error) {
-          const refused = REFUSED.test(body);
+          // A search that found nothing (grep exits 1) answered its question: not a stumble.
+          if (from && NOTHING_FOUND(cmdById.get(String(c.tool_use_id ?? '')) ?? '', body)) { from.target = '見つからず'; continue; }
+          const unapproved = UNAPPROVED.test(body);
+          const refused = unapproved || REFUSED.test(body);
           const lastLine = body.trim().split('\n').filter((l: string) => l.trim() && !/^exit code \d+$/i.test(l.trim())).pop() ?? '';
-          items.push({ kind: 'error', text: cut(oneLine(body), 200), sub, group: 'trouble', refused, target: refused ? 'フォルダ外は拒否（想定どおり）' : cut(oneLine(lastLine), 40) });
+          const tried = from ? cut(oneLine(from.target ?? from.text), 30) : '';
+          const target = unapproved ? '承認が要る形のため実行されず（害なし）' : refused ? 'フォルダ外は拒否（想定どおり）' : `${tried ? tried + ' → ' : ''}${cut(oneLine(lastLine), 40)}`;
+          items.push({ kind: 'error', text: cut(oneLine(body), 200), sub, group: 'trouble', refused, target });
         }
       }
     } else if (e.type === 'result') {
@@ -189,6 +195,15 @@ export function testTally(out: string): { text: string; failed: boolean } | null
 
 /** The sandbox said no: expected for anything outside the work folder, so shown apart from real failures. */
 const REFUSED = /operation not permitted|permission denied|denied by|not allowed|sandbox/i;
+/** The CLI turned a command down before running it (it would need a person's approval): nothing ran. */
+const UNAPPROVED = /requires approval|need(?:s)? approval|haven't granted|was not approved|permission for this tool use was denied/i;
+/** grep/rg finding nothing exits 1 with no error text; that is an answer, not a failure. */
+function NOTHING_FOUND(cmd: string, body: string): boolean {
+  if (!/\b(grep|egrep|fgrep|rg)\b/.test(cmd)) return false;
+  const lines = body.trim().split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.some((l) => /^exit code 1$/i.test(l))) return false;
+  return !lines.some((l) => /error|fatal|failed|no such file|not found|cannot|invalid|usage:/i.test(l));
+}
 
 /** After this many steps without a new `いま:` line, the old one is not shown as current. */
 const STALE_INTENT = 25;

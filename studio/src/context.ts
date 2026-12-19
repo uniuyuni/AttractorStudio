@@ -48,6 +48,7 @@ export const ENVIRONMENT_NOTE =
   'A tool that tries to reach the network can stall instead of failing. If a command such as `npm test` hangs, run the underlying command directly (for example `node --test ...`) and say in your report which command you ran. ' +
   'Change files with the file editing tools, not `sed -i`, and avoid `rm`: the CLI can refuse such commands here (it did in earlier runs), and the retry costs a turn. A command with `sleep` in it can be refused too; run the next check instead of waiting. ' +
   'Keep command output short (filter it, or pipe it through `tail`/`head`): a very long output is saved outside the current directory and has to be read back from there. ' +
+  'Run one short command per call: long chains joined with `;` or `&&`, loops that wait and check again, and paths computed inside a command (such as `$(...)` or variables) can be refused as needing approval, and then nothing runs. ' +
   'Use only the tools the project rules name (or the virtual machine, when one is given). Do not rely on what merely happens to be installed on this computer, such as the system `python3` and its packages: what works here by chance may not work for the person.';
 
 /** The person watches each role live in the GUI; these lines are what makes that screen readable (src/activity.ts reads them). */

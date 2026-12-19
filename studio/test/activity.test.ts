@@ -103,3 +103,22 @@ test('intent: the role\'s own "いま:" line leads; it goes stale when the role 
   sm = summarizeActivity(parseActivity(long, '/w/p', 100));
   assert.equal(sm.intent, null);
 });
+
+test('activity: grep finding nothing is an answer, an unapproved command is harmless, and a stumble says what was tried', () => {
+  const call = (id: string, command: string) => line({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+  const res = (id: string, content: string) => line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content }] } });
+  const log = [
+    call('a', ".studio-vm/vm run 'grep -c FIXMARK Sources/QuadFinder/GitMenu.swift'"),
+    res('a', 'Exit code 1\n/Users/admin/work/Sources/QuadFinder/GitMenu.swift:0'),
+    call('b', 'for i in 1 2 3; do .studio-vm/vm log tests; done'),
+    res('b', 'This command requires approval'),
+    call('c', 'swift build'),
+    res('c', 'Exit code 1\nerror: no such module Foo'),
+  ].join('\n');
+  const items = parseActivity(log, '/w');
+  assert.deepEqual(items.map((i) => i.kind), ['vm', 'vm', 'error', 'run', 'error']);
+  assert.equal(items[0]!.target, '見つからず');
+  assert.equal(items[2]!.refused, true);
+  assert.match(items[2]!.target!, /承認が要る形/);
+  assert.match(items[4]!.target!, /→ error: no such module Foo/);
+});
