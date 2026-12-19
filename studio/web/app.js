@@ -163,12 +163,19 @@ async function projectView(name) {
         prop.warnings.length ? h('p', { class: 'small' }, '注意: ' + prop.warnings.join(' / ')) : null,
         prop.problems.length ? h('p', { class: 'err' }, 'この提案は使えません: ' + prop.problems.join(' / ')) : null);
     }
-    teamBox = h('div', { class: 'card' }, h('h2', {}, '今回の進め方'),
+    const inspect = o.playbook === 'inspect';
+    teamBox = inspect ? null : h('div', { class: 'card' }, h('h2', {}, '今回の進め方'),
       h('p', { class: 'small muted' }, '振り分け役（AI）が、仕様、今回の依頼、作業フォルダの中身、これまでの実行を読んで、進め方の型、役ごとのモデル、レビューの有無、巡数を提案します。提案を読んでから、下の「新しい実行」で使うかを選べます。押すと確認に変わり、もう一度押すと依頼します。'),
       h('label', {}, '今回の依頼'), request,
       h('div', { class: 'row' }, ask, dmsg), proposalView);
 
-    startBox = h('div', { class: 'card' }, h('h2', {}, '新しい実行'),
+    startBox = inspect ? h('div', { class: 'card' }, h('h2', {}, '新しい点検'),
+      h('p', { class: 'small muted' }, `作業フォルダ ${p.workdir} を点検します。作業フォルダは変えず、役は写しの上で読み、ビルドし、テストします。点検役が指摘を書き、確認役が1つずつ再現し、最後に直す指摘を選ぶカードが出ます。API 利用分で課金されます。押すと確認に変わり、もう一度押すと始まります。`),
+      h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go, msg),
+      running ? h('p', { class: 'small' }, '実行中の回があるため、終わるか停止するまで開始できません。') : null,
+      h('h3', {}, '点検する範囲'), h('pre', {}, p.request || '(なし)'),
+      h('h3', {}, '設定'), optionsTable(o))
+    : h('div', { class: 'card' }, h('h2', {}, '新しい実行'),
       h('p', { class: 'small muted' }, `作業フォルダ ${p.workdir} で作らせます（作業フォルダに前の成果があれば、その続きから作ります）。API 利用分で課金されます。押すと確認に変わり、もう一度押すと始まります。`),
       h('label', { class: 'check' }, useTeam, usable ? '振り分け役の提案で始める（外すと、下の設定で新規構築として始めます）' : '振り分け役の提案はまだありません（下の設定で新規構築として始めます）'),
       h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go, msg),
@@ -182,7 +189,11 @@ async function projectView(name) {
 }
 
 function optionsTable(o) {
-  const rows = [
+  const rows = o.playbook === 'inspect' ? [
+    ['進め方の型', '点検（作業フォルダは変えない）'], ['点検役のモデル', o.buildModel || '既定'], ['確認役のモデル', o.auditModel || '既定'],
+    ['道具の組', (o.toolkits || []).join(', ') || 'なし（いちばん強い閉じ込め）'],
+    ['読み取り専用フォルダ', o.allowRead.join(', ') || 'なし'], ['必須コマンド', o.requireCmds.join(', ') || 'なし'],
+  ] : [
     ['作り方', o.singleBuilder ? '1人で作る' : '設計 → コーディング → 独立レビュー → 修正'],
     ['設計（作る役）のモデル', o.buildModel || '既定'], ['コーディングのモデル', o.singleBuilder ? '-' : o.coderModel || '既定'], ['監査のモデル', o.auditModel || '既定'],
     ['評議会', o.council === false ? '開かない' : '行き詰まったら開く'], ['仕様レビュー', o.specReview ? 'あり' : 'なし'], ['監査後のコードレビュー', o.codeReview ? 'あり' : 'なし'],

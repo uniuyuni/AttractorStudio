@@ -19,10 +19,15 @@ INPUTS="$ROOT/quadfinder-a-inputs"
 for c in "$BASE" "$FIX"; do
   git -C "$SRC" cat-file -e "$c^{commit}" 2>/dev/null || { echo "commit $c is not in $SRC" >&2; exit 1; }
 done
-for d in "$DEST" "$INPUTS"; do
-  [ ! -e "$d" ] || { echo "$d already exists; move it away first (nothing was changed)" >&2; exit 1; }
-done
+STUDIO="$(cd "$(dirname "$0")/../.." && pwd)"
 
+# Already prepared by an earlier run of this script: only register it with the GUI (below).
+if [ -e "$DEST" ]; then
+  git -C "$DEST" log -1 --format=%s 2>/dev/null | grep -q "^QuadFinder at $BASE " && [ -f "$INPUTS/expect.json" ] && [ -f "$INPUTS/request.md" ] ||
+    { echo "$DEST exists but was not made by this script; move it away first (nothing was changed)" >&2; exit 1; }
+  echo "already prepared: $DEST"
+else
+[ ! -e "$INPUTS" ] || { echo "$INPUTS already exists; move it away first (nothing was changed)" >&2; exit 1; }
 mkdir -p "$DEST" "$INPUTS"
 git -C "$SRC" archive "$BASE" | tar -x -C "$DEST"
 git -C "$DEST" init -q
@@ -48,9 +53,19 @@ QuadFinder is a four-pane file manager for macOS. Inspect how a pane loads and r
 it shows that it is busy, including the Git status lookups that run behind it. Look for real problems a user would
 meet. Read the code and run the existing tests; change nothing.
 EOF
+fi
 
 echo "work folder: $DEST ($(git -C "$DEST" ls-files | wc -l | tr -d ' ') files, one commit)"
 echo "answer key:  $INPUTS/expect.json"
 echo "request:     $INPUTS/request.md"
 echo "--- the fix the answer key is built from (for checking the key; the roles never see this):"
 git -C "$SRC" show --stat --format='%h %s' "$FIX" | head -20
+
+# Register it as an inspection project, so it can be started from the GUI (studio serve) with a cost cap.
+if [ -f "$ROOT/quadfinder-a-studio-runs/project.json" ]; then
+  echo "already registered with the GUI"
+else
+  # STUDIO_NODE: how to run node (default: through the repository's pixi environment).
+  ${STUDIO_NODE:-pixi run --manifest-path "$STUDIO/../pixi.toml" node} "$STUDIO/src/cli.ts" project-adopt --root "$ROOT" --name quadfinder-a \
+    --request "$INPUTS/request.md" --expect "$INPUTS/expect.json" --toolkit swift --max-cost 8
+fi

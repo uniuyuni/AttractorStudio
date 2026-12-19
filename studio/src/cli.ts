@@ -1,4 +1,5 @@
 import { describeToolkits, toolkitNames } from './toolkits.ts';
+import { adoptInspection } from './projects.ts';
 import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -64,6 +65,8 @@ const USAGE = `usage:
   studio lens --lens code-review|spec-review --workdir DIR --out DIR [--target F] [--context F]... [--step S]
               [--model M] [--auth A] [--budget USD] [--allow-read DIR]... [--require-cmd NAME]...
               (one confined review with a vendored procedure; DIR is a scratch copy, the lens only reports)
+  studio project-adopt --name NAME --request FILE [--expect KEY.json] [--toolkit T]... [--max-cost USD] [--root DIR]
+      (an inspection project for the existing folder <root>/NAME; the folder is not changed)
   studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
               (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype/AttractorStudio/projects)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
@@ -156,6 +159,15 @@ async function main(): Promise<number> {
     const { url } = await serve({ root: projectsRoot(v.root), port: Number(v.port ?? 8787) });
     console.log(`AttractorStudio GUI: ${url}  (this machine only; stop with Ctrl-C, runs keep going)`);
     return new Promise<number>(() => { /* serve until stopped */ });
+  }
+  if (cmd === 'project-adopt') {
+    const p = adoptInspection(projectsRoot(v.root), {
+      name: need(v.name, 'name'), request: fs.readFileSync(path.resolve(need(v.request, 'request')), 'utf8'),
+      ...(v.expect ? { expect: JSON.parse(fs.readFileSync(path.resolve(v.expect), 'utf8')) } : {}),
+      options: { toolkits: common.toolkits, ...(v['max-cost'] ? { maxCostUsd: Number(v['max-cost']) } : {}) },
+    });
+    console.log(`inspection project ${p.name}: work folder ${p.workdir} (not changed), records ${p.runsRoot}. Start it from the GUI (studio serve).`);
+    return 0;
   }
   if (cmd === 'project-new') {
     const from = path.resolve(need(v.from, 'from'));

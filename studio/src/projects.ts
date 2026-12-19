@@ -5,6 +5,7 @@
  * Everything here is plain file I/O; starting processes lives in serve.ts.
  */
 import { TOOLKITS } from './toolkits.ts';
+import { checkAnswerKey, type AnswerKey } from './inspect.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseCriteria, type Criteria } from './criteria.ts';
@@ -31,6 +32,8 @@ export interface ProjectOptions {
   requireCmds: string[];
   /** Tool sets (passed as --toolkit): the few system spots and registry hosts a build tool needs. */
   toolkits: string[];
+  /** 'inspect': look at an existing work folder and change nothing (project/request.md, optional project/expect.json). */
+  playbook?: 'inspect';
   /** Prepared macOS VM for GUI checks (scripts/vm-prepare.sh); empty = none. */
   vm: string;
   /** What the VM holds, told to the roles (e.g. which Python and packages). */
@@ -65,6 +68,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (!Array.isArray(d.allowRead) || !d.allowRead.every((p) => typeof p === 'string' && path.isAbsolute(p))) errs.push('read-only folders must be absolute paths');
   if (!Array.isArray(d.requireCmds) || !d.requireCmds.every((c) => typeof c === 'string' && CMD_RE.test(c))) errs.push('required commands must be bare command names');
   if (!Array.isArray(d.toolkits) || !d.toolkits.every((t) => typeof t === 'string' && t in TOOLKITS)) errs.push(`tool sets must be among: ${Object.keys(TOOLKITS).join(', ')}`);
+  if (d.playbook !== undefined && d.playbook !== 'inspect') errs.push('the playbook option may only be inspect');
   if (typeof d.vm !== 'string' || !/^[A-Za-z0-9._-]{0,64}$/.test(d.vm)) errs.push('the VM name may use letters, digits, dot, dash and underscore');
   if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('the VM note must be text up to 1000 characters');
   if (errs.length) throw new Error(errs.join('; '));
@@ -90,6 +94,33 @@ export function createProject(root: string, input: NewProject, now = new Date().
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'spec.md'), input.spec.endsWith('\n') ? input.spec : input.spec + '\n');
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'criteria.json'), JSON.stringify(criteria, null, 2) + '\n');
   if (input.rules?.trim()) fs.writeFileSync(path.join(inputsDir(runsRoot), 'rules.md'), input.rules.trim() + '\n');
+  const p: Project = { schema: 1, name: input.name, createdAt: now, workdir, runsRoot, options: options! };
+  fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
+  return p;
+}
+
+export interface AdoptInspection { name: string; request: string; expect?: unknown; options?: Partial<ProjectOptions> }
+
+/**
+ * An inspection project for a work folder that already exists at <root>/<name> (made by a preparation script, such as
+ * trials/quadfinder/prepare-a.sh). The folder is not touched; only the records folder beside it is created.
+ */
+export function adoptInspection(root: string, input: AdoptInspection, now = new Date().toISOString()): Project {
+  const errs: string[] = [];
+  if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) errs.push('name: lower-case letters, digits and hyphens, up to 40');
+  if (typeof input.request !== 'string' || !input.request.trim()) errs.push('the request (what to inspect) is empty');
+  let key: AnswerKey | null = null;
+  if (input.expect !== undefined) try { key = checkAnswerKey(input.expect); } catch (e) { errs.push((e as Error).message); }
+  let options: ProjectOptions | null = null;
+  try { options = checkOptions({ ...input.options, playbook: 'inspect' }); } catch (e) { errs.push((e as Error).message); }
+  if (errs.length) throw new Error(errs.join('; '));
+  const workdir = path.join(fs.realpathSync(root), input.name);
+  if (!fs.existsSync(workdir) || !fs.statSync(workdir).isDirectory()) throw new Error(`no work folder to inspect: ${workdir}`);
+  const runsRoot = defaultRunsRoot(workdir);
+  if (fs.existsSync(projectFile(runsRoot))) throw new Error(`already a project: ${runsRoot}`);
+  fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
+  fs.writeFileSync(path.join(inputsDir(runsRoot), 'request.md'), input.request.trim() + '\n');
+  if (key) fs.writeFileSync(path.join(inputsDir(runsRoot), 'expect.json'), JSON.stringify(key, null, 2) + '\n');
   const p: Project = { schema: 1, name: input.name, createdAt: now, workdir, runsRoot, options: options! };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
   return p;
@@ -161,7 +192,7 @@ export function runBrief(runRoot: string): RunBrief {
   };
 }
 
-export interface ProjectBrief { name: string; runsRoot: string; workdir: string; managed: boolean; project: Project | null; runs: RunBrief[] }
+export interface ProjectBrief { name: string; runsRoot: string; workdir: string; managed: boolean; project: Project | null; runs: RunBrief[]; request?: string }
 
 /** Every records folder directly under `root`, newest run first inside each. */
 export function listProjects(root: string): ProjectBrief[] {
@@ -177,7 +208,9 @@ export function listProjects(root: string): ProjectBrief[] {
       : [];
     runs.sort((a, b) => b.lastActivity - a.lastActivity);
     const project = readProject(runsRoot);
-    out.push({ name, runsRoot, workdir: project?.workdir ?? path.join(root, name), managed: !!project, project, runs });
+    const req = path.join(inputsDir(runsRoot), 'request.md');
+    const request = project?.options.playbook === 'inspect' && fs.existsSync(req) ? fs.readFileSync(req, 'utf8') : undefined;
+    out.push({ name, runsRoot, workdir: project?.workdir ?? path.join(root, name), managed: !!project, project, runs, ...(request !== undefined ? { request } : {}) });
   }
   return out.sort((a, b) => (b.runs[0]?.lastActivity ?? 0) - (a.runs[0]?.lastActivity ?? 0));
 }
@@ -192,8 +225,24 @@ export function nextRunId(p: Project): string {
 /** A dispatcher's team chosen for this run: it replaces the project's options for the run (not the toolchain or the VM). */
 export interface TeamChoice { team: Team; teamFile: string; requestFile: string | null }
 
+/** An inspection: the request and the answer key live in the records folder, where no role can read them. */
+function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
+  const o = p.options;
+  const a = ['loop', '--playbook', 'inspect', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, '--auth', 'apiKey',
+    '--request', path.join(inputsDir(p.runsRoot), 'request.md'), '--max-cost', String(maxCostUsd ?? o.maxCostUsd)];
+  const key = path.join(inputsDir(p.runsRoot), 'expect.json');
+  if (fs.existsSync(key)) a.push('--expect', key);
+  if (o.buildModel) a.push('--build-model', o.buildModel);
+  if (o.auditModel) a.push('--audit-model', o.auditModel);
+  for (const d of o.allowRead) a.push('--allow-read', d);
+  for (const c of o.requireCmds) a.push('--require-cmd', c);
+  for (const t of o.toolkits ?? []) a.push('--toolkit', t);
+  return a;
+}
+
 /** Arguments for `studio loop` (no shell is involved; each value is one argument). */
 export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?: TeamChoice): string[] {
+  if (p.options.playbook === 'inspect') return inspectArgs(p, runId, maxCostUsd);
   const t = choice?.team;
   const o: ProjectOptions = t
     ? { ...p.options, buildModel: t.models.build, coderModel: t.models.coder, auditModel: t.models.audit, singleBuilder: false, specReview: t.specReview, codeReview: t.codeReview, council: t.council, maxRounds: t.maxRounds }

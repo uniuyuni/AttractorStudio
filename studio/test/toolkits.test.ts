@@ -137,3 +137,24 @@ test('preflight: a model that will not try the unsandboxed retry is settled from
   settingsOf({ sandbox: { enabled: true, allowUnsandboxedCommands: true }, permissions: { deny: [] } });
   assert.equal(settledBySettings(skipped, cfg, 'claude').ok, false);
 });
+
+test('inspection project: adopts an existing folder without touching it; starts as an inspection with the key outside the folder', async () => {
+  const { adoptInspection, listProjects, loopArgs } = await import('../src/projects.ts');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-adopt-')));
+  assert.throws(() => adoptInspection(root, { name: 'qa', request: 'look' }), /no work folder/);
+  fs.mkdirSync(path.join(root, 'qa'));
+  fs.writeFileSync(path.join(root, 'qa', 'main.swift'), 'x');
+  assert.throws(() => adoptInspection(root, { name: 'qa', request: ' ' }), /request/);
+  assert.throws(() => adoptInspection(root, { name: 'qa', request: 'look', expect: { schema: 1, items: [] } }), /answer key/);
+  const p = adoptInspection(root, { name: 'qa', request: 'look at loading', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['loading'] }] }, options: { toolkits: ['swift'], maxCostUsd: 8 } });
+  assert.deepEqual(fs.readdirSync(path.join(root, 'qa')), ['main.swift']);
+  assert.throws(() => adoptInspection(root, { name: 'qa', request: 'again' }), /already a project/);
+  const brief = listProjects(root).find((x) => x.name === 'qa')!;
+  assert.equal(brief.request, 'look at loading\n');
+  const a = loopArgs(p, 'qa-1');
+  const at = (flag: string) => a[a.indexOf(flag) + 1];
+  assert.equal(at('--playbook'), 'inspect');
+  assert.equal(at('--toolkit'), 'swift');
+  assert.equal(at('--max-cost'), '8');
+  assert.ok(!at('--expect')!.startsWith(p.workdir + path.sep) && !a.includes('--spec'));
+});

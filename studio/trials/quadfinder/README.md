@@ -42,7 +42,8 @@ error: those are what the tool set may still need, to be added one at a time aft
 
 ## Trial A, step by step
 
-    trials/quadfinder/prepare-a.sh        # work folder at 78b2eb8 without later history, answer key and request beside it
+    trials/quadfinder/prepare-a.sh        # work folder at 78b2eb8 without later history, answer key and request beside it;
+                                          # also registers it as an inspection project: start it from the GUI with a cap
     nohup pixi run --manifest-path ../pixi.toml node src/cli.ts loop --playbook inspect \
       --workdir ~/Prototype/AttractorStudio/projects/quadfinder-a \
       --request ~/Prototype/AttractorStudio/projects/quadfinder-a-inputs/request.md \
