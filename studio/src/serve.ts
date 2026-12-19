@@ -298,6 +298,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const p = readProject(path.dirname(path.dirname(runRoot)));
       return { steps: p ? nextSteps(runRoot, p) : [], playbooks: p ? startable(loadCatalog(), p).map((b) => ({ id: b.id, name: b.name, summary: b.summary, needsRequest: !!b.settings.needsRequest })) : [] };
     },
+    'GET /api/playbooks': (q) => {
+      const p = readProject(runsRootOf(q.get('project')));
+      return { playbooks: p ? startable(loadCatalog(), p).map((b) => ({ id: b.id, name: b.name, summary: b.summary, needsRequest: !!b.settings.needsRequest, draft: b.settings.runner === 'draft' })) : [] };
+    },
     // A next run (a candidate, the concierge's proposal or the person's own): the two-press start with its cap is the approval.
     'POST /api/next': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
@@ -483,7 +487,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app\.js|style\.css)$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app\.js|panels\.js|style\.css)$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];

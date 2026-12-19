@@ -198,8 +198,11 @@ async function projectView(name) {
       t.running ? h('p', { class: 'small' }, '振り分け役の提案が終わるまで開始できません。') : null,
       h('h3', {}, '設定（提案を使わないとき）'), optionsTable(o));
   }
-  show(h('div', { class: 'row spread' }, h('h1', {}, name), h('span', { class: 'muted small' }, p.workdir)), teamBox, startBox,
-    h('div', { class: 'card' }, h('h2', {}, '実行の履歴'), p.runs.length ? runsTable : h('p', { class: 'muted' }, 'まだ実行していません。')));
+  const extra = p.managed ? await Promise.all([defineCard(name), chatCard(name), ownNextCard(name, p.project.options.maxCostUsd), settingsCard(name, p, running), historyCard(name)]) : [];
+  const [defineBox, chatBox, ownBox, settingsBox, historyBox] = extra;
+  show(h('div', { class: 'row spread' }, h('h1', {}, name), h('span', { class: 'muted small' }, p.workdir)), defineBox, chatBox,
+    h('div', { class: 'card' }, h('h2', {}, '実行の履歴'), p.runs.length ? runsTable : h('p', { class: 'muted' }, 'まだ実行していません。')),
+    ownBox, teamBox, startBox, settingsBox, historyBox);
   return 10000;
 }
 
@@ -453,7 +456,12 @@ async function runView(name, id) {
     h('div', { class: 'small muted' }, h('a', { href: `#/p/${encodeURIComponent(name)}` }, name), ` ・ 最終更新 ${ago(b.lastActivity)}`, s ? ` ・ 経過（役の合計） ${mins(s.elapsedMs)}` : '', s?.config?.playbook ? ` ・ 進め方 ${s.config.playbook}` : ''),
     passes(b.passHistory, b.criteria), costBar(b.costUsd, b.maxCostUsd),
     b.activeRole ? h('p', {}, b.status === 'running' ? `いま動いている役: ${roleName(b.activeRole)}` : `記録のないまま止まった役: ${roleName(b.activeRole)}（この分の費用は合計に入っていません）`) : null,
-    s && s.final ? h('p', { class: 'small' }, `${s.final.reason}: ${s.final.detail}`) : null, buttons);
+    buttons);
+  const preflight = async () => {
+    msg.textContent = '事前確認を始めています…';
+    try { await api('POST', '/api/preflight', { project: name }); msg.textContent = '事前確認を始めました。結果はプロジェクトの「設定と事前確認」に出ます。'; } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+  };
+  const after = d.stoppable ? null : await afterRunCard(name, id, d, { recheck, resume: () => act('resume', '再開'), preflight, msg: h('span') });
 
   const runs = [];
   for (const r of s?.lensRuns ?? []) runs.push(['開始前', r]);
@@ -475,7 +483,7 @@ async function runView(name, id) {
     catch (err) { viewer.replaceChildren(h('p', { class: 'err' }, err.message)); }
   } }, f)));
 
-  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, s?.config?.playbook === 'inspect') : null, pipeline(s, b.activeRole, b.status === 'running'), ins ? inspectionCard(ins) : null,
+  show(head, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, s?.config?.playbook === 'inspect') : null, pipeline(s, b.activeRole, b.status === 'running'), ins ? inspectionCard(ins) : null,
     s?.config?.playbook === 'inspect' && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d) : null, liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
@@ -543,7 +551,8 @@ async function newView() {
     try { const p = await api('POST', '/api/projects', body); location.hash = `#/p/${encodeURIComponent(p.name)}`; } catch (e) { err.textContent = e.message; submit.disabled = false; }
   });
 
-  show(h('h1', {}, '新しいプロジェクト'),
+  show(h('h1', {}, '新しいプロジェクト'), wishCard(),
+    h('p', { class: 'small' }, '手元に既にあるフォルダは ', h('a', { href: '#/import' }, '「フォルダを取り込む」'), ' から登録できます。仕様と合格基準が既にあるときは、下の形で作ります。'),
     h('p', { class: 'muted small' }, `作業フォルダは ${def.root}/<名前> に空で作られ、記録は ${def.root}/<名前>-studio-runs に入ります。素材が必要なら、作成後に作業フォルダへ置いてから開始してください。`),
     h('div', { class: 'card' }, h('label', {}, '名前'), f.name,
       h('label', {}, '仕様', h('span', { class: 'small muted' }, '（ファイルから読み込む: '), specFile, h('span', { class: 'small muted' }, '）')), f.spec),
@@ -575,7 +584,10 @@ async function render() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   let again = 0;
   try {
+    versionBanner();
     if (parts[0] === 'new') again = await newView();
+    else if (parts[0] === 'import') again = await importView();
+    else if (parts[0] === 'vms') again = await vmsView();
     else if (parts[0] === 'p' && parts[1]) again = await projectView(parts[1]);
     else if (parts[0] === 'r' && parts[1] && parts[2]) again = await runView(parts[1], parts[2]);
     else again = await projectsView();

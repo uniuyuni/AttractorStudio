@@ -133,3 +133,22 @@ details.card > .card { border: none; padding: 0; margin: 8px 0 0; }
 .stat b { font-size: 20px; font-variant-numeric: tabular-nums; } .stat.bad b { color: var(--bad); }
 td.verdict { font-weight: 600; white-space: nowrap; } td.v-confirmed { color: var(--ok); } td.v-not-reproduced, td.v-not-a-problem { color: var(--muted); text-decoration: line-through; } td.v-none { color: var(--warn); }
 .plain { font-weight: 400; }
+
+/* ---- part 2: after a run, chat, proposals, banner ---- */
+.banner { background: color-mix(in srgb, var(--warn) 15%, var(--card)); border-bottom: 1px solid var(--warn); padding: 8px 16px; font-size: 14px; }
+.explain.t-stop { border-left: 4px solid var(--bad); }
+.explain.t-wait { border-left: 4px solid var(--warn); }
+.explain.t-ok { border-left: 4px solid var(--ok); }
+.explain ul { margin: 6px 0 10px 18px; padding: 0; }
+.proposal { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0; background: color-mix(in srgb, var(--accent) 4%, var(--card)); }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 15%, var(--card)); color: var(--accent); margin-left: 6px; }
+.chat { display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow-y: auto; margin: 8px 0; }
+.bubble { border-radius: 10px; padding: 8px 12px; max-width: 85%; }
+.bubble.b-person { align-self: flex-end; background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.bubble.b-concierge { align-self: flex-start; background: color-mix(in srgb, var(--ink) 6%, var(--card)); }
+.bubble.b-studio { align-self: center; background: transparent; color: var(--muted); font-size: 13px; }
+.bubble .plain { white-space: pre-wrap; }
+.bubble .q { margin-top: 6px; }
+.ok { color: var(--ok); }
+select { font: inherit; padding: 4px 6px; }
+.proposal textarea { width: 100%; font-family: inherit; font-size: 13px; min-height: 60px; }

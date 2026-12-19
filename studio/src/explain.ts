@@ -95,7 +95,7 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
       return {
         tone: 'stop', title: `事前確認（閉じ込めの確認）で止めました。${roleJa(d.role)}は動かしていません`,
         lines: [
-          ...(d.probes.length ? d.probes.map((p) => `・${probeJa(p)}`) : ['・事前確認が通りませんでした（どの項目かは記録を見てください）']),
+          ...(d.probes.length ? d.probes.map((p) => probeJa(p)) : ['事前確認が通りませんでした（どの項目かは記録を見てください）']),
           '閉じ込めが確かめられないまま動かすと、作業フォルダの外に触れるおそれがあるため、本番の役は始めていません。',
           '設定（道具の組、読み取り専用フォルダ、必要なコマンド）を見直し、「事前確認だけ行う」で通ることを確かめてから、続きから再開してください。',
           cost,

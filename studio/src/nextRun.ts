@@ -197,7 +197,7 @@ export function nextSteps(runRoot: string, p: Project, c: Catalog = loadCatalog(
       ];
       out.push({
         playbook: 'quick-fix', from: id, maxCostUsd: capFrom(s.costUsd * 0.6, 3, 10),
-        title: `${id} の残りを直す（${open.items.length + open.findings.length}件）`,
+        title: `${id} の残りを直す（${open.items.length + open.findings.filter((f) => !open.items.some((i) => f.includes(` ${i.id}]`))).length}件）`,
         request: `直前の実行 ${id} の監査で、次の点がまだ通っていません。これだけを最小の変更で直してください。ほかは変えないでください。\n\n${lines.join('\n')}`,
         why: '監査で通らなかった必須の項目と、仕様の範囲の重い指摘が残っています。',
       });
