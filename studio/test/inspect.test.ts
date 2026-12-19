@@ -4,11 +4,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkAnswerKey, fixQuestions, fixRequest, parseFindings, parseVerdicts, scoreFindings } from '../src/inspect.ts';
-import { createLoop, loadState, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
+import { createLoop, handoffFile, loadState, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
 import { DEFAULT_LIMITS } from '../src/judge.ts';
 import { parseQuestions, renderAnswers } from '../src/questions.ts';
 import type { RunRecord } from '../src/record.ts';
 import { openRunDir } from '../src/runDir.ts';
+import { prepareFix } from '../src/fixFromInspection.ts';
+import { readCriteria } from '../src/criteria.ts';
+import { defaultOptions, fixArgs } from '../src/projects.ts';
+import { STATUS_MARK } from '../src/handoff.ts';
+import { auditorPrompt } from '../src/prompts.ts';
 
 const REPORT = `Some notes first.
 
@@ -137,6 +142,39 @@ test('inspect run: inspector and verifier work in copies, the work folder is unt
   assert.match(state.final!.detail, /1 confirmed.*found 1\/1/);
   assert.match(fs.readFileSync(path.join(dir.root, 'loop', 'fix-request.md'), 'utf8'), /F1\./);
   assert.ok(Math.abs(loadState(dir)!.costUsd - 1.2) < 1e-9);
+  // The chosen findings become a quick fix: request, a spec that says "only these", and one criterion per finding.
+  const plan = prepareFix(dir.root);
+  assert.equal(plan.runId, 'rid-fix');
+  assert.deepEqual(plan.chosen, ['F1']);
+  assert.equal(plan.baseCommit, loadState(dir)!.attempts[0]!.baseCommit);
+  assert.match(fs.readFileSync(plan.request, 'utf8'), /F1\. The loading spinner/);
+  assert.match(fs.readFileSync(plan.spec, 'utf8'), /Fix exactly the findings in the request/);
+  const crit = readCriteria(plan.criteria);
+  assert.deepEqual(crit.items.map((i) => [i.id, i.required]), [['F1', true], ['T1', true], ['S1', true]]);
+  const p = { schema: 1 as const, name: 'work', createdAt: 't', workdir, runsRoot: path.join(root, 'work-studio-runs'), options: { ...defaultOptions(), playbook: 'inspect' as const, toolkits: ['swift'] } };
+  const args = fixArgs(p, plan, 6);
+  assert.deepEqual(args.slice(0, 3), ['loop', '--playbook', 'quick-fix']);
+  for (const [k, v] of [['--id', 'rid-fix'], ['--request', plan.request], ['--spec', plan.spec], ['--criteria', plan.criteria], ['--max-cost', '6'], ['--toolkit', 'swift'], ['--workdir', workdir]]) assert.equal(args[args.indexOf(k!) + 1], v);
+});
+
+test('prepareFix refuses an inspection that is not finished or where nothing was chosen', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-fix-'));
+  fs.mkdirSync(path.join(root, 'loop'), { recursive: true });
+  const st = { config: { playbook: 'inspect' }, final: null, attempts: [{ baseCommit: 'abc' }] };
+  fs.writeFileSync(path.join(root, 'loop', 'state.json'), JSON.stringify(st));
+  assert.throws(() => prepareFix(root), /not finished/);
+  fs.writeFileSync(path.join(root, 'loop', 'state.json'), JSON.stringify({ ...st, final: { kind: 'done' } }));
+  fs.writeFileSync(path.join(root, 'loop', 'inspection.json'), JSON.stringify({ findings: parseFindings(REPORT), verdicts: [] }));
+  assert.throws(() => prepareFix(root), /no finding was chosen/);
+});
+
+test('the hand-over note never overwrites a project\'s own STATUS.md', () => {
+  const wd = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-handoff-'));
+  assert.equal(handoffFile(wd), path.join(wd, 'STATUS.md'));
+  fs.writeFileSync(path.join(wd, 'STATUS.md'), STATUS_MARK + '。…\n');
+  assert.equal(handoffFile(wd), path.join(wd, 'STATUS.md'), 'our own note is rewritten');
+  fs.writeFileSync(path.join(wd, 'STATUS.md'), '# STATUS\nthe project\'s own\n');
+  assert.equal(handoffFile(wd), path.join(wd, 'STUDIO-STATUS.md'));
 });
 
 test('inspect run: a project that is already a git repo gets no commit, and its own STATUS.md stays', async () => {
@@ -180,4 +218,10 @@ test('a Japanese title and 説明 reach the fix card, with the severity in Japan
   assert.match(qs[0]!.text, /F1（中）ペインが git を起動し続ける/);
   assert.match(qs[0]!.detail ?? '', /描き直しのたびに/);
   assert.match(fixRequest(f, v, renderAnswers(qs, [{ id: 'Q1', choice: 0 }])), /F1\. ペインが/);
+});
+
+test('a fix run\'s auditor is told about the starting version in .base/', () => {
+  const crit = readCriteria(path.join(import.meta.dirname, '..', 'trials', 'inspect', 'criteria.json'));
+  assert.match(auditorPrompt({ spec: 'S', criteria: crit, round: 1, prevAudit: null, hasBase: true }), /`\.base\/`/);
+  assert.doesNotMatch(auditorPrompt({ spec: 'S', criteria: crit, round: 1, prevAudit: null }), /\.base\//);
 });

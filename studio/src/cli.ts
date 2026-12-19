@@ -32,6 +32,7 @@ import { createProject } from './projects.ts';
 import { VM_DIR, VmBroker } from './vm.ts';
 import { escalation, loadCatalog, playbook } from './catalog.ts';
 import { dispatchTeam } from './dispatchRun.ts';
+import { headOf } from './gitOps.ts';
 
 const USAGE = `usage:
   studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype/AttractorStudio/projects)
@@ -53,6 +54,7 @@ const USAGE = `usage:
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
+              [--compare-base]  (the auditor also gets the starting version as .base/: for fixing an existing project)
               --playbook inspect --request F [--expect KEY.json]  (an inspector reads and runs a copy and reports findings with
               evidence, a verifier reproduces each in another copy, the person picks what to fix; nothing in DIR changes.
               --spec and --criteria are optional here. KEY.json lists known problems {schema:1, items:[{id, summary,
@@ -103,7 +105,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'compare-base': { type: 'boolean' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
 
@@ -253,6 +255,7 @@ async function main(): Promise<number> {
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           playbook: pb.id,
+          ...(v['compare-base'] ? { baseline: headOf(workdir) } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {
             to: esc.to, changedFilesOver: esc.changedFilesOver!, build: role(v['build-model'], v['build-auth'], roles.build),

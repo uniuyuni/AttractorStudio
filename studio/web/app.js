@@ -341,6 +341,27 @@ function questionsCard(name, id, qs, inspect) {
     ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, inspect ? '選んで点検を終える' : '答えて再開'), msg));
 }
 
+/** After a finished inspection: start a quick fix of the findings the person chose (two presses, with a cap). */
+function fixCard(name, id, s, d) {
+  const fixId = `${id}-fix`;
+  if (d.runIds && d.runIds.includes(fixId)) {
+    return h('div', { class: 'card' }, h('h2', {}, '選んだ指摘の修正'), h('p', {}, '修正の実行があります: ', h('a', { href: `#/r/${encodeURIComponent(name)}/${encodeURIComponent(fixId)}` }, fixId)));
+  }
+  const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(s.config.limits.maxCostUsd) });
+  const msg = h('span', { class: 'small' });
+  const go = h('button', { class: 'primary' }, '修正を始める');
+  let armed = false;
+  go.addEventListener('click', async () => {
+    if (!armed) { armed = true; go.textContent = `API 利用分で最大 $${cap.value} まで修正する`; return; }
+    go.disabled = true; msg.textContent = '起動しています…';
+    try { const r = await api('POST', '/api/fix', { project: name, id, maxCostUsd: Number(cap.value) }); location.hash = `#/r/${encodeURIComponent(name)}/${encodeURIComponent(r.id)}`; }
+    catch (e) { msg.textContent = e.message; msg.className = 'err'; go.disabled = false; armed = false; go.textContent = '修正を始める'; }
+  });
+  return h('div', { class: 'card' }, h('h2', {}, '選んだ指摘を直す'),
+    h('p', { class: 'small muted' }, '「直す」を選んだ指摘を、作業フォルダで「小さな修正」の進め方で直します。指摘ごとに再現してから最小の変更で直し、直す前は落ちて直したあとは通るテストを足します。監査役が、指摘ごとに再現しなくなったか、前に通っていたテストが通るか、ほかが変わっていないかを確かめます。変更が広がったときは新規構築の進め方へ自動で移ります。作業フォルダが点検した版のままでないと始められません。API 利用分で課金されます。押すと確認に変わり、もう一度押すと始まります。'),
+    h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go, msg));
+}
+
 /** The inspect playbook's result: each finding with the verifier's verdict, and the score against the answer key if one was given. */
 const SEV_JA = { critical: '重大', major: '中', minor: '軽微', unknown: '不明' };
 function inspectionCard(ins) {
@@ -416,7 +437,8 @@ async function runView(name, id) {
     catch (err) { viewer.replaceChildren(h('p', { class: 'err' }, err.message)); }
   } }, f)));
 
-  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, s?.config?.playbook === 'inspect') : null, pipeline(s, b.activeRole, b.status === 'running'), ins ? inspectionCard(ins) : null, liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
+  show(head, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, s?.config?.playbook === 'inspect') : null, pipeline(s, b.activeRole, b.status === 'running'), ins ? inspectionCard(ins) : null,
+    s?.config?.playbook === 'inspect' && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d) : null, liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, b.status === 'running') : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       (s?.learned ?? []).length ? h('div', {}, h('h3', {}, 'この実行に渡した学び'), h('ul', {}, s.learned.map((i) => h('li', { class: 'small' }, `${i.id}（確信度 ${i.confidence}）${i.when} → ${i.do}`)))) : null,

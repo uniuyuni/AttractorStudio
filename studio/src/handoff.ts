@@ -26,12 +26,15 @@ const STEP_TEXT: Record<string, string> = {
 };
 const one = (s: string, n = 240) => s.replace(/\s+/g, ' ').trim().slice(0, n);
 
+/** The first words of every hand-over note the facilitator writes (how a project's own STATUS.md is told apart). */
+export const STATUS_MARK = '# STATUS（進行役が自動で書き直します';
+
 /** Pure. */
 export function renderStatus(i: HandoffInput): string {
   const s = i.state;
   const step = nextStep(s);
   const a = s.attempts[s.attempts.length - 1];
-  const L: string[] = ['# STATUS（進行役が自動で書き直します。手で編集しても次の手順で上書きされます）', '', `更新: ${i.now}　実行 ID: ${s.runId}`, ''];
+  const L: string[] = [STATUS_MARK + '。手で編集しても次の手順で上書きされます）', '', `更新: ${i.now}　実行 ID: ${s.runId}`, ''];
 
   L.push('## いまの状態', '');
   if (s.final) L.push(s.final.kind === 'done' ? '- **完了**: 必須の基準がすべて達成と監査されました。' : `- **打ち切り（${s.final.reason}）**: ${s.final.detail}。作業は終わっていません。`);

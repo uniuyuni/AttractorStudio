@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  checkOptions, createProject, defaultOptions, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
+  checkOptions, createProject, defaultOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
   readState, resumeArgs, runBrief, runFiles, tail, type GuiRun, type NewProject,
 } from './projects.ts';
 import { loadRoles } from './roles.ts';
@@ -27,6 +27,8 @@ import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
 import { answersPath } from './loop.ts';
 import { getAdapter } from './adapters/index.ts';
 import { openRunDir } from './runDir.ts';
+import { prepareFix } from './fixFromInspection.ts';
+import { headOf, isClean } from './gitOps.ts';
 
 /** A non-JSON answer (a screenshot). */
 class Binary { data: Buffer; type: string; constructor(data: Buffer, type: string) { this.data = data; this.type = type; } }
@@ -118,6 +120,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         status: fs.existsSync(path.join(runRoot, 'STATUS.md')) ? fs.readFileSync(path.join(runRoot, 'STATUS.md'), 'utf8') : null,
         log: g ? tail(g.log) : null, stoppable: !!g && isAlive(g.pid),
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
+        runIds: fs.readdirSync(path.dirname(runRoot)),
       };
     },
     'GET /api/activity': (q) => {
@@ -210,6 +213,25 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       fs.writeFileSync(file, text);
       // Answering is the go-ahead to continue this run within its cap.
       return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
+    },
+    // The findings the person chose in a finished inspection, fixed by a quick-fix run on the same work folder.
+    // The two-press start with its cap is the person's approval, like any start.
+    'POST /api/fix': (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      const runsRoot = path.dirname(path.dirname(runRoot));
+      const p = readProject(runsRoot);
+      if (!p || p.options.playbook !== 'inspect') throw new HttpError(400, 'this is not an inspection project');
+      if (busy(runsRoot)) throw new HttpError(409, 'a run of this project is already running');
+      let plan;
+      try { plan = prepareFix(runRoot); } catch (e) { throw new HttpError(409, (e as Error).message); }
+      if (fs.existsSync(path.join(runsRoot, 'runs', plan.runId))) throw new HttpError(409, `the fix run ${plan.runId} already exists; open it to resume it`);
+      // Fix what was inspected: the work folder must still be at that version, with nothing uncommitted.
+      let head = '';
+      try { head = headOf(p.workdir); } catch { /* no commit */ }
+      if (head !== plan.baseCommit) throw new HttpError(409, `the work folder is no longer at the inspected version (${plan.baseCommit.slice(0, 8)}); fix it in a new inspection`);
+      if (!isClean(p.workdir)) throw new HttpError(409, 'the work folder has uncommitted changes; commit or remove them first');
+      const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
+      return { id: plan.runId, chosen: plan.chosen, ...launch(path.join(runsRoot, 'runs', plan.runId), fixArgs(p, plan, cap), 'start') };
     },
     'POST /api/recheck': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);

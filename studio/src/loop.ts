@@ -9,14 +9,14 @@ import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, renderCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
 import { changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, restoreTo } from './gitOps.ts';
-import { renderStatus } from './handoff.ts';
+import { renderStatus, STATUS_MARK } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { planLens, stageLens } from './lens.ts';
 import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
-import { auditorPrompt, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
+import { auditorPrompt, BASE_DIR, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
@@ -142,6 +142,16 @@ export function workStages(plan: string): string[] {
 }
 /** Spend cap for one web research run. */
 export const RESEARCH_BUDGET_USD = 1;
+/**
+ * Where the hand-over note goes in the work folder: STATUS.md, unless the project keeps a STATUS.md of its own (one the
+ * facilitator did not write); then STUDIO-STATUS.md, so the project's note is never overwritten or committed changed.
+ */
+export function handoffFile(workdir: string): string {
+  const own = path.join(workdir, 'STATUS.md');
+  if (!fs.existsSync(own)) return own;
+  return fs.readFileSync(own, 'utf8').startsWith(STATUS_MARK) ? own : path.join(workdir, 'STUDIO-STATUS.md');
+}
+
 export const answersPath = (d: RunDir, round: number, attempt: number, key?: string) => path.join(loopDir(d), 'answers', `${key ?? `r${round}-a${attempt}`}.md`);
 /** Every answer the person gave so far, oldest first, as a section of the specification. */
 export function decisionsSection(d: RunDir): string {
@@ -234,7 +244,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       });
       writeAtomic(path.join(dir.root, 'STATUS.md'), text);
       // An inspection changes nothing in the work folder, and the project may keep its own STATUS.md there.
-      if (fs.existsSync(cfg.workdir) && cfg.playbook !== 'inspect') writeAtomic(path.join(cfg.workdir, 'STATUS.md'), text);
+      if (fs.existsSync(cfg.workdir) && cfg.playbook !== 'inspect') writeAtomic(handoffFile(cfg.workdir), text);
     } catch (e) { deps.log(`  (STATUS.md was not updated: ${(e as Error).message})`); }
   };
   const save = () => { saveState(dir, s); handoff(); };
@@ -617,11 +627,13 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       fs.rmSync(snap, { recursive: true, force: true });
       exportSnapshot(cfg.workdir, a.buildCommit!, snap);
       if (s.accepted) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(snap, PREV_DIR)); // lets the auditor tell 'broke now' from 'was always broken'
+      if (cfg.baseline) exportSnapshot(cfg.workdir, cfg.baseline, path.join(snap, BASE_DIR)); // a fix is judged against where it started
       a.snapshotDir = snap; a.phase = 'snapshotted'; save();
     } else if (step.kind === 'audit') {
       const report = !sees(vis, 'audit', 'builderReport') ? WITHHELD_REPORT : a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
-      const changedFiles = s.accepted && sees(vis, 'audit', 'changedFiles') ? changedSince(cfg.workdir, s.accepted.commit) : undefined;
-      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles });
+      const since = s.accepted?.commit ?? cfg.baseline;
+      const changedFiles = since && sees(vis, 'audit', 'changedFiles') ? changedSince(cfg.workdir, since) : undefined;
+      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles, hasBase: !!cfg.baseline });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
       const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });

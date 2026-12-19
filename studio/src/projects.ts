@@ -245,6 +245,20 @@ function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
   return a;
 }
 
+/** A quick fix of the findings an inspection run's person chose (see fixFromInspection.ts), on the same work folder. */
+export function fixArgs(p: Project, plan: { runId: string; request: string; spec: string; criteria: string }, maxCostUsd: number): string[] {
+  const o = p.options;
+  const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, '--auth', 'apiKey',
+    '--request', plan.request, '--spec', plan.spec, '--criteria', plan.criteria, '--max-cost', String(maxCostUsd), '--compare-base'];
+  if (o.coderModel) a.push('--coder-model', o.coderModel);
+  if (o.auditModel) a.push('--audit-model', o.auditModel);
+  for (const d of o.allowRead) a.push('--allow-read', d);
+  for (const c of o.requireCmds) a.push('--require-cmd', c);
+  for (const t of o.toolkits ?? []) a.push('--toolkit', t);
+  if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
+  return a;
+}
+
 /** Arguments for `studio loop` (no shell is involved; each value is one argument). */
 export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?: TeamChoice): string[] {
   if (p.options.playbook === 'inspect') return inspectArgs(p, runId, maxCostUsd);

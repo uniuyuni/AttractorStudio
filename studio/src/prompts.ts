@@ -30,6 +30,7 @@ export function loadTemplate(name: TemplateName, dir = PROMPTS_DIR): string {
 
 /** Folder inside the auditor's snapshot that holds the previous accepted version. */
 export const PREV_DIR = '.prev';
+export const BASE_DIR = '.base';
 
 export const AUDIT_SCHEMA_TEXT = `{
   "schema": 1,
@@ -52,6 +53,8 @@ export interface RoundPromptInput {
   usedMutations?: string[];
   /** Files that differ from the previous accepted version (auditor, round 2 and later). */
   changedFiles?: string[];
+  /** True when the snapshot holds the version the run started from in `.base/` (a fix of an existing project). */
+  hasBase?: boolean;
   templatesDir?: string;
 }
 
@@ -79,6 +82,10 @@ export function auditorPrompt(i: RoundPromptInput): string {
       `true if it fails there as well (the defect was already present and the earlier audit missed it), false if it works there and fails now (this round broke it). ` +
       `Say in the evidence what you ran on both versions. Omit "preexisting" for every other item.`
     : 'This is the first audit: there is no previous version. Omit "preexisting" everywhere.';
+  const base = i.hasBase
+    ? `\n\nThe version this run started from, before any change made in this run, is in \`${BASE_DIR}/\` (reference only: never edit it, and leave it out of your working copies). ` +
+      'Use it for every item that compares with the starting (inspected) version: reproduce a problem there, and run the same tests there and here.'
+    : '';
   const prevFindings = (i.prevAudit?.findings ?? []).filter((f) => !f.beyondSpec);
   const followUps = prevFindings.length
     ? 'Before anything else, re-check every finding of the previous audit below on the current version and record each in "followUps" (fixed/open, with what you ran). ' +
@@ -99,7 +106,7 @@ export function auditorPrompt(i: RoundPromptInput): string {
     ? `First re-run these mutations that the tests missed in the previous audit (mark each \`known: true\`): ${missed.map((m) => m.description).join(' | ')}. Do not re-run earlier mutations that were detected.`
     : '';
   return renderTemplate(loadTemplate('auditor', i.templatesDir), {
-    previous, followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
+    previous: previous + base, followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
     round: String(i.round), spec: i.spec, criteria: renderCriteria(i.criteria), report: i.report?.trim() || '(the builder wrote no report)',
     previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: AUDIT_SCHEMA_TEXT,
   });

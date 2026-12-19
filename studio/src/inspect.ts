@@ -137,11 +137,15 @@ export function fixQuestions(findings: Finding[], verdicts: Verdict[]): string {
 }
 
 /** The findings the person chose to fix, as the request for a quick-fix run. Empty when none was chosen. */
-export function fixRequest(findings: Finding[], verdicts: Verdict[], answersMd: string): string {
-  const chosen = findings.filter((f) => {
+export function chosenFindings(findings: Finding[], answersMd: string): Finding[] {
+  return findings.filter((f) => {
     const m = new RegExp(`^- Q\\d+\\. ${f.id}（[^\\n]*\\n\\s*Answer: ([^\\n]*)`, 'm').exec(answersMd);
     return m ? /^直す/.test(m[1]!.trim()) : false;
   });
+}
+
+export function fixRequest(findings: Finding[], verdicts: Verdict[], answersMd: string): string {
+  const chosen = chosenFindings(findings, answersMd);
   if (!chosen.length) return '';
   return '# Fix these confirmed findings\n\nAn inspection found these problems and the person chose to fix them. Reproduce each one first, then make the smallest change that fixes it, and add a test that fails before the fix and passes after it. Do not change anything else.\n\n' +
     chosen.map((f) => `${renderFindings([f])}\n- Verifier: ${verdicts.find((v) => v.id === f.id)?.note ?? ''}`).join('\n\n') + '\n';

@@ -5,7 +5,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { loopArgs, readRunFile, type Project } from '../src/projects.ts';
+import { adoptInspection, loopArgs, readRunFile, type Project } from '../src/projects.ts';
+import { execFileSync } from 'node:child_process';
 import { serve, suggestedAllowRead, type Spawner } from '../src/serve.ts';
 
 const CRIT = { schema: 1, title: 't', items: [{ id: 'F1', text: 'prints hello', required: true, how: 'run it' }] };
@@ -116,4 +117,36 @@ test('project helpers: arguments follow the options; a file outside the run is r
   assert.throws(() => readRunFile(dir, '.git/config'));
   assert.deepEqual(suggestedAllowRead('/Users/u/node', '/Users/u'), []);
   assert.deepEqual(suggestedAllowRead('/Users/u/P/A/.pixi/envs/default/bin/node', '/Users/u'), ['/Users/u/P/A/.pixi/envs/default']);
+});
+
+test('a finished inspection starts a quick fix of the chosen findings, only on the inspected version', async () => {
+  const calls: { args: string[]; log: string }[] = [];
+  const { root, server, call } = await start((args, log) => { calls.push({ args, log }); return 2 ** 22 + 7; }); // a pid that is not running
+  try {
+    const wd = path.join(root, 'qa'); fs.mkdirSync(wd);
+    fs.writeFileSync(path.join(wd, 'a.swift'), 'let x = 1\n');
+    const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@y', ...a], { cwd: wd, encoding: 'utf8' }).trim();
+    g('init', '-q'); g('add', '-A'); g('commit', '-qm', 's');
+    const p = adoptInspection(root, { name: 'qa', request: 'Look at git.', options: { toolkits: ['swift'] } });
+    const run = path.join(p.runsRoot, 'runs', 'qa-1');
+    fs.mkdirSync(path.join(run, 'loop', 'answers'), { recursive: true });
+    const finding = { id: 'F1', title: 'バッジが出ない', severity: 'major', where: 'G.swift:1', what: 'x', evidence: 'y', confidence: 'high', plain: '説明' };
+    fs.writeFileSync(path.join(run, 'loop', 'state.json'), JSON.stringify({ runId: 'qa-1', config: { workdir: wd, playbook: 'inspect', limits: { maxCostUsd: 8 } }, final: { kind: 'done', reason: 'done', detail: 'd', at: 't' }, attempts: [{ round: 1, attempt: 1, baseCommit: g('rev-parse', 'HEAD'), runs: [] }], costUsd: 2 }));
+    fs.writeFileSync(path.join(run, 'loop', 'inspection.json'), JSON.stringify({ findings: [finding], verdicts: [{ id: 'F1', verdict: 'confirmed', note: 'n' }] }));
+    fs.writeFileSync(path.join(run, 'loop', 'answers', 'r1-a1-fix.md'), '- Q1. F1（中）バッジが出ない\n  Answer: 直す\n');
+    // The work folder moved since the inspection: refused.
+    fs.writeFileSync(path.join(wd, 'a.swift'), 'let x = 2\n'); g('commit', '-qam', 'moved');
+    assert.equal((await call('POST', '/api/fix', { project: 'qa', id: 'qa-1', maxCostUsd: 6 })).code, 409);
+    g('reset', '-q', '--hard', 'HEAD~1');
+    const r = await call('POST', '/api/fix', { project: 'qa', id: 'qa-1', maxCostUsd: 6 });
+    assert.equal(r.code, 200, JSON.stringify(r.data));
+    assert.equal(r.data.id, 'qa-1-fix');
+    const args = calls[0]!.args;
+    assert.deepEqual(args.slice(0, 3), ['loop', '--playbook', 'quick-fix']);
+    assert.equal(args[args.indexOf('--max-cost') + 1], '6');
+    assert.equal(args[args.indexOf('--toolkit') + 1], 'swift');
+    assert.ok(args.includes('--compare-base'), 'the auditor gets the inspected version to compare with');
+    assert.ok(fs.existsSync(path.join(run, 'loop', 'fix', 'criteria.json')));
+    assert.equal((await call('POST', '/api/fix', { project: 'qa', id: 'qa-1' })).code, 409, 'only one fix run per inspection');
+  } finally { server.close(); }
 });

@@ -5,6 +5,8 @@ import type { AuthMode, TokenUsage } from './types.ts';
 export interface RoleConfig { model: string; auth: AuthMode; budgetUsd?: number }
 
 export interface LoopConfig {
+  /** The version this run starts from (a fix of an existing project): shown to the auditor as `.base/`, to compare with. */
+  baseline?: string;
   workdir: string;
   /** Where per-attempt snapshots for the auditor are written (a sibling of workdir, never inside it). */
   snapshotsRoot: string;
