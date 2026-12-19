@@ -138,3 +138,34 @@ test('inspect run: inspector and verifier work in copies, the work folder is unt
   assert.match(fs.readFileSync(path.join(dir.root, 'loop', 'fix-request.md'), 'utf8'), /F1\./);
   assert.ok(Math.abs(loadState(dir)!.costUsd - 1.2) < 1e-9);
 });
+
+test('inspect run: a project that is already a git repo gets no commit, and its own STATUS.md stays', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-insp2-'));
+  const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
+  fs.writeFileSync(path.join(workdir, 'app.swift'), 'let x = 1\n');
+  fs.writeFileSync(path.join(workdir, 'STATUS.md'), 'the project\'s own status\n');
+  const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@y', ...a], { cwd: workdir, encoding: 'utf8' }).trim();
+  g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'snapshot');
+  const head = g('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(root, 'scope.md'), 'Look at the git service.');
+  const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
+  createLoop({
+    dir, specFile: path.join(import.meta.dirname, '..', 'trials', 'inspect', 'spec.md'), criteriaFile: path.join(import.meta.dirname, '..', 'trials', 'inspect', 'criteria.json'),
+    requestFile: path.join(root, 'scope.md'), now: 't0',
+    config: { workdir, snapshotsRoot: path.join(root, 'snaps'), limits: { ...DEFAULT_LIMITS, maxCostUsd: 5 }, roleTimeoutMs: 1000,
+      build: { model: 'b', auth: 'subscription' }, audit: { model: 'a', auth: 'subscription' }, cli: 'fake', council: { off: true }, playbook: 'inspect', learn: false },
+  });
+  const deps: LoopDeps = {
+    now: () => 'tN', log: () => {},
+    async runRole(c): Promise<RoleResult> {
+      return c.role === 'inspect'
+        ? { status: 'done', record: rec(c, 0.8), recordPath: '/r/1.json', reportText: REPORT }
+        : { status: 'done', record: rec(c, 0.4), recordPath: '/r/2.json', reportText: '```json\n{"verdicts":[{"id":"F1","verdict":"confirmed","note":"ran it"}]}\n```' };
+    },
+  };
+  await runLoop(dir, deps);
+  assert.equal(g('rev-parse', 'HEAD'), head);
+  assert.equal(fs.readFileSync(path.join(workdir, 'STATUS.md'), 'utf8'), 'the project\'s own status\n');
+  assert.ok(fs.existsSync(path.join(dir.root, 'STATUS.md')), 'the hand-over note goes to the records folder');
+});

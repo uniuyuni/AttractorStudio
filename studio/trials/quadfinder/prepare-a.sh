@@ -25,8 +25,14 @@ done
 
 # 1. The work folder: made once.
 if [ -e "$DEST" ]; then
-  git -C "$DEST" log -1 --format=%s 2>/dev/null | grep -q "^QuadFinder at $BASE " ||
+  git -C "$DEST" log --reverse --format=%s 2>/dev/null | head -1 | grep -q "^QuadFinder at $BASE " ||
     { echo "$DEST exists but was not made by this script; move it away first (nothing was changed)" >&2; exit 1; }
+  # A fair trial needs the snapshot exactly as made: one commit, nothing changed since.
+  if [ "$(git -C "$DEST" rev-list --count HEAD)" != 1 ] || [ -n "$(git -C "$DEST" status --porcelain)" ]; then
+    echo "$DEST was changed after it was made (extra commits or edited files)." >&2
+    echo "Rename it, for example: mv \"$DEST\" \"$DEST.old-1\"  and run this script again (nothing was changed)." >&2
+    exit 1
+  fi
   echo "work folder already prepared: $DEST"
 else
   mkdir -p "$DEST"

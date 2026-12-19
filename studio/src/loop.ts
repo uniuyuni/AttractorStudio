@@ -8,7 +8,7 @@ import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, renderCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
-import { changedSince, commitAll, ensureRepo, exportSnapshot, restoreTo } from './gitOps.ts';
+import { changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, restoreTo } from './gitOps.ts';
 import { renderStatus } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
@@ -233,7 +233,8 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         changedFiles: first && fs.existsSync(path.join(cfg.workdir, '.git')) ? changedSince(cfg.workdir, first) : [],
       });
       writeAtomic(path.join(dir.root, 'STATUS.md'), text);
-      if (fs.existsSync(cfg.workdir)) writeAtomic(path.join(cfg.workdir, 'STATUS.md'), text);
+      // An inspection changes nothing in the work folder, and the project may keep its own STATUS.md there.
+      if (fs.existsSync(cfg.workdir) && cfg.playbook !== 'inspect') writeAtomic(path.join(cfg.workdir, 'STATUS.md'), text);
     } catch (e) { deps.log(`  (STATUS.md was not updated: ${(e as Error).message})`); }
   };
   const save = () => { saveState(dir, s); handoff(); };
@@ -277,7 +278,10 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     const scope = fs.existsSync(requestPath(dir)) ? fs.readFileSync(requestPath(dir), 'utf8') : baseSpec;
     ensureRepo(cfg.workdir);
     if (!s.attempts.length) {
-      const base = commitAll(cfg.workdir, 'studio: before inspection');
+      // Inspect what is committed, without adding a commit: the work folder is the person's, not ours.
+      if (!isClean(cfg.workdir)) deps.log('  the work folder has uncommitted changes; the inspection looks at its last commit');
+      let base: string;
+      try { base = headOf(cfg.workdir); } catch { base = commitAll(cfg.workdir, 'studio: before inspection'); } // a folder with no commit yet
       s.attempts.push({ round: 1, attempt: 1, phase: 'start', baseCommit: base, buildCommit: null, snapshotDir: null, auditTries: 0, auditFile: null, auditProblems: [], reportFile: null, judgement: null, runs: [] });
       save();
     }
