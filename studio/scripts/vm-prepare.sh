@@ -6,7 +6,7 @@
 # again and checked. The roles later get throwaway copies of NAME, which have no
 # network, so everything the app needs must be installed here.
 #
-# Usage: [REPLACE=1] scripts/vm-prepare.sh NAME PREP_SCRIPT [LOG_DIR]   (LOG_DIR default ~/Prototype/AttractorStudio/vm-logs;
+# Usage: [REPLACE=1|REUSE=1] [SHARE=HOST_DIR] scripts/vm-prepare.sh NAME PREP_SCRIPT [LOG_DIR]   (LOG_DIR default ~/Prototype/AttractorStudio/vm-logs;
 #   REPLACE=1 deletes an existing VM of that name first; REUSE=1 reruns the script in it)
 #   e.g. scripts/vm-prepare.sh studio-gui-color trials/color-enhancer/vm-prepare.sh
 set -euo pipefail
@@ -29,7 +29,9 @@ if "$TART" list --quiet 2>/dev/null | grep -qx "$NAME"; then
 else
   "$TART" clone "$GOLD" "$NAME"
 fi
-"$TART" run --no-graphics "$NAME" >>"$DIR/prepare-run.log" 2>&1 &
+# SHARE=PATH: lend the VM one host folder, read-only, only for this install (seen in the VM at "/Volumes/My Shared Files/host").
+# The roles later get copies of NAME, which are started without it.
+"$TART" run --no-graphics ${SHARE:+--dir="host:$SHARE:ro"} "$NAME" >>"$DIR/prepare-run.log" 2>&1 &
 trap '"$TART" stop "$NAME" >/dev/null 2>&1 || true' EXIT
 IP=""
 for _ in $(seq 90); do IP=$("$TART" ip "$NAME" 2>/dev/null || true); [ -n "$IP" ] && break; sleep 2; done

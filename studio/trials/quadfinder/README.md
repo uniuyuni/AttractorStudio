@@ -65,3 +65,11 @@ which the confinement refuses (TMPDIR does not move it). The person chose to run
 3. Restart `studio serve`, open the finished inspection run (quadfinder-a-4) and press 「修正を始める」 twice with a cap.
    The fix run (`quadfinder-a-4-fix`) builds and runs the whole suite in a throwaway copy of the VM; the auditor gets
    the inspected version as `.base/` and runs the suite on both.
+
+If step 1 ends with `no such module 'XCTest'`: the Command Line Tools have Swift Testing but not XCTest. Copy the
+Xcode of this Mac into the same VM (no Apple ID, no download; the VM sees the Xcode folder read-only and only while
+the script runs; it needs about the size of Xcode.app free in the VM's disk):
+
+    SHARE="$(dirname "$(dirname "$(xcode-select -p)")")" REUSE=1 scripts/vm-prepare.sh studio-swift trials/quadfinder/vm-prepare-xcode.sh
+
+It must end with `SELF-CHECK OK ... with Xcode`.
