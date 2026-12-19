@@ -1,0 +1,67 @@
+/**
+ * The council as the person sees it: one column per member (first answer, answer after reading the others, whether
+ * they changed their mind) and the chair. Read from the run's state and the role logs, so it works while the council
+ * is still meeting. For the GUI only; nothing here decides anything.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import type { LoopState } from './loopState.ts';
+import type { Trigger } from './council.ts';
+
+export type StepState = 'done' | 'now' | 'todo' | 'failed';
+export interface CouncilAnswer { state: StepState; gist: string | null; changed?: boolean | null; why?: string | null }
+export interface CouncilView {
+  round: number; question: string; triggers: Trigger[]; live: boolean; costUsd: number | null;
+  members: { model: string; first: CouncilAnswer; final: CouncilAnswer }[];
+  chair: { model: string; answer: CouncilAnswer };
+}
+
+const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
+
+/** The `要点:` and `考えを変えた:` lines the council prompts ask for; a first sentence when they are missing. */
+export function gistOf(text: string): { gist: string | null; changed: boolean | null; why: string | null } {
+  const line = (re: RegExp) => { for (const l of text.split('\n')) { const m = re.exec(l.replace(/^[\s*_>#-]+/, '')); if (m) return m[1]!.replace(/[*_]+\s*$/, '').trim(); } return null; };
+  const point = line(/^要点\s*[:：]\s*(.+)$/);
+  const ch = line(/^考えを変えた\s*[:：]\s*(.+)$/);
+  const changed = ch === null ? null : /^(はい|yes)/i.test(ch);
+  const why = ch ? ch.replace(/^(はい|いいえ|yes|no)[\s、,。:：—–-]*/i, '').trim() || null : null;
+  const first = text.split('\n').map((l) => l.replace(/^[\s*_>#\d.-]+/, '').trim()).find((l) => l.length > 8) ?? null;
+  return { gist: cut(point ?? first ?? '', 140) || null, changed, why: why ? cut(why, 100) : null };
+}
+
+/** The final message of a finished role log (stream-json `result`), or null while it is still running. */
+function resultText(file: string): string | null {
+  let out: string | null = null;
+  for (const raw of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!raw.includes('"result"')) continue;
+    try { const e = JSON.parse(raw); if (e.type === 'result') out = typeof e.result === 'string' ? e.result : ''; } catch { /* half written */ }
+  }
+  return out;
+}
+
+/** Every council of the run, oldest first; the one meeting now (if any) last and marked live. */
+export function councilViews(runRoot: string, s: LoopState | null, running: boolean): CouncilView[] {
+  if (!s) return [];
+  const meetings = [...(s.councils ?? []).map((c) => ({ ...c, live: false })), ...(s.councilNow ? [{ ...s.councilNow, costUsd: null as number | null, live: true }] : [])];
+  if (!meetings.length) return [];
+  const rounds = path.join(runRoot, 'rounds');
+  const logs = fs.existsSync(rounds) ? fs.readdirSync(rounds).filter((n) => /^\d+-(council|chair)\.jsonl$/.test(n)).sort() : [];
+  let i = 0;
+  return meetings.map((m) => {
+    const k = m.members.length;
+    const mine = logs.slice(i, i + 2 * k + 1); i += 2 * k + 1;
+    const answer = (n: number): CouncilAnswer => {
+      const f = mine[n];
+      if (!f) return { state: 'todo', gist: null };
+      const text = resultText(path.join(rounds, f));
+      if (text === null) return { state: m.live && running ? 'now' : 'failed', gist: null };
+      return { state: 'done', ...gistOf(text) };
+    };
+    // A log that exists but has no result yet is the one running; the next one has not started.
+    return {
+      round: m.round, question: m.question, triggers: m.triggers, live: m.live, costUsd: m.costUsd,
+      members: m.members.map((model, j) => ({ model, first: answer(j), final: answer(k + j) })),
+      chair: { model: m.chair, answer: answer(2 * k) },
+    };
+  });
+}

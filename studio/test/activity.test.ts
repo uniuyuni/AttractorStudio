@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseActivity, runActivity } from '../src/activity.ts';
+
+const line = (o: unknown) => JSON.stringify(o);
+const use = (name: string, input: Record<string, unknown>, parent?: string) => line({ type: 'assistant', parent_tool_use_id: parent ?? null, message: { content: [{ type: 'tool_use', id: 'x', name, input }] } });
+
+test('activity: tools, words, errors and VM steps become short lines; keys are masked; a half-written line is skipped', () => {
+  const wd = '/w/proj';
+  const log = [
+    line({ type: 'system', subtype: 'init' }),
+    line({ type: 'assistant', message: { content: [{ type: 'text', text: 'I will start with the colour module.\n\nThen tests.' }] } }),
+    use('Read', { file_path: '/w/proj/spec.md' }),
+    use('Write', { file_path: '/w/proj/app/main.py', content: 'x' }),
+    use('Bash', { command: 'python -m pytest -q' }),
+    line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', is_error: true, content: 'Exit code 1\n2 failed' }] } }),
+    use('Bash', { command: '.studio-vm/vm shot main-1' }),
+    use('Grep', { pattern: 'def k_max', path: '/w/proj/core' }, 'parent-1'),
+    line({ type: 'assistant', message: { content: [{ type: 'text', text: 'key is sk-ant-api03-abcdefghijkl' }] } }),
+    line({ type: 'result', subtype: 'success', total_cost_usd: 0.42 }),
+    '{"type":"assistant","message":{"content":[{"type":"te',
+  ].join('\n');
+  const items = parseActivity(log, wd);
+  assert.deepEqual(items.map((i) => i.kind), ['say', 'read', 'write', 'run', 'error', 'vm', 'search', 'say', 'done']);
+  assert.equal(items[0]!.text, 'I will start with the colour module. Then tests.');
+  assert.equal(items[1]!.text, '読む spec.md');
+  assert.equal(items[3]!.text, '$ python -m pytest -q');
+  assert.match(items[4]!.text, /2 failed/);
+  assert.equal(items[5]!.text, 'VM の画面を撮影 main-1');
+  assert.equal(items[6]!.sub, true); assert.match(items[6]!.text, /core/);
+  assert.doesNotMatch(items[7]!.text, /abcdefghijkl/);
+  assert.match(items[8]!.text, /\$0\.42/);
+  assert.equal(parseActivity(log, wd, 3).length, 3); // only the newest
+});
+
+test('runActivity: the open role log of a run, and the newest VM screenshot of its work folder', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'act-'));
+  const run = path.join(root, 'run'); const wd = path.join(root, 'work');
+  fs.mkdirSync(path.join(run, 'rounds'), { recursive: true });
+  assert.equal(runActivity(run, wd, true).log, null);
+  fs.writeFileSync(path.join(run, 'rounds', '01-plan.jsonl'), use('Read', { file_path: path.join(wd, 'a.py') }) + '\n');
+  fs.writeFileSync(path.join(run, 'rounds', '01-plan.record.json'), '{}');
+  const later = new Date(Date.now() + 2000);
+  fs.writeFileSync(path.join(run, 'rounds', '02-code.jsonl'), use('Edit', { file_path: path.join(wd, 'b.py') }) + '\n');
+  fs.utimesSync(path.join(run, 'rounds', '02-code.jsonl'), later, later);
+  let a = runActivity(run, wd, true);
+  assert.equal(a.log, '02-code'); assert.equal(a.role, 'code'); assert.equal(a.running, true);
+  assert.equal(a.items[0]!.text, '直す b.py');
+  assert.equal(a.shot, null);
+  fs.mkdirSync(path.join(wd, '.studio-vm', 'shots'), { recursive: true });
+  fs.writeFileSync(path.join(wd, '.studio-vm', 'shots', 'one.png'), 'png');
+  fs.writeFileSync(path.join(wd, '.studio-vm', 'shots', 'notes.txt'), 'x');
+  a = runActivity(run, wd, false);
+  assert.equal(a.shot?.name, 'one.png'); assert.equal(a.running, false);
+});
+
+test('summary: steps of one kind fold into a block; now, words, to-do list, written files and refusals are picked out', async () => {
+  const { summarizeActivity, commandKind } = await import('../src/activity.ts');
+  const wd = '/w/p';
+  const log = [
+    line({ type: 'assistant', message: { content: [{ type: 'text', text: 'Reading the spec first.' }] } }),
+    use('Read', { file_path: '/w/p/spec.md' }), use('Grep', { pattern: 'def curve' }), use('Read', { file_path: '/w/p/core/curve.py' }),
+    use('TodoWrite', { todos: [{ content: 'Curve module', status: 'completed' }, { content: 'Preset list', status: 'in_progress' }, { content: 'Tests', status: 'pending' }] }),
+    use('Edit', { file_path: '/w/p/core/curve.py' }), use('Edit', { file_path: '/w/p/core/curve.py' }), use('Write', { file_path: '/w/p/ui/presets.py' }),
+    line({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cd /w/p && python -m pytest -q' } }] } }),
+    line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'Exit code 1\n1 failed, 41 passed in 2.1s' }] } }),
+    line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', is_error: true, content: 'ls: /Users/x: Operation not permitted' }] } }),
+    use('Bash', { command: '.studio-vm/vm shot main' }),
+  ].join('\n');
+  const sm = summarizeActivity(parseActivity(log, wd, 100));
+  assert.deepEqual(sm.steps.map((s) => [s.group, s.count]), [['look', 3], ['edit', 3], ['test', 1], ['trouble', 1], ['screen', 1]]);
+  assert.deepEqual(sm.steps[0]!.targets, ['spec.md', 'def curve', 'curve.py']);
+  assert.deepEqual(sm.steps[2]!.targets, ['41件合格・1件失敗']); assert.equal(sm.steps[2]!.failed, true); // the test result sits on the test block
+  assert.equal(sm.steps[3]!.targets[0], 'フォルダ外は拒否（想定どおり）'); assert.equal(sm.steps[3]!.refusedOnly, true);
+  assert.equal(sm.said, 'Reading the spec first.');
+  assert.deepEqual(sm.todos.map((t) => t.state), ['done', 'now', 'todo']);
+  assert.deepEqual(sm.files, [{ file: 'core/curve.py', times: 2 }, { file: 'ui/presets.py', times: 1 }]);
+  assert.equal(sm.errors, 1); assert.equal(sm.refused, 1);
+  assert.equal(sm.now?.group, 'screen'); assert.match(sm.now!.text, /VM/);
+  assert.equal(sm.mix.edit, 3);
+  assert.equal(commandKind('node --experimental-strip-types --test test/a.test.ts').group, 'test');
+  assert.equal(commandKind('npm test').group, 'test');
+  assert.equal(commandKind('ls -la src').group, 'look');
+  assert.equal(commandKind('git diff --stat').label, 'git diff');
+  const { testTally } = await import('../src/activity.ts');
+  assert.deepEqual(testTally('# tests 12\n# pass 12\n# fail 0'), { text: '12件合格', failed: false });
+  assert.equal(testTally('nothing here'), null);
+});
+
+test('intent: the role\'s own "いま:" line leads; it goes stale when the role moves on without a new one', async () => {
+  const { summarizeActivity, statusLine } = await import('../src/activity.ts');
+  assert.equal(statusLine('Plan done.\n**いま: フォントの読み込みを調べる**'), 'フォントの読み込みを調べる');
+  assert.equal(statusLine('今：テストを書く'), 'テストを書く');
+  assert.equal(statusLine('nothing'), null);
+  const log = [line({ type: 'assistant', message: { content: [{ type: 'text', text: 'いま: 文字化けの原因を確かめるため、フォントを調べる' }] } }), use('Read', { file_path: '/w/p/a.py' })].join('\n');
+  let sm = summarizeActivity(parseActivity(log, '/w/p'));
+  assert.equal(sm.intent, '文字化けの原因を確かめるため、フォントを調べる');
+  assert.equal(sm.said, null, 'a bare status line is not repeated as a speech bubble');
+  const long = [log, ...Array.from({ length: 30 }, () => use('Read', { file_path: '/w/p/b.py' }))].join('\n');
+  sm = summarizeActivity(parseActivity(long, '/w/p', 100));
+  assert.equal(sm.intent, null);
+});

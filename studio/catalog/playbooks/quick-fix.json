@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "quick-fix",
+  "name": "小さな修正",
+  "status": "active",
+  "summary": "1人で作り、監査で確かめる。変更が広がったら新規構築へ移る。",
+  "when": "The project already has working code, and the request is a small, clear change: a bug fix, a small feature, a refactor that touches a few files.",
+  "roles": [
+    "builder",
+    "auditor"
+  ],
+  "settings": {
+    "builder": "single",
+    "builderModel": "coder",
+    "council": false,
+    "maxRounds": 2,
+    "needsRequest": true
+  },
+  "switches": [
+    {
+      "when": "more files changed than the limit, or a round made no progress",
+      "to": "build",
+      "decidedBy": "auto",
+      "changedFilesOver": 8
+    }
+  ]
+}

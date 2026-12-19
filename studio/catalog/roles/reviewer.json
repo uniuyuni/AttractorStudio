@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "reviewer",
+  "name": "レビュー役",
+  "status": "active",
+  "purpose": "差分を独立に読む（ponytail の手順）。作業指示も作る側の報告も見ない。",
+  "sees": "review",
+  "prompts": [
+    "lens-code-review.md"
+  ],
+  "output": "Must fix / Should fix の一覧",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "報告を書き終える",
+  "model": "audit",
+  "runsAs": [
+    "lens-code-review"
+  ]
+}

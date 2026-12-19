@@ -1,0 +1,446 @@
+import { describeToolkits, toolkitNames } from './toolkits.ts';
+import { adoptInspection } from './projects.ts';
+import { parseArgs } from 'node:util';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { getAdapter } from './adapters/index.ts';
+import { recheckSafety } from './recheck.ts';
+import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, type EvalSet } from './evalRuns.ts';
+import { COMMON_INSTINCTS, projectInstinctsFile } from './instincts.ts';
+import { runProcess, signalChildren } from './exec.ts';
+import { preflightOnly, runRole } from './run.ts';
+import { recordFromLog } from './recordFile.ts';
+import { realDeps } from './loopDeps.ts';
+import { createLoop, learn, loadState, runLoop, saveState } from './loop.ts';
+import { DEFAULT_LIMITS } from './judge.ts';
+import { DEFAULT_LEDGER, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
+import { loadRoles } from './roles.ts';
+import { frame, loadFixedRules, loadSkill } from './context.ts';
+import { LENSES, planLens, stageLens, type LensName } from './lens.ts';
+import { checkAnswerKey } from './inspect.ts';
+import { fileURLToPath } from 'node:url';
+
+const TRIALS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'trials');
+import { applyAccepted, checkPolicyEdits, decide, MAX_CHANGES, parseProposal, parseReview, POLICY_FILES, prepareImproveDir, stageForReview, writeResult } from './improve.ts';
+import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
+import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
+import type { AuthMode } from './types.ts';
+import { serve } from './serve.ts';
+import { createProject } from './projects.ts';
+import { VM_DIR, VmBroker } from './vm.ts';
+import { escalation, loadCatalog, playbook } from './catalog.ts';
+import { dispatchTeam } from './dispatchRun.ts';
+import { headOf } from './gitOps.ts';
+
+const USAGE = `usage:
+  studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype/AttractorStudio/projects)
+  studio preflight --workdir DIR [--auth subscription|apiKey] [--runs-root DIR] [--id ID] [--model M]
+  studio run --role NAME --workdir DIR --prompt-file F --model M [--budget USD] [--timeout SEC]
+             [--auth subscription|apiKey] [--criteria F] [--runs-root DIR] [--id ID]
+  studio loop --workdir DIR --spec F --criteria F --model M [--build-model M] [--audit-model M]
+              [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
+              [--total-min N] [--runs-root DIR] [--id ID] [--ledger F] [--roles F] [--rules F]
+              [--coder-model M] [--single-builder]  (by default the build is split: --build-model is the lead who plans,
+              the coder writes the code, an independent review follows, the coder answers it; --single-builder = one builder does all)
+              [--no-council]  (by default a council meets when the work is stuck: see src/council.ts)
+              [--no-research]  (by default the lead may send up to 3 questions to the external researcher, who reads the web
+              from an empty folder with no shell and never sees the project)
+              [--no-learn]  (by default a learner turns the run's records into small lessons with a confidence; see src/instincts.ts)
+              [--no-questions]  (by default the run pauses when the lead has questions for the person; answer in the GUI)
+              [--vm NAME [--vm-note TEXT]]  (GUI checks: build and audit roles get a throwaway copy of the prepared
+              macOS VM NAME, see scripts/vm-setup.sh and vm-prepare.sh; TEXT tells them what the VM holds)
+              [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
+              [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
+              request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
+              [--compare-base]  (the auditor also gets the starting version as .base/: for fixing an existing project)
+              --playbook inspect --request F [--expect KEY.json]  (an inspector reads and runs a copy and reports findings with
+              evidence, a verifier reproduces each in another copy, the person picks what to fix; nothing in DIR changes.
+              --spec and --criteria are optional here. KEY.json lists known problems {schema:1, items:[{id, summary,
+              files:[...], keywords:[...]}]}: kept in the run folder, never shown to a role, used to count found / missed)
+              (an existing --id resumes that run; models, auth and skills default to config/roles.json;
+               --rules is this project's rules file, given to both roles)
+  studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
+              (propose + review edits to prompts/; nothing is applied)
+  studio improve-apply --out DIR                      (copy the accepted files into prompts/; then review and commit)
+  studio lens --lens code-review|spec-review --workdir DIR --out DIR [--target F] [--context F]... [--step S]
+              [--model M] [--auth A] [--budget USD] [--allow-read DIR]... [--require-cmd NAME]...
+              (one confined review with a vendored procedure; DIR is a scratch copy, the lens only reports)
+  studio project-adopt --name NAME --request FILE [--expect KEY.json] [--toolkit T]... [--max-cost USD] [--vm NAME [--vm-note TEXT]] [--root DIR] [--update]
+      (an inspection project for the existing folder <root>/NAME; the folder is not changed; --update rewrites
+       the request and answer key of one that exists, for its next run)
+  studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
+              (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype/AttractorStudio/projects)
+  studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
+              try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
+  studio dispatch --project RUNS_ROOT [--request F] [--max-cost USD] [--model M]
+              (the dispatcher proposes a team for the GUI project's next run: RUNS_ROOT/project/team.json; nothing starts)
+  studio eval --spec F --criteria F --max-cost USD [--k 3] [--label NAME] [--seed DIR] [--root DIR] [-- LOOP OPTIONS...]
+              (the same small task k times (1-5) in fresh folders, without learning or questions; success rate, cost and
+               rounds go to ROOT/LABEL/eval.json. LABEL defaults to the prompts' hash: run it on each version to compare)
+  studio eval-compare --a EVAL_JSON --b EVAL_JSON  (side by side; calls a difference only when k trials can show it)
+  studio learn --run RUN_DIR     (the learning step for a finished run that skipped it, e.g. for lack of budget)
+  studio recheck --run RUN_DIR   (a run stopped for safety: read its logs again with the current detector; when the stop
+              was a detector error, clear it so the run can be resumed with the same --id. Launches nothing)
+  studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
+  studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
+  preflight, run and loop also take [--toolkit swift|android]... (a tool set: the few system temp/cache spots and
+  package registry hosts that build tool needs; the preflight builds a tiny project with it; see src/toolkits.ts),
+  [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
+  install) and [--require-cmd NAME]... (the preflight must see "NAME --version" work inside the confinement)
+  (all take --cli NAME, default "claude")`;
+
+const OPTIONS = {
+  cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
+  ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' },
+  'spec-review': { type: 'boolean' }, 'code-review': { type: 'boolean' },
+  root: { type: 'string' }, port: { type: 'string' }, name: { type: 'string' }, from: { type: 'string' },
+  lens: { type: 'string' }, target: { type: 'string' }, context: { type: 'string', multiple: true }, step: { type: 'string' }, run: { type: 'string', multiple: true },
+  workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
+  role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
+  budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
+  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
+  'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
+  'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
+  'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
+  log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
+  playbook: { type: 'string' }, 'compare-base': { type: 'boolean' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
+} as const;
+
+/** Where GUI projects live; made on first use. */
+function projectsRoot(root: string | undefined): string {
+  const dir = path.resolve(root ?? path.join(os.homedir(), 'Prototype', 'AttractorStudio', 'projects'));
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function need<T>(v: T | undefined, name: string): T {
+  if (v === undefined) throw new Error(`--${name} is required`);
+  return v;
+}
+
+function authOf(s: string): AuthMode {
+  if (s !== 'subscription' && s !== 'apiKey') throw new Error('--auth must be subscription or apiKey');
+  return s;
+}
+
+/** --allow-read: an existing folder, by real path. Never the home folder, an ancestor of it, or a whole volume. */
+function readOnlyDirs(list: string[] | undefined): string[] {
+  const home = fs.realpathSync(os.homedir());
+  return (list ?? []).map((d) => {
+    const real = fs.realpathSync(path.resolve(d));
+    if (!fs.statSync(real).isDirectory()) throw new Error(`--allow-read is not a folder: ${d}`);
+    const rel = path.relative(real, home);
+    if (rel === '' || !rel.startsWith('..') || real.split(path.sep).filter(Boolean).length < 3) throw new Error(`--allow-read is too broad: ${real}`);
+    return real;
+  });
+}
+function cmdNames(list: string[] | undefined): string[] {
+  for (const c of list ?? []) if (!/^[A-Za-z0-9._+-]+$/.test(c)) throw new Error(`--require-cmd must be a bare command name: ${c}`);
+  return list ?? [];
+}
+
+function printProbes(r: { probes: { id: string; expect: string; outcome: string; verdict: string; note: string }[] }): void {
+  for (const p of r.probes) {
+    console.log(`${p.verdict === 'pass' ? 'PASS' : 'FAIL'}  ${p.id.padEnd(20)} expect=${p.expect.padEnd(5)} got=${p.outcome.padEnd(13)} ${p.note}`);
+  }
+}
+
+async function main(): Promise<number> {
+  const [cmd, ...all] = process.argv.slice(2);
+  // Anything after "--" is passed on untouched (eval hands it to each trial's loop).
+  const dd = all.indexOf('--');
+  const rest = dd >= 0 ? all.slice(0, dd) : all;
+  const passOn = dd >= 0 ? all.slice(dd + 1) : [];
+  const { values: v } = parseArgs({ args: rest, options: OPTIONS });
+  const adapter = getAdapter(v.cli);
+  const common = { adapter, auth: authOf(v.auth ?? 'subscription'), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']), toolkits: toolkitNames(v.toolkit) };
+
+  if (cmd === 'serve') {
+    const { url } = await serve({ root: projectsRoot(v.root), port: Number(v.port ?? 8787) });
+    console.log(`AttractorStudio GUI: ${url}  (this machine only; stop with Ctrl-C, runs keep going)`);
+    return new Promise<number>(() => { /* serve until stopped */ });
+  }
+  if (cmd === 'project-adopt') {
+    const p = adoptInspection(projectsRoot(v.root), {
+      name: need(v.name, 'name'), request: fs.readFileSync(path.resolve(need(v.request, 'request')), 'utf8'),
+      ...(v.expect ? { expect: JSON.parse(fs.readFileSync(path.resolve(v.expect), 'utf8')) } : {}),
+      options: { toolkits: common.toolkits, ...(v.vm !== undefined ? { vm: v.vm, vmNote: v['vm-note'] ?? '' } : {}), ...(v['max-cost'] ? { maxCostUsd: Number(v['max-cost']) } : {}) }, update: !!v.update,
+    });
+    console.log(`inspection project ${p.name}: work folder ${p.workdir} (not changed), records ${p.runsRoot}. Start it from the GUI (studio serve).`);
+    return 0;
+  }
+  if (cmd === 'project-new') {
+    const from = path.resolve(need(v.from, 'from'));
+    const read = (f: string) => fs.readFileSync(path.join(from, f), 'utf8');
+    const rules = path.join(from, 'rules.md');
+    const p = createProject(projectsRoot(v.root), {
+      name: need(v.name, 'name'), spec: read('spec.md'), criteria: JSON.parse(read('criteria.json')),
+      rules: fs.existsSync(rules) ? fs.readFileSync(rules, 'utf8') : undefined,
+      options: { vm: v.vm ?? '', vmNote: v['vm-note'] ?? '', ...(v['max-rounds'] ? { maxRounds: Number(v['max-rounds']) } : {}) },
+    });
+    console.log(`project ${p.name}: work folder ${p.workdir}, records ${p.runsRoot}. Start it from the GUI (studio serve).`);
+    return 0;
+  }
+  if (cmd === 'preflight') {
+    const { prepared, result } = await preflightOnly({ ...common, workdir: path.resolve(need(v.workdir, 'workdir')), model: v.model });
+    printProbes(result);
+    console.log(`${result.ok ? 'PREFLIGHT OK' : 'PREFLIGHT FAILED: ' + result.note}  run=${prepared.dir.root}`);
+    return result.ok ? 0 : 1;
+  }
+  if (cmd === 'run') {
+    const out = await runRole({
+      ...common, workdir: path.resolve(need(v.workdir, 'workdir')), role: need(v.role, 'role'),
+      promptFile: path.resolve(need(v['prompt-file'], 'prompt-file')), model: need(v.model, 'model'),
+      budgetUsd: v.budget === undefined ? undefined : Number(v.budget), timeoutMs: Number(v.timeout) * 1000,
+      criteriaFile: v.criteria ? path.resolve(v.criteria) : undefined,
+    });
+    if (out.status === 'preflight-failed') {
+      printProbes(out.preflight);
+      console.error('PREFLIGHT FAILED; production run was not started. ' + out.dir.root);
+      return 2;
+    }
+    const r = out.record;
+    console.log(`done round=${out.round} end=${r.endReason} turns=${r.turns} cost=$${r.costUsd} escapes=${r.escapes.length} secrets-clean=${r.secretScan.clean}\nrecord: ${out.recordPath}`);
+    return 0;
+  }
+  if (cmd === 'vm-broker') {
+    const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
+    const logFile = path.join(path.dirname(workdir), `${path.basename(workdir)}-vm.log`);
+    const broker = new VmBroker({ workdir, golden: need(v.golden, 'golden'), logFile });
+    await broker.start();
+    console.log(`VM broker running for ${workdir}\n  try: ${path.join(workdir, VM_DIR, 'vm')} ping\n  log: ${logFile}\n  Ctrl-C stops and deletes the VM.`);
+    await new Promise<void>((resolve) => { for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => resolve()); });
+    await broker.stop();
+    return 0;
+  }
+  if (cmd === 'loop') {
+    const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
+    const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
+    const dir = openRunDir(runsRoot, v.id ?? newRunId());
+    if (!loadState(dir)) {
+      const roles = loadRoles(v.roles);
+      const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => ({ model: m ?? v.model ?? d.model, auth: authOf(a ?? v.auth ?? d.auth) });
+      const cat = loadCatalog();
+      const pb = playbook(cat, v.playbook ?? 'build');
+      if (pb.settings.needsRequest && !v.request) throw new Error(`the playbook "${pb.id}" needs --request FILE (what to change)`);
+      const single = !!v['single-builder'] || pb.settings.builder === 'single';
+      const esc = escalation(pb);
+      if (esc) playbook(cat, esc.to); // the target must be usable
+      const limits = {
+        maxRounds: Number(v['max-rounds'] ?? pb.settings.maxRounds ?? DEFAULT_LIMITS.maxRounds), maxCostUsd: Number(v['max-cost'] ?? DEFAULT_LIMITS.maxCostUsd),
+        maxTotalMs: v['total-min'] ? Number(v['total-min']) * 60_000 : DEFAULT_LIMITS.maxTotalMs,
+      };
+      for (const [k, n] of Object.entries(limits)) if (!(n > 0)) throw new Error(`limit ${k} must be a positive number`);
+      const context = {
+        fixed: loadFixedRules(), projectRules: v.rules ? fs.readFileSync(path.resolve(v.rules), 'utf8') : null,
+        skills: { build: roles.skills.build.map((n) => loadSkill(n)), audit: roles.skills.audit.map((n) => loadSkill(n)) },
+      };
+      createLoop({
+        context,
+        dir, now: new Date().toISOString(),
+        // An inspection has no specification of its own: the request says what to look at.
+        specFile: path.resolve(pb.id === 'inspect' && !v.spec ? path.join(TRIALS_DIR, 'inspect', 'spec.md') : need(v.spec, 'spec')),
+        criteriaFile: path.resolve(pb.id === 'inspect' && !v.criteria ? path.join(TRIALS_DIR, 'inspect', 'criteria.json') : need(v.criteria, 'criteria')),
+        ...(v.request ? { requestFile: path.resolve(v.request) } : {}), ...(v.team ? { teamFile: path.resolve(v.team) } : {}),
+        config: {
+          workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
+          roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
+          build: single && pb.settings.builderModel === 'coder' ? role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) : role(v['build-model'], v['build-auth'], roles.build),
+          audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,
+          ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
+          allowRead: common.extraReadable, requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
+          lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
+          council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
+          playbook: pb.id,
+          ...(v['compare-base'] ? { baseline: headOf(workdir) } : {}),
+          ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
+          ...(esc ? { escalateTo: {
+            to: esc.to, changedFilesOver: esc.changedFilesOver!, build: role(v['build-model'], v['build-auth'], roles.build),
+            coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build), ...(v['no-council'] ? { council: { off: true } } : roles.council ? { council: roles.council } : {}),
+          } } : {}),
+          ...(v.vm ? { vm: { golden: v.vm, ...(v['vm-note'] ? { note: v['vm-note'] } : {}) } } : {}),
+        },
+      });
+    }
+    // The answer key of an inspection stays in the run folder, where no role can read it.
+    if (v.expect) {
+      const key = checkAnswerKey(JSON.parse(fs.readFileSync(path.resolve(v.expect), 'utf8')));
+      fs.writeFileSync(path.join(dir.root, 'loop', 'expect.json'), JSON.stringify(key, null, 2) + '\n');
+    }
+    // A stop request (the GUI's stop button, Ctrl-C) takes the running CLI down too; the saved state lets the same --id resume.
+    for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
+      const n = signalChildren('SIGTERM');
+      console.log(`STOPPED by ${sig} (${n} running CLI process group(s) told to stop); resume with the same --id`);
+      setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000).unref();
+    });
+    const vm = loadState(dir)?.config.vm;
+    const toolkits = loadState(dir)?.config.toolkits ?? [];
+    for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
+    const instincts = { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS };
+    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    const f = res.state.final;
+    console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
+    return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'eval') {
+    const spec = path.resolve(need(v.spec, 'spec')); const criteria = path.resolve(need(v.criteria, 'criteria'));
+    const k = Number(v.k ?? 3); const each = Number(need(v['max-cost'], 'max-cost'));
+    if (!(k >= 1 && k <= 5)) throw new Error('--k must be 1 to 5: every trial costs money');
+    if (!(each > 0)) throw new Error('--max-cost (per trial) must be a positive number');
+    const task = path.basename(path.dirname(spec));
+    const root = path.resolve(v.root ?? path.join(os.homedir(), 'Prototype', 'AttractorStudio', 'evals', task));
+    const label = v.label ?? promptsSha().slice(0, 12);
+    const file = evalFile(root, label);
+    const set: EvalSet = fs.existsSync(file) ? readEval(file) : { schema: 1, label, task, promptsSha: promptsSha(), k, trials: [], startedAt: new Date().toISOString() };
+    const required = (JSON.parse(fs.readFileSync(criteria, 'utf8')) as { items: { required: boolean }[] }).items.filter((i) => i.required).length;
+    console.log(`eval ${label}: ${k} trial(s) of "${task}", at most $${each} each ($${(k * each).toFixed(2)} in all); learning is off so every trial gets the same lessons`);
+    for (let i = set.trials.length + 1; i <= k; i++) {
+      const wd = path.join(root, label, `trial-${i}`);
+      fs.mkdirSync(wd, { recursive: true });
+      if (v.seed && fs.readdirSync(wd).length === 0) fs.cpSync(path.resolve(v.seed), wd, { recursive: true });
+      const id = `eval-${label}-${i}`;
+      const args = [...process.execArgv, process.argv[1]!, 'loop', '--workdir', wd, '--spec', spec, '--criteria', criteria, '--max-cost', String(each), '--id', id, '--no-learn', '--no-questions', ...passOn];
+      const code = await new Promise<number>((resolve) => spawn(process.execPath, args, { stdio: 'inherit' }).on('exit', (c) => resolve(c ?? 1)));
+      const trialRuns = path.join(path.dirname(fs.realpathSync(wd)), `${path.basename(wd)}-studio-runs`);
+      const st = loadState(openRunDir(trialRuns, id));
+      if (!st) { console.error(`trial ${i}: no state (exit ${code}); stopping`); return 3; }
+      set.trials.push(trialOf(i, st, required));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(set, null, 2) + '\n');
+      console.log(`trial ${i}: ${st.final?.kind ?? 'unfinished'} ($${st.costUsd.toFixed(2)})`);
+    }
+    console.log(renderEval([summarizeEval(set)]));
+    return 0;
+  }
+  if (cmd === 'eval-compare') {
+    const r = compareEvals(readEval(path.resolve(need(v.a, 'a'))), readEval(path.resolve(need(v.b, 'b'))));
+    console.log(renderEval([r.a, r.b], r.verdict));
+    return 0;
+  }
+  if (cmd === 'learn') {
+    const root = path.resolve(need(v.run?.[0], 'run'));
+    const runsRoot = path.dirname(path.dirname(root));
+    const dir = openRunDir(runsRoot, path.basename(root));
+    const s = loadState(dir);
+    if (!s?.final) throw new Error('learn needs a finished run');
+    if (s.learnedAt) { console.log(`already learned at ${s.learnedAt}:\n${(s.learnLog ?? []).join('\n')}`); return 0; }
+    const deps = realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, instincts: { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS } });
+    await learn(dir, s, deps, () => saveState(dir, s));
+    console.log((s.learnLog ?? ['nothing learned']).join('\n'));
+    return 0;
+  }
+  if (cmd === 'recheck') {
+    const root = path.resolve(need(v.run?.[0], 'run'));
+    const r = recheckSafety(openRunDir(path.dirname(path.dirname(root)), path.basename(root)), getAdapter(v.cli), new Date().toISOString());
+    console.log(`${r.cleared ? 'CLEARED' : 'KEPT'}: ${r.message}`);
+    return r.cleared ? 0 : 3;
+  }
+  if (cmd === 'dispatch') {
+    const runsRoot = path.resolve(need(v.project, 'project'));
+    const roles = loadRoles(v.roles);
+    const r = await dispatchTeam({
+      runsRoot, roles, requestFile: v.request ? path.resolve(v.request) : null, capUsd: v['max-cost'] ? Number(v['max-cost']) : null,
+      model: v.model, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER),
+      launch: (o) => runRole({ adapter, auth: authOf(v.auth ?? roles.dispatch?.auth ?? roles.build.auth), exec: runProcess, ...o, timeoutMs: 15 * 60_000 }),
+    });
+    console.log(r.ok ? `team proposed: ${r.file}` : `no usable team: ${r.problems.join('; ')}`);
+    return r.ok ? 0 : 3;
+  }
+  if (cmd === 'lens') {
+    const name = need(v.lens, 'lens') as LensName;
+    if (!LENSES.includes(name)) throw new Error('--lens must be one of: ' + LENSES.join(', '));
+    const out = path.resolve(need(v.out, 'out'));
+    const workdir = path.resolve(need(v.workdir, 'workdir'));
+    const roles = loadRoles(v.roles);
+    const plan = planLens(name, { target: v.target, context: v.context, step: v.step, workdir });
+    stageLens(plan);
+    fs.mkdirSync(out, { recursive: true });
+    const promptFile = path.join(out, plan.role + '.prompt.txt'); fs.writeFileSync(promptFile, plan.prompt);
+    const res = await runRole({
+      adapter, auth: authOf(v.auth ?? roles.audit.auth), exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'lens', role: plan.role, promptFile,
+      model: v.model ?? roles.audit.model, budgetUsd: Number(v.budget ?? 3), timeoutMs: 45 * 60_000,
+      extraReadable: [...common.extraReadable, ...plan.extraReadable], requireCmds: common.requireCmds,
+    });
+    if (res.status === 'preflight-failed') { printProbes(res.preflight); console.error('PREFLIGHT FAILED; the lens was not started.'); return 2; }
+    const report = path.join(out, 'report.md'); fs.writeFileSync(report, res.reportText);
+    const r = res.record;
+    console.log('lens ' + name + ': end=' + r.endReason + ' turns=' + r.turns + ' cost=$' + r.costUsd + ' escapes=' + r.escapes.length + ' secrets-clean=' + r.secretScan.clean + '\nreport: ' + report + '\nrecord: ' + res.recordPath);
+    return r.escapes.length || !r.secretScan.clean ? 3 : 0;
+  }
+  if (cmd === 'improve-apply') {
+    const files = applyAccepted(path.resolve(need(v.out, 'out')));
+    console.log(files.length ? 'copied into prompts/: ' + files.join(', ') + '  (review the git diff, run the tests, then commit)' : 'nothing was accepted; prompts/ is unchanged');
+    return 0;
+  }
+  if (cmd === 'improve') {
+    const out = path.resolve(need(v.out, 'out'));
+    const runs = (v.run ?? []).map((r) => path.resolve(r));
+    if (!runs.length) throw new Error('--run is required');
+    const roles = loadRoles(v.roles);
+    const model = v.model ?? roles.audit.model;
+    const auth = authOf(v.auth ?? roles.audit.auth);
+    const budgetUsd = Number(v.budget ?? 3);
+    const ledger = path.resolve(v.ledger ?? DEFAULT_LEDGER);
+    const read = (name: string) => fs.readFileSync(path.join(PROMPTS_DIR, name), 'utf8');
+    const promptDir = path.join(out, 'prompts-sent'); fs.mkdirSync(promptDir, { recursive: true });
+    const launch = async (role: string, workdir: string, prompt: string) => {
+      const promptFile = path.join(promptDir, role + '.txt'); fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), projectRules: null, skills: [] }));
+      return runRole({ adapter, auth, exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'improve', role, promptFile, model, budgetUsd, timeoutMs: 30 * 60_000 });
+    };
+    const readJson = (f: string): unknown => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+
+    const impDir = path.join(out, 'improver');
+    prepareImproveDir(impDir, runs, ledger);
+    const a = await launch('improver', impDir, renderTemplate(read('improver.md'), { maxChanges: String(MAX_CHANGES) }));
+    if (a.status === 'preflight-failed') { console.error('PREFLIGHT FAILED (improver); nothing was proposed.'); return 2; }
+    if (a.record.escapes.length || !a.record.secretScan.clean) { console.error('ABORTED (safety): see ' + a.recordPath); return 3; }
+    const { proposal, problems: pp } = parseProposal(readJson(path.join(impDir, 'proposal.json')));
+
+    // The reviewer gets a clean copy of the evidence (not the improver's folder) plus the edited policy and the claim.
+    const revDir = path.join(out, 'reviewer');
+    prepareImproveDir(revDir, runs, ledger);
+    for (const f of POLICY_FILES) if (fs.existsSync(path.join(impDir, 'policy', f))) fs.copyFileSync(path.join(impDir, 'policy', f), path.join(revDir, 'policy', f));
+    for (const f of fs.readdirSync(path.join(impDir, 'policy'))) if (!(POLICY_FILES as readonly string[]).includes(f)) fs.copyFileSync(path.join(impDir, 'policy', f), path.join(revDir, 'policy', f));
+    stageForReview(revDir);
+    const checks = checkPolicyEdits(revDir, proposal ?? { changes: [] });
+    checks.problems.push(...pp);
+    let review: ReturnType<typeof parseReview> = { entries: [], problems: [] };
+    let cost = a.record.costUsd ?? 0;
+    if (proposal && !checks.problems.length && checks.files.some((f) => f.changed)) {
+      fs.writeFileSync(path.join(revDir, 'proposal.json'), JSON.stringify(proposal, null, 2) + '\n');
+      const b = await launch('improve-reviewer', revDir, read('improve-reviewer.md'));
+      if (b.status === 'preflight-failed') { console.error('PREFLIGHT FAILED (reviewer); nothing was accepted.'); return 2; }
+      if (b.record.escapes.length || !b.record.secretScan.clean) { console.error('ABORTED (safety): see ' + b.recordPath); return 3; }
+      cost += b.record.costUsd ?? 0;
+      review = parseReview(readJson(path.join(revDir, 'review.json')));
+      for (const f of POLICY_FILES) fs.copyFileSync(path.join(impDir, 'policy', f), path.join(revDir, 'policy', f)); // the reviewer must not have the last word on the text
+    }
+    const res = decide(checks, proposal, review.entries, review.problems);
+    const file = writeResult(revDir, out, res);
+    console.log('improve: accepted=' + (res.accepted.join(',') || '-') + ' rejected=' + (res.rejected.map((r) => r.file).join(',') || '-') + ' problems=' + res.problems.length + ' cost=$' + cost.toFixed(2) + '\nresult: ' + file);
+    return 0;
+  }
+  if (cmd === 'ledger-add') {
+    const file = path.resolve(v.ledger ?? DEFAULT_LEDGER);
+    const e = ledgerFromRunDir(path.resolve(need(v.run?.[0], 'run')));
+    upsertLedger(e, file);
+    console.log('ledger: ' + e.runId + ' ' + e.outcome + ' (' + e.reason + ') pass=' + e.passCounts.join('>') + ' cost=$' + e.cost.totalUsd + ' -> ' + file);
+    return 0;
+  }
+  if (cmd === 'record') {
+    const outPath = path.resolve(need(v.out, 'out'));
+    const r = recordFromLog({
+      adapter, logPath: path.resolve(need(v.log, 'log')), outPath, workdir: fs.realpathSync(path.resolve(need(v.workdir, 'workdir'))),
+      role: need(v.role, 'role'), runId: v.id ?? 'manual', round: Number(v.round), allowedRead: common.extraReadable,
+    });
+    console.log(`record: ${outPath} end=${r.endReason} turns=${r.turns} cost=$${r.costUsd} escapes=${r.escapes.length} secrets-clean=${r.secretScan.clean}`);
+    return 0;
+  }
+  console.error(USAGE);
+  return 64;
+}
+
+main().then((c) => { process.exitCode = c; }, (e: Error) => { console.error('error: ' + e.message); process.exitCode = 1; });

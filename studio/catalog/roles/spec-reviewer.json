@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "spec-reviewer",
+  "name": "仕様レビュー役",
+  "status": "active",
+  "purpose": "仕様の抜けと矛盾を探す（EGM の手順）。",
+  "sees": null,
+  "prompts": [
+    "lens-spec-review.md"
+  ],
+  "output": "指摘の一覧（助言。要件は増やさない）",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "報告を書き終える",
+  "model": "audit",
+  "runsAs": [
+    "lens-spec-review"
+  ]
+}

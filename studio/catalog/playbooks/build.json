@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "build",
+  "name": "新規構築",
+  "status": "active",
+  "summary": "設計 → コーディング → 独立レビュー → 修正 → 監査を巡回する（今の巡回）。",
+  "when": "Requirements and acceptance criteria exist and the work is a new program, a new feature, or a change that touches many files.",
+  "roles": [
+    "lead",
+    "coder",
+    "reviewer",
+    "auditor",
+    "council-member",
+    "chair",
+    "spec-reviewer"
+  ],
+  "settings": {
+    "builder": "split",
+    "council": true,
+    "maxRounds": 3,
+    "needsRequest": false
+  },
+  "switches": [
+    {
+      "when": "the lead or the auditor reports a contradiction or a gap in the specification",
+      "to": "define",
+      "decidedBy": "person"
+    },
+    {
+      "when": "tests or the app cannot run for reasons of the environment, twice in a row",
+      "to": "diagnose",
+      "decidedBy": "auto"
+    },
+    {
+      "when": "the lead writes that it does not know how to do it",
+      "to": "research",
+      "decidedBy": "auto"
+    }
+  ]
+}
