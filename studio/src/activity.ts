@@ -24,6 +24,10 @@ export interface ActivityItem {
   status?: string;
   /** An error line that belongs to a test run (shown in the detail list; the summary puts it on the test block). */
   ofTest?: boolean;
+  /** The tool call this line is about: the GUI fetches its whole input and output on a click (activityDetail). */
+  ref?: string;
+  /** The whole of a message that `text` cut short. */
+  full?: string;
 }
 
 /** The plain-language kinds of work the summary groups steps into. */
@@ -136,10 +140,11 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
       for (const c of e.message?.content ?? []) {
         if (c.type === 'text' && String(c.text ?? '').trim()) {
           const st = statusLine(String(c.text));
-          items.push({ kind: 'say', text: cut(oneLine(c.text), 300), sub, group: 'think', ...(st ? { status: st } : {}) });
+          const said = oneLine(c.text);
+          items.push({ kind: 'say', text: cut(said, 300), sub, group: 'think', ...(st ? { status: st } : {}), ...(said.length > 300 ? { full: cut(String(c.text).trim(), 8000) } : {}) });
         }
         else if (c.type === 'tool_use') {
-          const it: ActivityItem = { ...describeTool(String(c.name), c.input ?? {}, workdir), sub };
+          const it: ActivityItem = { ...describeTool(String(c.name), c.input ?? {}, workdir), sub, ...(c.id ? { ref: String(c.id) } : {}) };
           if (c.id) { byId.set(String(c.id), it); if (c.name === 'Bash') cmdById.set(String(c.id), String(c.input?.command ?? '')); }
           items.push(it);
         }
@@ -154,7 +159,7 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
           if (t) from.target = t.text;
           if (c.is_error || (t && t.failed)) from.failed = true;
           if (c.is_error && !t) from.target = '失敗';
-          if (c.is_error) items.push({ kind: 'error', text: cut(oneLine(body), 200), sub, group: 'trouble', ofTest: true });
+          if (c.is_error) items.push({ kind: 'error', text: cut(oneLine(body), 200), sub, group: 'trouble', ofTest: true, ref: String(c.tool_use_id ?? '') });
           continue;
         }
         if (c.is_error) {
@@ -165,14 +170,14 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
           const lastLine = body.trim().split('\n').filter((l: string) => l.trim() && !/^exit code \d+$/i.test(l.trim())).pop() ?? '';
           const tried = from ? cut(oneLine(from.target ?? from.text), 30) : '';
           const target = unapproved ? '承認が要る形のため実行されず（害なし）' : refused ? 'フォルダ外は拒否（想定どおり）' : `${tried ? tried + ' → ' : ''}${cut(oneLine(lastLine), 40)}`;
-          items.push({ kind: 'error', text: cut(oneLine(body), 200), sub, group: 'trouble', refused, target });
+          items.push({ kind: 'error', text: cut(oneLine(body), 200), sub, group: 'trouble', refused, target, ref: String(c.tool_use_id ?? '') });
         }
       }
     } else if (e.type === 'result') {
       items.push({ kind: 'done', group: 'done', text: `この役は終わりました（${e.subtype ?? ''}${typeof e.total_cost_usd === 'number' ? '、$' + e.total_cost_usd.toFixed(2) : ''}）` });
     }
   }
-  return items.slice(-max).map((i) => ({ ...i, text: mask(i.text), ...(i.target ? { target: mask(i.target) } : {}), ...(i.todos ? { todos: i.todos.map((t) => ({ ...t, text: mask(t.text) })) } : {}) }));
+  return items.slice(-max).map((i) => ({ ...i, text: mask(i.text), ...(i.full ? { full: mask(i.full) } : {}), ...(i.target ? { target: mask(i.target) } : {}), ...(i.todos ? { todos: i.todos.map((t) => ({ ...t, text: mask(t.text) })) } : {}) }));
 }
 
 /** The role's `いま: …` line (see PROGRESS_NOTE in context.ts), if a message has one. */
@@ -286,6 +291,30 @@ export function runActivity(runRoot: string, workdir: string | null, running: bo
   const shot = newestShot(workdir);
   if (shot) out.shot = { name: path.basename(shot.file), at: shot.at };
   return out;
+}
+
+/** One tool call of a role's log in full, for the GUI's click on a line: what was asked and what came back (keys masked). */
+export function activityDetail(runRoot: string, log: string, ref: string): { tool: string; input: string; output: string } | null {
+  if (!/^[\w.-]+$/.test(log) || !/^[\w-]+$/.test(ref)) return null;
+  const f = path.join(runRoot, 'rounds', log + '.jsonl');
+  if (!fs.existsSync(f)) return null;
+  let tool = '', input = '', output = '', found = false;
+  for (const raw of fs.readFileSync(f, 'utf8').split('\n')) {
+    if (!raw.includes(ref)) continue;
+    let e: any;
+    try { e = JSON.parse(raw); } catch { continue; }
+    for (const c of e.message?.content ?? []) {
+      if (c.type === 'tool_use' && c.id === ref) {
+        found = true; tool = String(c.name);
+        input = typeof c.input?.command === 'string' ? c.input.command : JSON.stringify(c.input ?? {}, null, 2);
+      } else if (c.type === 'tool_result' && c.tool_use_id === ref) {
+        output = Array.isArray(c.content) ? c.content.map((x: any) => x.text ?? '').join('\n') : String(c.content ?? '');
+      }
+    }
+  }
+  if (!found) return null;
+  const clip = (t: string) => (t.length > 20_000 ? t.slice(0, 10_000) + '\n…（中略）…\n' + t.slice(-10_000) : t);
+  return { tool, input: mask(clip(input)), output: mask(clip(output)) };
 }
 
 export function newestShot(workdir: string | null): { file: string; at: number } | null {

@@ -20,7 +20,7 @@ import {
 import { loadRoles } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
-import { newestShot, runActivity } from './activity.ts';
+import { activityDetail, newestShot, runActivity } from './activity.ts';
 import { councilViews } from './councilView.ts';
 import { recheckSafety } from './recheck.ts';
 import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
@@ -127,6 +127,12 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const s = readState(runRoot);
       return runActivity(runRoot, s?.config.workdir ?? null, runBrief(runRoot).status === 'running');
+    },
+    'GET /api/activity-detail': (q) => {
+      const runRoot = runRootOf(q.get('project'), q.get('id'));
+      const d = activityDetail(runRoot, q.get('log') ?? '', q.get('ref') ?? '');
+      if (!d) throw new HttpError(404, 'no such step in that log');
+      return d;
     },
     'GET /api/council': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));

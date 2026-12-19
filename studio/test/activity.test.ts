@@ -122,3 +122,26 @@ test('activity: grep finding nothing is an answer, an unapproved command is harm
   assert.match(items[2]!.target!, /承認が要る形/);
   assert.match(items[4]!.target!, /→ error: no such module Foo/);
 });
+
+test('activity: a line keeps a reference to its step, and the whole step can be read back with keys masked', async () => {
+  const { activityDetail } = await import('../src/activity.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'act-detail-'));
+  fs.mkdirSync(path.join(root, 'rounds'));
+  const long = 'x'.repeat(500);
+  const log = [
+    line({ type: 'assistant', message: { content: [{ type: 'text', text: `いま: 調べる ${long}` }] } }),
+    line({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'swift test --no-parallel' } }] } }),
+    line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', is_error: true, content: 'Exit code 1\nkey sk-ant-api03-abcdefghijkl\n' + 'y'.repeat(30000) } ] } }),
+  ].join('\n');
+  fs.writeFileSync(path.join(root, 'rounds', '03-build.jsonl'), log);
+  const items = parseActivity(log, '/w');
+  assert.equal(items[0]!.full!.length > 300, true);
+  assert.equal(items[1]!.ref, 'toolu_1');
+  assert.equal(items[2]!.ref, 'toolu_1');
+  const d = activityDetail(root, '03-build', 'toolu_1')!;
+  assert.equal(d.input, 'swift test --no-parallel');
+  assert.doesNotMatch(d.output, /abcdefghijkl/);
+  assert.ok(d.output.length < 21_000 && /中略/.test(d.output));
+  assert.equal(activityDetail(root, '../x', 'toolu_1'), null);
+  assert.equal(activityDetail(root, '03-build', 'nope'), null);
+});

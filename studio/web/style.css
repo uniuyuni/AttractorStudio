@@ -53,7 +53,12 @@ input.narrow { width: 110px; }
 .crit th:nth-child(5), .crit td:nth-child(5) { width: 70px; }
 
 .activity { list-style: none; padding: 0; margin: 0; font-size: 12px; max-height: 520px; overflow: auto; }
-.activity li { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); word-break: break-word; }
+.activity li { padding: 3px 0; border-bottom: 1px dashed var(--line); word-break: break-word; }
+.activity li .line { display: flex; gap: 8px; }
+.activity li.can-open .line { cursor: pointer; }
+.activity li.can-open .line:hover { background: rgba(0,0,0,.03); }
+.activity li .more pre { color: var(--ink); max-height: 360px; overflow: auto; white-space: pre-wrap; font-size: 12px; margin: 4px 0 6px 2em; }
+.activity li .more > .small { margin-left: 2em; }
 .activity li .icon { width: 1.5em; flex: none; text-align: center; }
 .activity li.sub { padding-left: 1.5em; opacity: .8; }
 .activity li.k-say { color: var(--ink); }
@@ -127,3 +132,4 @@ details.card > .card { border: none; padding: 0; margin: 8px 0 0; }
 .stat { display: flex; flex-direction: column; padding: 6px 14px; border: 1px solid var(--line); border-radius: 10px; min-width: 110px; }
 .stat b { font-size: 20px; font-variant-numeric: tabular-nums; } .stat.bad b { color: var(--bad); }
 td.verdict { font-weight: 600; white-space: nowrap; } td.v-confirmed { color: var(--ok); } td.v-not-reproduced, td.v-not-a-problem { color: var(--muted); text-decoration: line-through; } td.v-none { color: var(--warn); }
+.plain { font-weight: 400; }

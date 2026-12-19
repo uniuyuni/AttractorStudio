@@ -20,7 +20,22 @@ function h(tag, attrs, ...kids) {
   for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return el;
 }
-const show = (...nodes) => { view.replaceChildren(...nodes.filter((n) => n !== null && n !== undefined)); };
+/** Folded sections the person opened, by key, so the page's automatic refresh does not close them. */
+const openKeys = new Set();
+let shownHash = null;
+const show = (...nodes) => {
+  const same = shownHash === location.hash; const y = window.scrollY;
+  view.replaceChildren(...nodes.filter((n) => n !== null && n !== undefined));
+  for (const d of view.querySelectorAll('details[data-key]')) {
+    if (openKeys.has(d.dataset.key)) d.open = true;
+    d.addEventListener('toggle', () => { if (d.open) openKeys.add(d.dataset.key); else openKeys.delete(d.dataset.key); });
+  }
+  if (same) window.scrollTo(0, y); // a refresh of the same page keeps its place
+  shownHash = location.hash;
+};
+/** Lines of the activity list the person opened, and what was fetched for them. */
+const openSteps = new Set();
+const stepCache = new Map();
 
 async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json', 'x-studio-token': TOKEN } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -236,7 +251,7 @@ function activityCard(name, id, act, running) {
   // 2. What it is doing now, in one line, and what it last said.
   // The role's own words for what it is doing and why come first; the line built from its tool calls goes under them.
   const nowLine = sm.now || sm.intent ? h('div', { class: 'now g-' + (sm.now ? sm.now.group : 'think') + (live ? ' live' : '') }, h('span', { class: 'big' }, g(sm.now ? sm.now.group : 'think')[0]),
-    h('div', {}, h('div', {}, (live ? '' : '最後: ') + (sm.intent || sm.now.text)), sm.intent && sm.now ? h('div', { class: 'small muted', style: 'font-weight:400' }, sm.now.text) : null)) : null;
+    h('div', {}, h('div', {}, (live ? '' : '最後: ') + (sm.intent || sm.now.text)), sm.intent && sm.now ? h('div', { class: 'small muted plain' }, sm.now.text) : null)) : null;
   const said = sm.said ? h('div', { class: 'said' }, sm.said) : null;
   const slow = live && quiet > 120 ? h('p', { class: 'small muted' }, 'しばらく新しい動きがありません。長い考えごとや、テストや VM の操作のような時間のかかるコマンドを待っている間は、表示が増えません。') : null;
   // 3. Its own to-do list.
@@ -249,8 +264,31 @@ function activityCard(name, id, act, running) {
       st.targets.length ? h('div', { class: 'targets' }, st.targets.join('、')) : null)))) : null;
   const files = sm.files.length ? h('div', {}, h('h3', {}, '書いたファイル'), h('div', { class: 'chips' }, sm.files.map((f) => h('span', { class: 'chip', title: f.file }, f.file.split('/').pop(), f.times > 1 ? h('span', { class: 'n' }, ` ×${f.times}`) : null)))) : null;
   // 5. Everything, for when the person wants the detail.
-  const list = h('ul', { class: 'activity' }, act.items.slice().reverse().map((it) => h('li', { class: 'k-' + it.kind + (it.sub ? ' sub' : '') }, h('span', { class: 'icon' }, KIND[it.kind] || '・'), h('span', {}, it.text))));
-  const details = h('details', { class: 'raw' }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件）`), list);
+  // A click on a line shows the whole step: the full message, or the tool's whole input and output (fetched once).
+  const stepLine = (it) => {
+    const key = `${id}|${act.log}|${it.ref || ''}|${it.kind}|${it.text.slice(0, 40)}`;
+    const more = h('div', { class: 'more' });
+    const fill = () => {
+      if (it.full) { more.replaceChildren(h('pre', {}, it.full)); return; }
+      const got = stepCache.get(key);
+      if (got) { more.replaceChildren(...(got.error ? [h('p', { class: 'err' }, got.error)] : [h('div', { class: 'small muted' }, got.tool), h('pre', {}, got.input), got.output ? h('div', { class: 'small muted' }, '結果') : null, got.output ? h('pre', {}, got.output) : null].filter(Boolean))); return; }
+      more.replaceChildren(h('span', { class: 'small muted' }, '読み込んでいます…'));
+      api('GET', `/api/activity-detail?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&log=${encodeURIComponent(act.log)}&ref=${encodeURIComponent(it.ref)}`)
+        .then((d) => { stepCache.set(key, d); fill(); }).catch((e) => { stepCache.set(key, { error: e.message }); fill(); });
+    };
+    const can = !!(it.full || it.ref);
+    const li = h('li', { class: 'k-' + it.kind + (it.sub ? ' sub' : '') + (can ? ' can-open' : ''), title: can ? 'クリックで全文' : '' },
+      h('div', { class: 'line' }, h('span', { class: 'icon' }, KIND[it.kind] || '・'), h('span', {}, it.text)), more);
+    if (can) {
+      if (openSteps.has(key)) fill(); else more.hidden = true;
+      li.firstChild.addEventListener('click', () => {
+        if (openSteps.has(key)) { openSteps.delete(key); more.hidden = true; } else { openSteps.add(key); more.hidden = false; fill(); }
+      });
+    }
+    return li;
+  };
+  const list = h('ul', { class: 'activity' }, act.items.slice().reverse().map(stepLine));
+  const details = h('details', { class: 'raw', 'data-key': `raw|${id}` }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件。行をクリックで全文）`), list);
   const shotUrl = act.shot ? `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` : null;
   const shot = shotUrl ? h('div', {}, h('h3', {}, 'VM の最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'VM の最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
   const main = h('div', {}, nowLine, said, slow, flow, mixBar(sm.mix), files);
@@ -444,7 +482,7 @@ async function runView(name, id) {
       (s?.learned ?? []).length ? h('div', {}, h('h3', {}, 'この実行に渡した学び'), h('ul', {}, s.learned.map((i) => h('li', { class: 'small' }, `${i.id}（確信度 ${i.confidence}）${i.when} → ${i.do}`)))) : null,
       (s?.learnLog ?? []).length ? h('div', {}, h('h3', {}, '実行のあとで学んだこと'), h('ul', {}, s.learnLog.map((l) => h('li', { class: 'small' }, l)))) : null,
       councils.length ? h('div', {}, h('h3', {}, '評議会'), h('ul', {}, councils), h('p', { class: 'small muted' }, '決定と各委員の答えは「報告と監査」の loop/councils にあります。')) : null),
-    ...cv.filter((c) => !c.live).map((c) => h('details', { class: 'card' }, h('summary', {}, `評議会（${c.round}巡の前）の委員ごとの答え`), councilCard(c))),
+    ...cv.filter((c) => !c.live).map((c) => h('details', { class: 'card', 'data-key': `council|${id}|${c.round}` }, h('summary', {}, `評議会（${c.round}巡の前）の委員ごとの答え`), councilCard(c))),
     h('div', { class: 'two' },
       h('div', { class: 'card' }, h('h2', {}, '引き継ぎメモ（STATUS.md）'), d.status ? markdown(d.status) : h('p', { class: 'muted' }, 'まだありません。')),
       h('div', { class: 'card' }, h('h2', {}, '報告と監査'), d.files.length ? files : h('p', { class: 'muted' }, 'まだありません。'), viewer)),
