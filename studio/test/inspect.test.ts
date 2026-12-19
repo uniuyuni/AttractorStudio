@@ -169,3 +169,15 @@ test('inspect run: a project that is already a git repo gets no commit, and its 
   assert.equal(fs.readFileSync(path.join(workdir, 'STATUS.md'), 'utf8'), 'the project\'s own status\n');
   assert.ok(fs.existsSync(path.join(dir.root, 'STATUS.md')), 'the hand-over note goes to the records folder');
 });
+
+test('a Japanese title and 説明 reach the fix card, with the severity in Japanese', () => {
+  const rep = '## Findings\n### F1. ペインが git を起動し続ける\n- 説明: Git の状態が取れないフォルダを開くと、描き直しのたびに git が動き続けます。\n- Severity: major\n- Where: Sources/Git/GitService.swift:40\n- What happens: status fails -> retried on every redraw\n- Evidence: test printed 31 launches\n- Confidence: high\n\n## Suspicions\n- None.\n';
+  const f = parseFindings(rep);
+  assert.match(f[0]!.plain, /描き直しのたびに/);
+  assert.equal(f[0]!.severity, 'major');
+  const v = parseVerdicts('{"verdicts":[{"id":"F1","verdict":"confirmed","note":"再現した"}]}', ['F1']).verdicts;
+  const qs = parseQuestions(fixQuestions(f, v));
+  assert.match(qs[0]!.text, /F1（中）ペインが git を起動し続ける/);
+  assert.match(qs[0]!.detail ?? '', /描き直しのたびに/);
+  assert.match(fixRequest(f, v, renderAnswers(qs, [{ id: 'Q1', choice: 0 }])), /F1\. ペインが/);
+});

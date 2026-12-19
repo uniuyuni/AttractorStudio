@@ -342,13 +342,15 @@ function questionsCard(name, id, qs, inspect) {
 }
 
 /** The inspect playbook's result: each finding with the verifier's verdict, and the score against the answer key if one was given. */
+const SEV_JA = { critical: '重大', major: '中', minor: '軽微', unknown: '不明' };
 function inspectionCard(ins) {
   const V = { confirmed: ['再現した', 'ok'], 'not-reproduced': ['再現しなかった', 'muted'], 'not-a-problem': ['問題ではない', 'muted'] };
   const sc = ins.score;
   const rows = ins.findings.map((f) => {
     const v = ins.verdicts.find((x) => x.id === f.id);
     const [label, cls] = v ? V[v.verdict] : ['未確認', 'warn'];
-    return h('tr', {}, h('td', {}, h('b', {}, f.id), ' ', f.title), h('td', {}, v && v.severity && v.severity !== 'unknown' ? v.severity : f.severity), h('td', { class: 'small' }, f.where),
+    const sv = v && v.severity && v.severity !== 'unknown' ? v.severity : f.severity;
+    return h('tr', {}, h('td', {}, h('b', {}, f.id), ' ', f.title, f.plain ? h('div', { class: 'small muted' }, f.plain) : null), h('td', {}, SEV_JA[sv] || sv), h('td', { class: 'small' }, f.where),
       h('td', { class: 'verdict v-' + (v ? v.verdict : 'none') }, label), h('td', { class: 'small muted' }, v ? v.note : ''));
   });
   return h('div', { class: 'card' }, h('h2', {}, '点検の結果'),

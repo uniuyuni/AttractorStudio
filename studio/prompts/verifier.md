@@ -17,7 +17,7 @@ You are the verifier. Another reviewer, whom you cannot ask, reported the findin
 - Give the severity you would give it (critical, major or minor); it may differ from the reviewer's.
 
 ## Your final message
-One JSON block and nothing else:
+The person reads Japanese: write each `note` in Japanese, in plain words. One JSON block and nothing else:
 ```json
-{"verdicts": [{"id": "F1", "verdict": "confirmed", "severity": "major", "note": "what you ran or read, in one or two sentences"}]}
+{"verdicts": [{"id": "F1", "verdict": "confirmed", "severity": "major", "note": "何を試し、何が起きたか（日本語で1〜2文）"}]}
 ```

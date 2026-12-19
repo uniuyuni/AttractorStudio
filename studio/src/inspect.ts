@@ -11,7 +11,14 @@
 import path from 'node:path';
 
 export type Severity = 'critical' | 'major' | 'minor' | 'unknown';
-export interface Finding { id: string; title: string; severity: Severity; where: string; what: string; evidence: string; confidence: string }
+export interface Finding {
+  id: string;
+  /** One line, in Japanese for the person (older reports: English). */
+  title: string;
+  severity: Severity; where: string; what: string; evidence: string; confidence: string;
+  /** The `説明` field: two or three plain Japanese sentences for the person who decides whether to fix it. */
+  plain: string;
+}
 export type VerdictKind = 'confirmed' | 'not-reproduced' | 'not-a-problem';
 export interface Verdict { id: string; verdict: VerdictKind; severity?: Severity; note: string }
 
@@ -33,6 +40,8 @@ export interface InspectionScore {
 }
 
 const SEVERITIES: Severity[] = ['critical', 'major', 'minor'];
+/** Severity as the person reads it on the screen. */
+export const SEVERITY_JA: Record<Severity, string> = { critical: '重大', major: '中', minor: '軽微', unknown: '不明' };
 const sev = (s: string | undefined): Severity => { const v = String(s ?? '').trim().toLowerCase(); return (SEVERITIES as string[]).includes(v) ? (v as Severity) : 'unknown'; };
 
 /** The `## Findings` section of the inspector's report (prompts/inspector.md). */
@@ -46,10 +55,10 @@ export function parseFindings(report: string): Finding[] {
     if (!head) continue;
     const field = (name: string) => {
       const label = (n: string) => `^\\s*[-*]\\s*\\**(?:${n})(?::\\**|\\**\\s*:)`;
-      const f = new RegExp(`${label(name)}\\s*([\\s\\S]*?)(?=${label('Severity|Where|What happens|Evidence|Confidence')}|(?![\\s\\S]))`, 'im').exec(p);
+      const f = new RegExp(`${label(name)}\\s*([\\s\\S]*?)(?=${label('Severity|Where|What happens|Evidence|Confidence|説明')}|(?![\\s\\S]))`, 'im').exec(p);
       return f ? f[1]!.trim() : '';
     };
-    out.push({ id: head[1]!, title: head[2]!.trim(), severity: sev(field('Severity')), where: field('Where'), what: field('What happens'), evidence: field('Evidence'), confidence: field('Confidence').toLowerCase() });
+    out.push({ id: head[1]!, title: head[2]!.trim(), severity: sev(field('Severity')), where: field('Where'), what: field('What happens'), evidence: field('Evidence'), confidence: field('Confidence').toLowerCase(), plain: field('説明') });
   }
   return out;
 }
@@ -121,7 +130,8 @@ export function fixQuestions(findings: Finding[], verdicts: Verdict[]): string {
   return rows.map((f, i) => {
     const v = verdicts.find((x) => x.id === f.id)!;
     const s = v.severity && v.severity !== 'unknown' ? v.severity : f.severity;
-    return `### Q${i + 1}. ${f.id}（${s}）${f.title}\n${f.where}${f.what ? `: ${f.what}` : ''}\n確認役: ${v.note || '再現できた'}\n` +
+    const about = f.plain || `${f.where}${f.what ? `: ${f.what}` : ''}`;
+    return `### Q${i + 1}. ${f.id}（${SEVERITY_JA[s]}）${f.title}\n${about}\n場所: ${f.where}\n確認役: ${v.note || '再現できた'}\n` +
       `- [x] 直す: 次の小さな修正で直す\n- [ ] 直さない: 意図どおりか、直す価値が低い\n- [ ] あとで判断する: 今回は直さず、一覧に残す`;
   }).join('\n\n');
 }
@@ -146,7 +156,8 @@ export function renderInspection(findings: Finding[], verdicts: Verdict[], score
     lines.push('| 指摘 | 重さ | 場所 | 確認役の判定 | メモ |', '|---|---|---|---|---|');
     for (const f of findings) {
       const v = verdicts.find((x) => x.id === f.id);
-      lines.push(`| ${f.id} ${f.title.replace(/\|/g, '/')} | ${v?.severity && v.severity !== 'unknown' ? v.severity : f.severity} | ${f.where.replace(/\|/g, '/')} | ${v ? V[v.verdict] : '未確認'} | ${(v?.note ?? '').replace(/\|/g, '/').replace(/\n/g, ' ')} |`);
+      const title = (f.title + (f.plain ? `<br>${f.plain}` : '')).replace(/\|/g, '/').replace(/\n/g, ' ');
+      lines.push(`| ${f.id} ${title} | ${SEVERITY_JA[v?.severity && v.severity !== 'unknown' ? v.severity : f.severity]} | ${f.where.replace(/\|/g, '/')} | ${v ? V[v.verdict] : '未確認'} | ${(v?.note ?? '').replace(/\|/g, '/').replace(/\n/g, ' ')} |`);
     }
   }
   if (score) {

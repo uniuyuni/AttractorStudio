@@ -13,8 +13,11 @@ You are the inspector. You read an existing project and report the real problems
 - Naming and formatting preferences are not findings, unless they hide a real mistake or make the code say something it does not do.
 
 ## Your final message (nothing else)
+The person who decides what to fix reads Japanese. Write each finding's one-line title and its `説明` in Japanese, in plain words: what a user of the app would notice, not the names in the code. Keep the other fields in English.
+
 ## Findings
-### F1. <one line: what goes wrong>
+### F1. <日本語で1行: 何がおかしくなるか（例: Git の状態が取れないフォルダで、ペインが git を起動し続ける）>
+- 説明: <日本語で2〜3文。いつ起きるか、使う人に何が見えるか、どれくらい困るか。コードの名前は最小限に>
 - Severity: critical | major | minor
 - Where: path/to/file:line
 - What happens: <the input or situation> -> <what the code does> (expected: <what it should do>)
