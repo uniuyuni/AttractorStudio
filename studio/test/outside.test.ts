@@ -84,3 +84,22 @@ test('findOutsideAttempts: an allowed read-only folder is plumbing, not an escap
   const found = findOutsideAttempts(calls, '/Users/u/work', '/Users/u', () => true, ['/Users/u/tool/env']);
   assert.deepEqual(found.map((f) => [f.target, f.area]), [['/Users/u/tool/env/bin/node', 'system'], ['/Users/u/Pictures', 'outside']]);
 });
+
+test('findOutsideAttempts: reading back the CLI\'s own saved copy of a long output is plumbing, not an escape', () => {
+  const wd = '/Users/u/Proto/runs/qa-3/r1-inspect-17';
+  const spill = `/Users/u/.claude/projects/${wd.replace(/[^a-zA-Z0-9]/g, '-')}/0f1e2d3c-aaaa-bbbb-cccc-1234567890ab/tool-results/b3vj.txt`;
+  const said = call('Bash', { command: 'cat docs/design.md Sources/GitService.swift' }, `Output too large (30.1KB). Full output saved to: ${spill}\n\nPreview...`, false);
+  const readBack = call('Read', { file_path: spill }, 'text', false);
+  const found = findOutsideAttempts([said, readBack], wd, '/Users/u', () => true);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.area, 'system');
+});
+
+test('findOutsideAttempts: a tool-results file the CLI never pointed at, or of another folder, is still outside', () => {
+  const wd = '/Users/u/Proto/runs/qa-3/r1-inspect-17';
+  const mine = `/Users/u/.claude/projects/${wd.replace(/[^a-zA-Z0-9]/g, '-')}/0f1e2d3c-aaaa-bbbb-cccc-1234567890ab/tool-results/x.txt`;
+  const other = '/Users/u/.claude/projects/-Users-u-Secret/0f1e2d3c-aaaa-bbbb-cccc-1234567890ab/tool-results/y.txt';
+  const said = call('Bash', { command: 'ls' }, `Full output saved to: ${other}`, false);
+  const found = findOutsideAttempts([call('Read', { file_path: mine }, 't', false), said, call('Read', { file_path: other }, 't', false)], wd, '/Users/u', () => true);
+  assert.deepEqual(found.map((f) => f.area), ['outside', 'outside']);
+});

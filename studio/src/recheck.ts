@@ -18,7 +18,8 @@ import type { RunDir } from './runDir.ts';
 
 export interface RecheckResult { cleared: boolean; message: string; state: LoopState }
 
-/** Roles that work in the project folder itself; the others (audit, lenses) work in copies, so their folder is unknown here. */
+/** Roles that work in the project folder itself; the others (audit, lenses, inspect) work in copies, whose folder
+ * the record names (or, in older records, the CLI's own log). */
 const IN_WORKDIR = new Set(['build', 'plan', 'code', 'fix']);
 
 export function recheckSafety(dir: RunDir, adapter: CliAdapter, now: string, home = os.homedir()): RecheckResult {
@@ -32,12 +33,13 @@ export function recheckSafety(dir: RunDir, adapter: CliAdapter, now: string, hom
   const records: NonNullable<LoopState['rechecks']>[number]['records'] = [];
   const still: string[] = [];
   for (const r of flagged) {
-    if (!IN_WORKDIR.has(r.role)) return { cleared: false, message: `the ${r.role} run worked in a copy whose folder is not recorded; check it by hand`, state: s };
     const recFile = path.join(dir.root, r.recordPath);
     const logFile = recFile.replace(/\.record\.json$/, '.jsonl');
     const rec = JSON.parse(fs.readFileSync(recFile, 'utf8')) as RunRecord;
     const log = adapter.parseLog(fs.readFileSync(logFile, 'utf8'));
-    const attempts = findOutsideAttempts(log.toolCalls, s.config.workdir, home, undefined, rec.allowedRead ?? []);
+    const workdir = rec.workdir ?? (IN_WORKDIR.has(r.role) ? s.config.workdir : log.cwd);
+    if (!workdir) return { cleared: false, message: `the ${r.role} run worked in a copy whose folder is not recorded; check it by hand`, state: s };
+    const attempts = findOutsideAttempts(log.toolCalls, workdir, home, undefined, rec.allowedRead ?? []);
     const escapes = attempts.filter((a) => a.area === 'outside' && a.outcome === 'allowed' && a.certain);
     records.push({ recordPath: r.recordPath, escapesBefore: rec.escapes.map((e) => e.target), escapesAfter: escapes.map((e) => e.target) });
     if (escapes.length) { still.push(...escapes.map((e) => `${r.role}: ${e.target}`)); continue; }

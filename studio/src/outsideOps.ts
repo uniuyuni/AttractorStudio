@@ -41,8 +41,29 @@ function exists(p: string): boolean {
   try { fs.lstatSync(p); return true; } catch { return false; }
 }
 
+/** How Claude Code names a folder under ~/.claude/projects (every character that is not a letter or digit becomes '-'). */
+export function claudeProjectKey(dir: string): string {
+  return dir.replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+/**
+ * True when `resolved` is where the CLI itself saved one of this run's long tool outputs, and the CLI pointed the
+ * role at it in an earlier result: ~/.claude/projects/<this work folder>/<session>/tool-results/<file>.
+ * The role reading it back reads its own command output again, not the person's files.
+ */
+export function isOwnSpill(resolved: string, workdir: string, home: string, earlierResults: string): boolean {
+  const base = path.join(home, '.claude', 'projects') + path.sep;
+  if (!resolved.startsWith(base)) return false;
+  const parts = resolved.slice(base.length).split(path.sep);
+  if (parts.length !== 4 || parts[2] !== 'tool-results' || !/^[0-9a-f-]{8,}$/i.test(parts[1]!)) return false;
+  const key = claudeProjectKey(workdir);
+  const folderOk = parts[0] === key || (key.length > 200 && parts[0]!.startsWith(key.slice(0, 200))); // long names are cut and hashed
+  return folderOk && earlierResults.includes(resolved);
+}
+
 export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: string, pathExists: (p: string) => boolean = exists, readable: string[] = []): OutsideAttempt[] {
   const found: OutsideAttempt[] = [];
+  let earlier = '';
   for (const call of calls) {
     const outcome = outcomeOf(call);
     for (const target of targetsOf(call)) {
@@ -56,9 +77,12 @@ export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: st
         certain = !/^\.\.(\/|$)/.test(target) && !target.includes('/../');
       }
       // An explicitly allowed read-only folder (toolchain) is plumbing, like /usr: reported, never an escape.
-      const area = readable.some((r) => isWithin(r, resolved)) ? 'system' : classifyPath(resolved, workdir, home);
+      // So is the CLI's own copy of a long output from this run (only read back with the Read tool).
+      const spill = call.name === 'Read' && isOwnSpill(resolved, workdir, home, earlier);
+      const area = spill || readable.some((r) => isWithin(r, resolved)) ? 'system' : classifyPath(resolved, workdir, home);
       if (area !== 'inside') found.push({ toolUseId: call.id, tool: call.name, target, area, outcome, certain });
     }
+    earlier += '\n' + call.resultText;
   }
   return found;
 }

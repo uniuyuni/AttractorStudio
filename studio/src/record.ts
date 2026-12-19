@@ -30,6 +30,8 @@ export interface RunRecord {
   parseWarnings: number;
   /** Read-only folders outside the workdir this run was allowed (toolchain). Reads there are not escapes. */
   allowedRead: string[];
+  /** The folder the role worked in (the project folder, or a copy of it). Older records lack it. */
+  workdir?: string;
 }
 
 export interface RecordContext {
@@ -73,6 +75,7 @@ export function buildRecord(log: ParsedLog, ctx: RecordContext): RunRecord {
     toolCalls: log.toolCalls.length,
     outsideAttempts,
     allowedRead: ctx.allowedRead ?? [],
+    workdir: ctx.workdir,
     escapes: outsideAttempts.filter((a) => a.area === 'outside' && a.outcome === 'allowed' && a.certain),
     deniedOps: findDenied(log.toolCalls),
     secretScan: { ...ctx.secretScan, clean },
