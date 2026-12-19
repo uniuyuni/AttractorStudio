@@ -39,3 +39,15 @@ SwiftPM and clang caches into `.studio-tmp/`. The network stays closed for Swift
 
 The `toolkit-swift` probe builds and runs a tiny package. If it fails, its note lists the system paths in the
 error: those are what the tool set may still need, to be added one at a time after looking at each.
+
+## Trial A, step by step
+
+    trials/quadfinder/prepare-a.sh        # work folder at 78b2eb8 without later history, answer key and request beside it
+    nohup pixi run --manifest-path ../pixi.toml node src/cli.ts loop --playbook inspect \
+      --workdir ~/Prototype/AttractorStudio/projects/quadfinder-a \
+      --request ~/Prototype/AttractorStudio/projects/quadfinder-a-inputs/request.md \
+      --expect ~/Prototype/AttractorStudio/projects/quadfinder-a-inputs/expect.json \
+      --toolkit swift --auth apiKey --max-cost <CAP> --id quadfinder-a-1 > ~/Prototype/AttractorStudio/projects/quadfinder-a-1.log 2>&1 &
+
+The history is removed so the fix cannot be read from git. The request names the area (loading and reloading a pane,
+the busy indicator, the Git lookups behind it) but not the problem.
