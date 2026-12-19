@@ -12,6 +12,14 @@ SRC="/Volumes/My Shared Files/host"
 [ -d "$SRC/Contents/Developer" ] || { echo "the host's Xcode is not shared at $SRC (run with SHARE=<path to Xcode.app>)"; exit 1; }
 echo "== Xcode to copy: $(defaults read "$SRC/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo '?')"
 
+echo "== macOS in the VM against what this Xcode needs"
+HAVE=$(sw_vers -productVersion)
+NEED=$(defaults read "$SRC/Contents/Info" LSMinimumSystemVersion 2>/dev/null || echo 0)
+echo "VM macOS $HAVE, Xcode needs $NEED or later"
+if [ "$(printf '%s\n%s\n' "$NEED" "$HAVE" | sort -V | head -1)" != "$NEED" ]; then
+  echo "THE VM'S macOS IS TOO OLD for this Xcode; nothing was copied"; exit 1
+fi
+
 echo "== free space in the VM"
 df -h / | tail -1
 FREE_GB=$(df -g / | awk 'NR==2 {print $4}')
