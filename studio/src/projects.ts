@@ -4,6 +4,7 @@
  * Records folders without `project.json` (runs started from the command line) are listed too, for monitoring and resuming.
  * Everything here is plain file I/O; starting processes lives in serve.ts.
  */
+import { TOOLKITS } from './toolkits.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseCriteria, type Criteria } from './criteria.ts';
@@ -28,6 +29,8 @@ export interface ProjectOptions {
   allowRead: string[];
   /** Commands the preflight must see working (passed as --require-cmd). */
   requireCmds: string[];
+  /** Tool sets (passed as --toolkit): the few system spots and registry hosts a build tool needs. */
+  toolkits: string[];
   /** Prepared macOS VM for GUI checks (scripts/vm-prepare.sh); empty = none. */
   vm: string;
   /** What the VM holds, told to the roles (e.g. which Python and packages). */
@@ -47,7 +50,7 @@ export const projectFile = (runsRoot: string) => path.join(runsRoot, 'project.js
 export const inputsDir = (runsRoot: string) => path.join(runsRoot, 'project');
 
 export function defaultOptions(): ProjectOptions {
-  return { buildModel: '', coderModel: '', auditModel: '', singleBuilder: false, specReview: false, codeReview: false, council: true, maxCostUsd: 6, maxRounds: 3, allowRead: [], requireCmds: [], vm: '', vmNote: '' };
+  return { buildModel: '', coderModel: '', auditModel: '', singleBuilder: false, specReview: false, codeReview: false, council: true, maxCostUsd: 6, maxRounds: 3, allowRead: [], requireCmds: [], toolkits: [], vm: '', vmNote: '' };
 }
 
 /** Checks the options a person typed; throws one Error listing every problem. */
@@ -61,6 +64,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (!(Number.isInteger(d.maxRounds) && d.maxRounds >= 1 && d.maxRounds <= 10)) errs.push('rounds must be a whole number from 1 to 10');
   if (!Array.isArray(d.allowRead) || !d.allowRead.every((p) => typeof p === 'string' && path.isAbsolute(p))) errs.push('read-only folders must be absolute paths');
   if (!Array.isArray(d.requireCmds) || !d.requireCmds.every((c) => typeof c === 'string' && CMD_RE.test(c))) errs.push('required commands must be bare command names');
+  if (!Array.isArray(d.toolkits) || !d.toolkits.every((t) => typeof t === 'string' && t in TOOLKITS)) errs.push(`tool sets must be among: ${Object.keys(TOOLKITS).join(', ')}`);
   if (typeof d.vm !== 'string' || !/^[A-Za-z0-9._-]{0,64}$/.test(d.vm)) errs.push('the VM name may use letters, digits, dot, dash and underscore');
   if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('the VM note must be text up to 1000 characters');
   if (errs.length) throw new Error(errs.join('; '));
@@ -208,6 +212,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   if (o.council === false) a.push('--no-council');
   for (const d of o.allowRead) a.push('--allow-read', d);
   for (const c of o.requireCmds) a.push('--require-cmd', c);
+  for (const t of o.toolkits ?? []) a.push('--toolkit', t);
   if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
   if (choice) {
     a.push('--playbook', choice.team.playbook, '--team', choice.teamFile);

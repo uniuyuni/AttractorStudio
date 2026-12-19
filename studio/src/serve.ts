@@ -5,6 +5,7 @@
  * (sent in a custom header, which a page on another site cannot send without a CORS preflight that is never granted).
  * Runs are started detached, so they keep going when the page or this server is closed.
  */
+import { describeToolkits, TOOLKITS } from './toolkits.ts';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -107,7 +108,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'GET /api/projects': () => ({ root, projects: listProjects(root) }),
     'GET /api/defaults': () => {
       const roles = loadRoles();
-      return { root, options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, roles: { build: roles.build.model, coder: roles.coder?.model ?? null, audit: roles.audit.model } };
+      return { root, options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: { build: roles.build.model, coder: roles.coder?.model ?? null, audit: roles.audit.model } };
     },
     'GET /api/run': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));

@@ -64,6 +64,8 @@ export interface ConfinementSpec {
   env: Record<string, string>;
   /** The web profile: WebSearch and WebFetch allowed, the shell (and anything that could run one) refused. */
   web?: boolean;
+  /** Hosts shell commands may reach (a tool set's package registries). Empty by default: no network. */
+  domains?: string[];
 }
 
 /** Files and env that make up one confinement. Files are written outside the workdir. */

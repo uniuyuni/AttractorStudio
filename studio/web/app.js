@@ -187,6 +187,7 @@ function optionsTable(o) {
     ['設計（作る役）のモデル', o.buildModel || '既定'], ['コーディングのモデル', o.singleBuilder ? '-' : o.coderModel || '既定'], ['監査のモデル', o.auditModel || '既定'],
     ['評議会', o.council === false ? '開かない' : '行き詰まったら開く'], ['仕様レビュー', o.specReview ? 'あり' : 'なし'], ['監査後のコードレビュー', o.codeReview ? 'あり' : 'なし'],
     ['巡数の上限', String(o.maxRounds)], ['読み取り専用フォルダ', o.allowRead.join(', ') || 'なし'], ['必須コマンド', o.requireCmds.join(', ') || 'なし'],
+    ['道具の組', (o.toolkits || []).join(', ') || 'なし（いちばん強い閉じ込め）'],
   ];
   return h('table', {}, rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v))));
 }
@@ -431,6 +432,7 @@ async function newView() {
     rounds: h('input', { type: 'number', class: 'narrow', min: '1', max: '10', step: '1', value: String(o.maxRounds) }),
     allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
   };
+  f.kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox', checked: (o.toolkits || []).includes(k.name) }), detail: k.detail }));
   f.allowRead.value = o.allowRead.join('\n');
   f.allowRead.style.minHeight = '48px';
 
@@ -461,6 +463,7 @@ async function newView() {
         buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), singleBuilder: f.single.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked, council: f.council.checked,
         maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
+        toolkits: f.kits.filter((k) => k.box.checked).map((k) => k.name),
       },
     };
     submit.disabled = true; err.textContent = '';
@@ -485,7 +488,9 @@ async function newView() {
       h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー（ponytail、1回 約0.3ドル）'),
       h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds),
       h('label', {}, '読み取り専用で見せるフォルダ（道具の置き場。1行に1つ）'), f.allowRead,
-      h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds),
+      h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
+      h('label', {}, '道具の組（選んだ道具に要る場所とライブラリの取得先だけを開けます。ホームフォルダは読めないまま、API キーは役のコマンドから見えません）'),
+      ...f.kits.map((k) => h('label', { class: 'check' }, k.box, k.detail))),
     err, submit);
   return 0;
 }

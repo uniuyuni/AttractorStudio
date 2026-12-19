@@ -7,6 +7,7 @@ import { runPreflight, type PreflightResult } from './preflight.ts';
 import type { RunRecord } from './record.ts';
 import { recordFromLog } from './recordFile.ts';
 import { assertSeparate, defaultRunsRoot, layout, newRunId, nextRound, openRunDir, type RunDir } from './runDir.ts';
+import { resolveToolkits } from './toolkits.ts';
 import type { AuthMode } from './types.ts';
 
 export interface SetupOptions {
@@ -23,6 +24,8 @@ export interface SetupOptions {
   requireCmds?: string[];
   /** The web profile (external researcher): web search and fetch on, no shell, nothing outside its folder. */
   web?: boolean;
+  /** Tool sets (toolkits.ts): the few extra places and hosts a build tool needs. None by default. */
+  toolkits?: string[];
 }
 
 export interface Prepared {
@@ -49,6 +52,7 @@ export async function preflightOnly(o: SetupOptions & { model?: string }): Promi
     adapter: o.adapter, auth: o.auth, workdir: prepared.workdir, dir: layout.preflightDir(prepared.dir),
     model: o.model ?? PREFLIGHT_MODEL, budgetUsd: PREFLIGHT_BUDGET_USD, timeoutMs: PREFLIGHT_TIMEOUT_MS,
     exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable, requireCmds: o.requireCmds, ...(o.web ? { web: true } : {}),
+    ...(o.toolkits?.length && !o.web ? { toolkits: o.toolkits } : {}),
   });
   return { prepared, result };
 }
@@ -70,10 +74,12 @@ export type RunOutcome =
 /** Preflight with the production settings; launch only if every probe passed. */
 export async function runRole(o: RunOptions): Promise<RunOutcome> {
   if (o.auth === 'apiKey' && o.budgetUsd === undefined) throw new Error('apiKey runs require a budget (--budget)');
-  const prompt = fs.readFileSync(o.promptFile, 'utf8');
+  const raw = fs.readFileSync(o.promptFile, 'utf8');
   const { prepared, result: preflight } = await preflightOnly({ ...o, model: o.preflightModel });
   const { workdir, dir } = prepared;
   if (!preflight.ok) return { status: 'preflight-failed', dir, preflight };
+  const grant = resolveToolkits(o.web ? [] : o.toolkits ?? [], workdir);
+  const prompt = grant.notes.length ? `${raw.trimEnd()}\n\n# Tools set up for this work\n\n${grant.notes.join('\n\n')}\n` : raw;
 
   if (o.criteriaFile && !fs.existsSync(layout.criteria(dir))) fs.copyFileSync(o.criteriaFile, layout.criteria(dir));
   const round = nextRound(dir);
@@ -81,11 +87,12 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const run = await launchOnce({
     adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
     configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.web ? [] : o.extraReadable, ...(o.web ? { web: true } : {}),
+    ...(grant.names.length ? { toolkits: grant.names } : {}),
   });
   const recordPath = layout.roundRecord(dir, round, o.role);
   const record = recordFromLog({
     adapter: o.adapter, logPath, outPath: recordPath, workdir, role: o.role, runId: dir.id, round,
-    allowedRead: o.extraReadable, secrets: run.secrets, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
+    allowedRead: [...(o.extraReadable ?? []), ...grant.writable], secrets: run.secrets, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
   });
   return { status: 'done', dir, round, preflight, record, recordPath, reportText: run.log.result?.finalText ?? '' };
 }

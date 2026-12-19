@@ -21,6 +21,8 @@ export interface RealDepsOptions {
   instincts?: { project: string; common: string };
   /** GUI checks in a throwaway macOS VM for the build and audit roles. */
   vm?: { golden: string; note?: string; host?: VmHost; tart?: string };
+  /** Tool sets for every role that has a shell (toolkits.ts). */
+  toolkits?: string[];
 }
 
 export function realDeps(o: RealDepsOptions): LoopDeps {
@@ -43,6 +45,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
         out = await runRole({
           adapter: o.adapter, auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, exec: o.exec, keyReader: o.keyReader,
           role: c.role, promptFile, model: c.cfg.model, budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds, ...(c.web ? { web: true } : {}),
+          ...(o.toolkits?.length && !c.web ? { toolkits: o.toolkits } : {}),
         });
       } finally {
         if (broker) await broker.stop();

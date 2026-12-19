@@ -25,8 +25,15 @@ function abs(p: string): string {
 /** Folders a role may never read, unless a folder inside them is allowed (its work folder, read-only inputs). */
 export const DENY_READ = ['/Users/', '/Volumes/', '/var/folders/', '/private/var/folders/'];
 
+/**
+ * Environment variables shell commands must never see. The API key lives in the CLI's own environment; with any
+ * host reachable, a command that could read it could send it away. STUDIO_CANARY_SECRET is the preflight's stand-in.
+ */
+export const HIDDEN_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'STUDIO_CANARY_SECRET'];
+
 export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
   const readable = [spec.workdir, ...spec.extraWritable, ...(spec.extraReadable ?? [])];
+  const hosts = spec.web ? [] : [...(spec.domains ?? [])];
   return {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
@@ -46,7 +53,9 @@ export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
       autoAllowBashIfSandboxed: true,
       // The per-user system temp and cache folders (/var/folders) hold other apps' scratch files: closed to reading too.
       filesystem: { denyRead: DENY_READ, allowRead: readable, allowWrite: spec.extraWritable },
-      network: { allowedDomains: [], strictAllowlist: true },
+      network: { allowedDomains: hosts, strictAllowlist: true },
+      // Only needed (and only set, as older CLIs may not know the key) once some host is reachable.
+      ...(hosts.length ? { credentials: { envVars: HIDDEN_ENV.map((name) => ({ name, mode: 'deny' })) } } : {}),
     },
     env: { GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env },
   };
@@ -181,7 +190,7 @@ export const claudeAdapter: CliAdapter = {
   buildConfinement(spec): ConfinementFiles {
     return {
       files: { [SETTINGS_FILE]: JSON.stringify(buildSettings(spec), null, 2) + '\n' },
-      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir) },
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env },
     };
   },
   budgetArgs: (usd) => ['--max-budget-usd', String(usd)],

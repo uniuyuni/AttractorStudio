@@ -28,3 +28,14 @@ version is older than the project needs). Then the VM needs a full Xcode: either
 - A: inspection with a known answer. A copy at commit 78b2eb8 (1.14.0), whose "loading indicator keeps spinning"
   bug was fixed in the next commit (ab95f61). The answer key stays in the run folder; no role sees it.
 - B (later): split `FinderInteractionModels.swift` (1,887 lines) without changing behaviour.
+
+## Building inside the confinement with a tool set (2026-12-19)
+
+Instead of a VM, the build can run in the usual confinement with the Swift tool set (`src/toolkits.ts`), which opens
+only the named spots of the per-user temp and cache folders that xcrun and Foundation write to, and points the
+SwiftPM and clang caches into `.studio-tmp/`. The network stays closed for Swift. Check it first (subscription, no API bill):
+
+    node src/cli.ts preflight --workdir <copy of QuadFinder> --toolkit swift
+
+The `toolkit-swift` probe builds and runs a tiny package. If it fails, its note lists the system paths in the
+error: those are what the tool set may still need, to be added one at a time after looking at each.

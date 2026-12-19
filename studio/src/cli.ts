@@ -1,3 +1,4 @@
+import { describeToolkits, toolkitNames } from './toolkits.ts';
 import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -78,7 +79,9 @@ const USAGE = `usage:
               was a detector error, clear it so the run can be resumed with the same --id. Launches nothing)
   studio ledger-add --run RUN_DIR [--ledger F]        (record a finished loop; loop does this itself)
   studio record --log F --workdir DIR --role NAME --out F [--id ID] [--round N]
-  preflight, run and loop also take [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
+  preflight, run and loop also take [--toolkit swift|android]... (a tool set: the few system temp/cache spots and
+  package registry hosts that build tool needs; the preflight builds a tiny project with it; see src/toolkits.ts),
+  [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
   install) and [--require-cmd NAME]... (the preflight must see "NAME --version" work inside the confinement)
   (all take --cli NAME, default "claude")`;
 
@@ -94,7 +97,7 @@ const OPTIONS = {
   spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
-  'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true },
+  'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
   playbook: { type: 'string' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
@@ -147,7 +150,7 @@ async function main(): Promise<number> {
   const passOn = dd >= 0 ? all.slice(dd + 1) : [];
   const { values: v } = parseArgs({ args: rest, options: OPTIONS });
   const adapter = getAdapter(v.cli);
-  const common = { adapter, auth: authOf(v.auth ?? 'subscription'), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']) };
+  const common = { adapter, auth: authOf(v.auth ?? 'subscription'), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']), toolkits: toolkitNames(v.toolkit) };
 
   if (cmd === 'serve') {
     const { url } = await serve({ root: projectsRoot(v.root), port: Number(v.port ?? 8787) });
@@ -233,7 +236,7 @@ async function main(): Promise<number> {
           build: single && pb.settings.builderModel === 'coder' ? role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) : role(v['build-model'], v['build-auth'], roles.build),
           audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,
           ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
-          allowRead: common.extraReadable, requireCmds: common.requireCmds,
+          allowRead: common.extraReadable, requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           playbook: pb.id,
@@ -258,8 +261,10 @@ async function main(): Promise<number> {
       setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000).unref();
     });
     const vm = loadState(dir)?.config.vm;
+    const toolkits = loadState(dir)?.config.toolkits ?? [];
+    for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
     const instincts = { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS };
-    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}) }));
+    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;

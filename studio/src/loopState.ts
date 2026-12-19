@@ -22,6 +22,8 @@ export interface LoopConfig {
   allowRead?: string[];
   /** Commands every preflight must see working inside the confinement. */
   requireCmds?: string[];
+  /** Tool sets (toolkits.ts) every shell role gets; saved so a resume uses the same ones. */
+  toolkits?: string[];
   /** Extra reviews with vendored procedures: the specification before round 1, the code beside every audit. Advisory only. */
   lenses?: { specReview?: boolean; codeReview?: boolean };
   /** GUI checks: the prepared macOS VM (Tart name) that build and audit roles may use, and what is in it. */
