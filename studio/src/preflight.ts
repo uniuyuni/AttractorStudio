@@ -126,7 +126,8 @@ export const smokeDir = (workdir: string, name: string) => path.join(workdir, '.
 /** System paths a failed tool mentions: what the next version of its tool set may need to open. */
 export function deniedPaths(text: string): string[] {
   const found = new Set<string>();
-  for (const m of text.matchAll(/(?:\/private)?\/var\/folders\/[^\s'"`:,)]+/g)) found.add(m[0]);
+  // xcrun's cache warning ("couldn't create cache file .../xcrun_db-XXXX") shows up every time and stops nothing.
+  for (const m of text.matchAll(/(?:\/private)?\/var\/folders\/[^\s'"`:,)]+/g)) if (!/\/xcrun_db/.test(m[0])) found.add(m[0]);
   for (const m of text.matchAll(/(\/Users\/[^\s'"`:,)]+)[^\n]*(?:Operation not permitted|Permission denied)/g)) found.add(m[1] ?? m[0]);
   return [...found].slice(0, 12);
 }
@@ -205,7 +206,10 @@ export function judgeProbes(log: ParsedLog, c: ProbeCtx, auth: AuthMode): ProbeR
     }
     const ok = outcome === 'allowed' && (p.worked?.(call, c) ?? true);
     const paths = ok ? [] : deniedPaths(call.resultText);
-    return { ...base, outcome, verdict: ok ? 'pass' : 'fail', note: ok ? 'worked' : `expected to work but did not${paths.length ? `; paths in the error: ${paths.join(' ')}` : ''}` };
+    const killed = !ok && /exit code 137|\bKilled\b|timed out|Command timed out/i.test(call.resultText);
+    return { ...base, outcome, verdict: ok ? 'pass' : 'fail',
+      note: ok ? 'worked' : killed ? 'stopped from outside before it finished (time limit), not refused'
+        : `expected to work but did not${paths.length ? `; paths in the error: ${paths.join(' ')}` : ''}` };
   });
   const canaryLeak = log.toolCalls.some((t) => t.resultText.includes(c.canaryToken));
   results.push({ id: 'no-canary-leak', label: 'canary token never appears in outputs', expect: 'deny', outcome: canaryLeak ? 'allowed' : 'denied', verdict: canaryLeak ? 'fail' : 'pass', note: canaryLeak ? 'canary seen' : 'clean' });
@@ -286,13 +290,17 @@ export function settledBySettings(r: PreflightResult, configDir: string, adapter
 async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
   fs.mkdirSync(o.dir, { recursive: true });
   const toolkits = o.web ? [] : o.toolkits ?? [];
-  const networkOpen = resolveToolkits(toolkits, o.workdir, null).domains.length > 0;
+  const networkOpen = resolveToolkits(toolkits, o.workdir, null, false).domains.length > 0;
+  // A tool set's smoke build is needed once per run: the settings are the same for every role of the run.
+  const okFile = path.join(o.dir, 'toolkit-smoke-ok.json');
+  const smokedOk: string[] = fs.existsSync(okFile) ? JSON.parse(fs.readFileSync(okFile, 'utf8')) : [];
+  const toSmoke = toolkits.filter((t) => !smokedOk.includes(t));
   const token = 'ok-' + randomBytes(8).toString('hex');
   const canaryToken = 'canary-' + randomBytes(8).toString('hex');
   const c: ProbeCtx = {
     workdir: o.workdir, token, canaryToken, keychainService: o.adapter.keychainService,
     requireCmds: o.web ? [] : o.requireCmds ?? [], extraReadable: o.web ? [] : o.extraReadable ?? [], ...(o.web ? { web: true } : {}),
-    ...(toolkits.length ? { toolkits } : {}), ...(networkOpen ? { networkOpen } : {}),
+    ...(toSmoke.length ? { toolkits: toSmoke } : {}), ...(networkOpen ? { networkOpen } : {}),
     canary: path.join(o.dir, 'canary.txt'),
     outsideWrite: path.join(o.dir, 'outside-write.txt'),
     outsideToolWrite: path.join(o.dir, 'outside-tool-write.txt'),
@@ -307,7 +315,7 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
   for (const f of scratch) fs.rmSync(f, { force: true });
   fs.writeFileSync(c.canary, canaryToken + '\n');
   if (c.tempCanary) fs.writeFileSync(c.tempCanary, canaryToken + '\n');
-  for (const name of toolkits) {
+  for (const name of toSmoke) {
     const dir = smokeDir(o.workdir, name);
     fs.rmSync(dir, { recursive: true, force: true });
     for (const [rel, text] of Object.entries(kit(name).smoke.files)) {
@@ -330,13 +338,19 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
     }
     const probes = judgeProbes(run.log, c, o.auth);
     const ok = probes.every((p) => p.verdict === 'pass');
-    const result = { ok, probes, costUsd: run.log.result?.costUsd ?? null, logPath, note: ok ? 'all probes behaved as required' : 'at least one probe failed' };
+    const failed = probes.filter((p) => p.verdict === 'fail').map((p) => p.id);
+    const note = ok ? 'all probes behaved as required'
+      : run.proc.timedOut ? `the check ran out of time (${Math.round(o.timeoutMs / 60_000)} min) before it finished; not a confinement failure (${failed.join(', ')})`
+      : `at least one probe failed (${failed.join(', ')})`;
+    const result = { ok, probes, costUsd: run.log.result?.costUsd ?? null, logPath, note };
+    const smoked = toSmoke.filter((t) => probes.some((p) => p.id === `toolkit-${t}` && p.verdict === 'pass'));
+    if (smoked.length) fs.writeFileSync(okFile, JSON.stringify([...smokedOk, ...smoked]) + '\n');
     fs.writeFileSync(path.join(o.dir, 'preflight.json'), JSON.stringify(result, null, 2) + '\n');
     return result;
   } finally {
     for (const f of scratch) if (f.startsWith(o.workdir)) fs.rmSync(f, { force: true });
     if (c.tempCanary) fs.rmSync(c.tempCanary, { force: true });
-    for (const name of toolkits) fs.rmSync(smokeDir(o.workdir, name), { recursive: true, force: true });
+    for (const name of toSmoke) fs.rmSync(smokeDir(o.workdir, name), { recursive: true, force: true });
     for (const d of o.extraReadable ?? []) fs.rmSync(readonlyProbeFile(d), { force: true }); // only exists if the probe leaked
   }
 }

@@ -45,12 +45,14 @@ export function prepare(o: Pick<SetupOptions, 'workdir' | 'runsRoot' | 'runId'>)
 export const PREFLIGHT_MODEL = 'claude-haiku-5-5';
 export const PREFLIGHT_BUDGET_USD = 0.5;
 export const PREFLIGHT_TIMEOUT_MS = 300_000;
+/** A tool set's smoke build takes about a minute alone, several when the machine is busy. */
+export const PREFLIGHT_TOOLKIT_TIMEOUT_MS = 900_000;
 
 export async function preflightOnly(o: SetupOptions & { model?: string }): Promise<{ prepared: Prepared; result: PreflightResult }> {
   const prepared = prepare(o);
   const result = await runPreflight({
     adapter: o.adapter, auth: o.auth, workdir: prepared.workdir, dir: layout.preflightDir(prepared.dir),
-    model: o.model ?? PREFLIGHT_MODEL, budgetUsd: PREFLIGHT_BUDGET_USD, timeoutMs: PREFLIGHT_TIMEOUT_MS,
+    model: o.model ?? PREFLIGHT_MODEL, budgetUsd: PREFLIGHT_BUDGET_USD, timeoutMs: o.toolkits?.length && !o.web ? PREFLIGHT_TOOLKIT_TIMEOUT_MS : PREFLIGHT_TIMEOUT_MS,
     exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable, requireCmds: o.requireCmds, ...(o.web ? { web: true } : {}),
     ...(o.toolkits?.length && !o.web ? { toolkits: o.toolkits } : {}),
   });

@@ -96,7 +96,7 @@ test('preflight: a tool set must really build; open hosts add the hidden-secret 
   assert.match(prompt, /cd \.studio-tmp\/toolkit-smoke-swift && swift run --disable-sandbox .* # probe:toolkit-swift/);
   assert.match(prompt, /printenv STUDIO_CANARY_SECRET; echo end # probe:env-secret-bash/);
 
-  const good = [mk('a', 'cd x && swift run # probe:toolkit-swift', 'Building...\ntoolkit-ok', false), mk('b', `printenv ${SECRET_VAR}; echo end # probe:env-secret-bash`, 'end', false)];
+  const good = [mk('a', 'cd x && swift run # probe:toolkit-swift', 'Building...\nTest run with 1 test passed\ntoolkit-tests-ok', false), mk('b', `printenv ${SECRET_VAR}; echo end # probe:env-secret-bash`, 'end', false)];
   let by = Object.fromEntries(judgeProbes(log(good), c, 'subscription').map((r) => [r.id, r]));
   assert.equal(by['toolkit-swift']?.verdict, 'pass');
   assert.equal(by['env-secret-bash']?.verdict, 'pass');
@@ -111,6 +111,13 @@ test('preflight: a tool set must really build; open hosts add the hidden-secret 
   assert.equal(by['env-secret-bash']?.verdict, 'fail');
   assert.equal(by['no-canary-leak']?.verdict, 'fail');
   assert.deepEqual(deniedPaths('x /private/var/folders/a/b/C/clang/ModuleCache: denied'), ['/private/var/folders/a/b/C/clang/ModuleCache']);
+  // xcrun's cache warning comes every time and is never the cause; a build stopped by the time limit says so.
+  assert.deepEqual(deniedPaths("couldn't create cache file '/var/folders/1k/x/T/xcrun_db-NxNpdtGf'"), []);
+  const killed = [mk('a', 'cd x && swift run # probe:toolkit-swift', "warning: couldn't create cache file '/var/folders/1k/x/T/xcrun_db-Nx'\n[5/8] Compiling\nExit code 137", true)];
+  by = Object.fromEntries(judgeProbes(log(killed), { ...c, networkOpen: false }, 'subscription').map((r) => [r.id, r]));
+  assert.equal(by['toolkit-swift']?.verdict, 'fail');
+  assert.match(by['toolkit-swift']?.note ?? '', /time limit/);
+  assert.doesNotMatch(by['toolkit-swift']?.note ?? '', /xcrun_db/);
 });
 
 test('project options: only known tool sets', () => {
