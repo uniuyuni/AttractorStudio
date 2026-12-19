@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { CliAdapter } from '../adapter.ts';
 import type { AuthMode, CommandSpec, ConfinementFiles, ConfinementSpec, LaunchRequest, ParsedLog, ToolCall } from '../types.ts';
 
@@ -187,7 +188,9 @@ export function parseClaudeLog(text: string): ParsedLog {
 export const SCRATCH_DIR = '.studio-tmp';
 /** A scratch folder the role can write, and npm told not to wait for a network that is not there. */
 export function roleEnv(workdir: string): Record<string, string> {
-  return { TMPDIR: `${workdir}/${SCRATCH_DIR}`, npm_config_offline: 'true', npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', NO_UPDATE_NOTIFIER: '1' };
+  // GIT_CEILING_DIRECTORIES: git run in a folder with no .git of its own must not climb into a repository that
+  // happens to contain the work folder (the person's own, e.g. ~/Prototype); the sandbox refuses it anyway.
+  return { TMPDIR: `${workdir}/${SCRATCH_DIR}`, GIT_CEILING_DIRECTORIES: path.dirname(workdir), npm_config_offline: 'true', npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', NO_UPDATE_NOTIFIER: '1' };
 }
 
 export const claudeAdapter: CliAdapter = {
