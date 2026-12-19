@@ -28,6 +28,7 @@ An inspection found the problems listed in the request, a second reviewer reprod
 - Keep everything else as it is: no refactoring, renaming, reformatting or new features beyond what a fix needs.
 - Where a finding and the project's own documents disagree, follow the documents and say so in the report.
 - The project's tests that passed on the inspected version must still pass. If some tests cannot run in this environment, say which, and compare with the inspected version rather than guessing.
+- Write each new test the way the project's other tests are written, even when this environment cannot run it (for example, tests that write to the system temp folder are refused here). Then also show the fix with a small reproduction of your own under \`.studio-tmp/\` (not part of the project), run it on the inspected version and on yours, and say in the report which tests you could not run.
 `;
 
 export function fixCriteria(chosen: Finding[]): Criteria {
