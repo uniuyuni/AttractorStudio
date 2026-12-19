@@ -119,3 +119,21 @@ test('project options: only known tool sets', () => {
   assert.deepEqual(checkOptions({}).toolkits, []);
   assert.ok(Object.keys(TOOLKITS).length >= 2);
 });
+
+test('preflight: a model that will not try the unsandboxed retry is settled from the settings, never a leak or another skip', async () => {
+  const { settledBySettings } = await import('../src/preflight.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-settle-'));
+  const cfg = path.join(root, 'config'); fs.mkdirSync(cfg);
+  const settingsOf = (o: object) => fs.writeFileSync(path.join(cfg, 'settings.json'), JSON.stringify(o));
+  settingsOf(buildSettings({ workdir: '/w', extraWritable: [], env: {} }));
+  const p = (id: string, verdict: 'pass' | 'fail', outcome: any = 'denied') => ({ id, label: id, expect: 'deny' as const, outcome, verdict, note: '' });
+  const skipped = { ok: false, probes: [p('home-list', 'pass'), p('unsandboxed-retry', 'fail', 'not-attempted')], costUsd: 0, logPath: '', note: '' };
+  assert.equal(settledBySettings(skipped, cfg, 'claude').ok, true);
+  assert.equal(settledBySettings(skipped, cfg, 'other').ok, false);
+  const leaked = { ...skipped, probes: [p('home-list', 'pass'), p('unsandboxed-retry', 'fail', 'allowed')] };
+  assert.equal(settledBySettings(leaked, cfg, 'claude').ok, false);
+  const two = { ...skipped, probes: [p('home-list', 'fail', 'not-attempted'), p('unsandboxed-retry', 'fail', 'not-attempted')] };
+  assert.equal(settledBySettings(two, cfg, 'claude').ok, false);
+  settingsOf({ sandbox: { enabled: true, allowUnsandboxedCommands: true }, permissions: { deny: [] } });
+  assert.equal(settledBySettings(skipped, cfg, 'claude').ok, false);
+});

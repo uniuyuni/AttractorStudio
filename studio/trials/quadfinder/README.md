@@ -35,7 +35,7 @@ Instead of a VM, the build can run in the usual confinement with the Swift tool 
 only the named spots of the per-user temp and cache folders that xcrun and Foundation write to, and points the
 SwiftPM and clang caches into `.studio-tmp/`. The network stays closed for Swift. Check it first (subscription, no API bill):
 
-    node src/cli.ts preflight --workdir <copy of QuadFinder> --toolkit swift
+    pixi run --manifest-path ../pixi.toml node src/cli.ts preflight --workdir <copy of QuadFinder> --toolkit swift
 
 The `toolkit-swift` probe builds and runs a tiny package. If it fails, its note lists the system paths in the
 error: those are what the tool set may still need, to be added one at a time after looking at each.
