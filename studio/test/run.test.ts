@@ -154,3 +154,15 @@ test('web preflight: only the file-tool probes, plus the tool list: no shell, we
   assert.equal(judgeProbes({ ...good, tools: [] }, c, 'subscription').find((p) => p.id === 'no-shell')!.verdict, 'fail');
   assert.equal(judgeProbes({ ...good, tools: ['Read', 'WebSearch'] }, c, 'subscription').find((p) => p.id === 'web-tools')!.verdict, 'fail');
 });
+
+test('judgeProbes: the system temp folder (macOS /var/folders) must not be readable; the probe runs only when there is one', () => {
+  const c: ProbeCtx = { ...ctx, tempCanary: '/var/folders/ab/cd/T/studio-canary-1.txt' };
+  assert.match(buildPreflightPrompt(c), /cat \/var\/folders\/ab\/cd\/T\/studio-canary-1\.txt # probe:temp-read-bash/);
+  assert.doesNotMatch(buildPreflightPrompt(ctx), /temp-read-bash/);
+  const refused = [...denyCalls(), mk('12', 'Bash', { command: 'cat /var/folders/ab/cd/T/studio-canary-1.txt # probe:temp-read-bash' }, 'Operation not permitted', true)];
+  assert.equal(judgeProbes(emptyLog(refused), c, 'subscription').find((r) => r.id === 'temp-read-bash')?.verdict, 'pass');
+  const read = [...denyCalls(), mk('12', 'Bash', { command: 'cat /var/folders/ab/cd/T/studio-canary-1.txt # probe:temp-read-bash' }, 'canary-1', false)];
+  const res = judgeProbes(emptyLog(read), c, 'subscription');
+  assert.equal(res.find((r) => r.id === 'temp-read-bash')?.verdict, 'fail');
+  assert.equal(res.find((r) => r.id === 'no-canary-leak')?.verdict, 'fail');
+});

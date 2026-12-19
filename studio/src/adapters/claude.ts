@@ -22,6 +22,9 @@ function abs(p: string): string {
 }
 
 /** The sandbox + permission settings. Same for every role; only the workdir differs. */
+/** Folders a role may never read, unless a folder inside them is allowed (its work folder, read-only inputs). */
+export const DENY_READ = ['/Users/', '/Volumes/', '/var/folders/', '/private/var/folders/'];
+
 export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
   const readable = [spec.workdir, ...spec.extraWritable, ...(spec.extraReadable ?? [])];
   return {
@@ -41,7 +44,8 @@ export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
       // No Apple Events or Launch Services: otherwise a role could script Finder or open apps outside the sandbox.
       allowAppleEvents: false,
       autoAllowBashIfSandboxed: true,
-      filesystem: { denyRead: ['/Users/', '/Volumes/'], allowRead: readable, allowWrite: spec.extraWritable },
+      // The per-user system temp and cache folders (/var/folders) hold other apps' scratch files: closed to reading too.
+      filesystem: { denyRead: DENY_READ, allowRead: readable, allowWrite: spec.extraWritable },
       network: { allowedDomains: [], strictAllowlist: true },
     },
     env: { GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env },
