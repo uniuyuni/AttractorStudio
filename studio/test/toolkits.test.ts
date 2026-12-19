@@ -156,6 +156,10 @@ test('inspection project: adopts an existing folder without touching it; starts 
   const p = adoptInspection(root, { name: 'qa', request: 'look at loading', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['loading'] }] }, options: { toolkits: ['swift'], maxCostUsd: 8 } });
   assert.deepEqual(fs.readdirSync(path.join(root, 'qa')), ['main.swift']);
   assert.throws(() => adoptInspection(root, { name: 'qa', request: 'again' }), /already a project/);
+  adoptInspection(root, { name: 'qa', request: 'look wider', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['読み込み'] }] }, update: true });
+  assert.equal(fs.readFileSync(path.join(p.runsRoot, 'project', 'request.md'), 'utf8'), 'look wider\n');
+  assert.match(fs.readFileSync(path.join(p.runsRoot, 'project', 'expect.json'), 'utf8'), /読み込み/);
+  adoptInspection(root, { name: 'qa', request: 'look at loading', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['loading'] }] }, update: true });
   const brief = listProjects(root).find((x) => x.name === 'qa')!;
   assert.equal(brief.request, 'look at loading\n');
   const a = loopArgs(p, 'qa-1');

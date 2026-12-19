@@ -99,7 +99,7 @@ export function createProject(root: string, input: NewProject, now = new Date().
   return p;
 }
 
-export interface AdoptInspection { name: string; request: string; expect?: unknown; options?: Partial<ProjectOptions> }
+export interface AdoptInspection { name: string; request: string; expect?: unknown; options?: Partial<ProjectOptions>; update?: boolean }
 
 /**
  * An inspection project for a work folder that already exists at <root>/<name> (made by a preparation script, such as
@@ -117,10 +117,15 @@ export function adoptInspection(root: string, input: AdoptInspection, now = new 
   const workdir = path.join(fs.realpathSync(root), input.name);
   if (!fs.existsSync(workdir) || !fs.statSync(workdir).isDirectory()) throw new Error(`no work folder to inspect: ${workdir}`);
   const runsRoot = defaultRunsRoot(workdir);
-  if (fs.existsSync(projectFile(runsRoot))) throw new Error(`already a project: ${runsRoot}`);
+  const old = readProject(runsRoot);
+  if (old && !input.update) throw new Error(`already a project: ${runsRoot}`);
+  if (old && old.options.playbook !== 'inspect') throw new Error(`not an inspection project: ${runsRoot}`);
+  // Refreshing changes only what the next run is asked and scored with; runs already made keep their own copies.
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'request.md'), input.request.trim() + '\n');
   if (key) fs.writeFileSync(path.join(inputsDir(runsRoot), 'expect.json'), JSON.stringify(key, null, 2) + '\n');
+  else fs.rmSync(path.join(inputsDir(runsRoot), 'expect.json'), { force: true });
+  if (old) return old;
   const p: Project = { schema: 1, name: input.name, createdAt: now, workdir, runsRoot, options: options! };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
   return p;

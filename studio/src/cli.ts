@@ -65,8 +65,9 @@ const USAGE = `usage:
   studio lens --lens code-review|spec-review --workdir DIR --out DIR [--target F] [--context F]... [--step S]
               [--model M] [--auth A] [--budget USD] [--allow-read DIR]... [--require-cmd NAME]...
               (one confined review with a vendored procedure; DIR is a scratch copy, the lens only reports)
-  studio project-adopt --name NAME --request FILE [--expect KEY.json] [--toolkit T]... [--max-cost USD] [--root DIR]
-      (an inspection project for the existing folder <root>/NAME; the folder is not changed)
+  studio project-adopt --name NAME --request FILE [--expect KEY.json] [--toolkit T]... [--max-cost USD] [--root DIR] [--update]
+      (an inspection project for the existing folder <root>/NAME; the folder is not changed; --update rewrites
+       the request and answer key of one that exists, for its next run)
   studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
               (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype/AttractorStudio/projects)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
@@ -100,7 +101,7 @@ const OPTIONS = {
   spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
-  'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true },
+  'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
   playbook: { type: 'string' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
@@ -164,7 +165,7 @@ async function main(): Promise<number> {
     const p = adoptInspection(projectsRoot(v.root), {
       name: need(v.name, 'name'), request: fs.readFileSync(path.resolve(need(v.request, 'request')), 'utf8'),
       ...(v.expect ? { expect: JSON.parse(fs.readFileSync(path.resolve(v.expect), 'utf8')) } : {}),
-      options: { toolkits: common.toolkits, ...(v['max-cost'] ? { maxCostUsd: Number(v['max-cost']) } : {}) },
+      options: { toolkits: common.toolkits, ...(v['max-cost'] ? { maxCostUsd: Number(v['max-cost']) } : {}) }, update: !!v.update,
     });
     console.log(`inspection project ${p.name}: work folder ${p.workdir} (not changed), records ${p.runsRoot}. Start it from the GUI (studio serve).`);
     return 0;
