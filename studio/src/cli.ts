@@ -33,6 +33,9 @@ import { VM_DIR, VmBroker } from './vm.ts';
 import { escalation, loadCatalog, playbook } from './catalog.ts';
 import { dispatchTeam } from './dispatchRun.ts';
 import { headOf } from './gitOps.ts';
+import { isInspection } from './nextRun.ts';
+import { answerChat } from './chat.ts';
+import { digestHistory, draftDefinition, type Launch } from './drafts.ts';
 
 const USAGE = `usage:
   studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype/AttractorStudio/projects)
@@ -55,6 +58,8 @@ const USAGE = `usage:
               [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
               [--compare-base]  (the auditor also gets the starting version as .base/: for fixing an existing project)
+              [--test-cmd CMD]  (with --compare-base and --vm: the studio runs CMD once on the starting version in a VM
+              and gives every role the result, so no role runs the old suite again)
               --playbook inspect --request F [--expect KEY.json]  (an inspector reads and runs a copy and reports findings with
               evidence, a verifier reproduces each in another copy, the person picks what to fix; nothing in DIR changes.
               --spec and --criteria are optional here. KEY.json lists known problems {schema:1, items:[{id, summary,
@@ -74,6 +79,12 @@ const USAGE = `usage:
               (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype/AttractorStudio/projects)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
+  studio chat --project RUNS_ROOT [--model M]   (the concierge answers the newest message of the project chat, from a
+              digest of the project's state; it may propose a next run, which the person starts in the GUI)
+  studio digest --project RUNS_ROOT              (the summarizer turns the copied conversations in RUNS_ROOT/history/raw
+              into a history draft for the person to approve)
+  studio define --project RUNS_ROOT --request F [--max-cost USD] (the interviewer drafts spec.md and criteria.json from a
+              wish into RUNS_ROOT/define/draft; the person edits and approves them in the GUI)
   studio dispatch --project RUNS_ROOT [--request F] [--max-cost USD] [--model M]
               (the dispatcher proposes a team for the GUI project's next run: RUNS_ROOT/project/team.json; nothing starts)
   studio eval --spec F --criteria F --max-cost USD [--k 3] [--label NAME] [--seed DIR] [--root DIR] [-- LOOP OPTIONS...]
@@ -105,7 +116,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, 'compare-base': { type: 'boolean' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'compare-base': { type: 'boolean' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
 
@@ -225,6 +236,8 @@ async function main(): Promise<number> {
       const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => ({ model: m ?? v.model ?? d.model, auth: authOf(a ?? v.auth ?? d.auth) });
       const cat = loadCatalog();
       const pb = playbook(cat, v.playbook ?? 'build');
+      if (pb.settings.runner === 'draft') throw new Error(`the playbook "${pb.id}" makes a draft for the person; start it with: studio define --project RUNS_ROOT --request F`);
+      if (pb.settings.guard && !v['compare-base']) throw new Error(`the playbook "${pb.id}" checks which files changed: it needs --compare-base`);
       if (pb.settings.needsRequest && !v.request) throw new Error(`the playbook "${pb.id}" needs --request FILE (what to change)`);
       const single = !!v['single-builder'] || pb.settings.builder === 'single';
       const esc = escalation(pb);
@@ -242,8 +255,8 @@ async function main(): Promise<number> {
         context,
         dir, now: new Date().toISOString(),
         // An inspection has no specification of its own: the request says what to look at.
-        specFile: path.resolve(pb.id === 'inspect' && !v.spec ? path.join(TRIALS_DIR, 'inspect', 'spec.md') : need(v.spec, 'spec')),
-        criteriaFile: path.resolve(pb.id === 'inspect' && !v.criteria ? path.join(TRIALS_DIR, 'inspect', 'criteria.json') : need(v.criteria, 'criteria')),
+        specFile: path.resolve(isInspection(pb.id) && !v.spec ? path.join(TRIALS_DIR, 'inspect', 'spec.md') : need(v.spec, 'spec')),
+        criteriaFile: path.resolve(isInspection(pb.id) && !v.criteria ? path.join(TRIALS_DIR, 'inspect', 'criteria.json') : need(v.criteria, 'criteria')),
         ...(v.request ? { requestFile: path.resolve(v.request) } : {}), ...(v.team ? { teamFile: path.resolve(v.team) } : {}),
         config: {
           workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
@@ -254,8 +267,8 @@ async function main(): Promise<number> {
           allowRead: common.extraReadable, requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
-          playbook: pb.id,
-          ...(v['compare-base'] ? { baseline: headOf(workdir) } : {}),
+          playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
+          ...(v['compare-base'] ? { baseline: headOf(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {
             to: esc.to, changedFilesOver: esc.changedFilesOver!, build: role(v['build-model'], v['build-auth'], roles.build),
@@ -337,6 +350,28 @@ async function main(): Promise<number> {
     const r = recheckSafety(openRunDir(path.dirname(path.dirname(root)), path.basename(root)), getAdapter(v.cli), new Date().toISOString());
     console.log(`${r.cleared ? 'CLEARED' : 'KEPT'}: ${r.message}`);
     return r.cleared ? 0 : 3;
+  }
+  if (cmd === 'chat' || cmd === 'digest' || cmd === 'define') {
+    // The concierge, the summarizer and the interviewer: one cheap confined role each, in an empty scratch folder.
+    const runsRoot = path.resolve(need(v.project, 'project'));
+    const roles = loadRoles(v.roles);
+    const r = roles.concierge ?? roles.dispatch ?? roles.build;
+    const launch = (o: Parameters<Launch>[0]) => runRole({ adapter, auth: authOf(v.auth ?? r.auth), exec: runProcess, ...o, timeoutMs: 20 * 60_000 });
+    if (cmd === 'chat') {
+      const e = await answerChat({ runsRoot, model: v.model ?? r.model, launch });
+      console.log(`${e.from}: ${e.text.slice(0, 200)}${e.proposal ? `\nproposal: ${e.proposal.playbook} "${e.proposal.title}" $${e.proposal.maxCostUsd}` : ''}`);
+      return e.from === 'concierge' ? 0 : 3;
+    }
+    if (cmd === 'digest') {
+      const d = await digestHistory(runsRoot, v.model ?? r.model, launch);
+      console.log(d.ok ? `history draft written ($${d.costUsd.toFixed(2)})` : `no draft: ${d.problems.join('; ')}`);
+      return d.ok ? 0 : 3;
+    }
+    const cap = Number(v['max-cost'] ?? 1);
+    if (!(cap > 0 && cap <= 5)) throw new Error('--max-cost for a definition draft must be more than 0 and at most 5');
+    const d = await draftDefinition(runsRoot, path.resolve(need(v.request, 'request')), cap, v.model ?? roles.build.model, launch);
+    console.log(d.ok ? `definition draft written ($${d.costUsd.toFixed(2)})` : `draft has problems: ${d.problems.join('; ')}`);
+    return d.ok ? 0 : 3;
   }
   if (cmd === 'dispatch') {
     const runsRoot = path.resolve(need(v.project, 'project'));

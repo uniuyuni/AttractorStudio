@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "digester",
+  "name": "要約役",
+  "status": "active",
+  "purpose": "人が選んだ過去の会話（Claude Code / Codex）を読み、決まったこと、好み、未決、つまずきを引用つきで抜き出す。",
+  "sees": null,
+  "prompts": [
+    "digester.md"
+  ],
+  "output": "history-draft.md（人が承認するとプロジェクトの経緯になる）",
+  "permissions": {
+    "files": "scratch",
+    "network": "none",
+    "vm": false
+  },
+  "done": "人が承認する",
+  "model": "concierge",
+  "runsAs": []
+}

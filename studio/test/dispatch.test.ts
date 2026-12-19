@@ -26,7 +26,8 @@ test('the shipped catalog loads; every loop step has an active role; quick-fix e
   const c = loadCatalog();
   assert.ok(c.roles.length >= 16);
   for (const id of ['build', 'quick-fix']) assert.equal(playbook(c, id).status, 'active');
-  assert.throws(() => playbook(c, 'define'), /planned/);
+  for (const id of ['define', 'diagnose', 'refactor', 'add-tests', 'restructure']) assert.equal(playbook(c, id).status, 'active');
+  assert.throws(() => playbook(c, 'research'), /planned/);
   assert.throws(() => playbook(c, 'nope'), /no playbook/);
   const e = escalation(playbook(c, 'quick-fix'));
   assert.equal(e?.to, 'build'); assert.equal(e?.decidedBy, 'auto'); assert.ok((e?.changedFilesOver ?? 0) > 0);
@@ -58,7 +59,8 @@ test('a team proposal is checked against the catalog and the configured models',
   const c = loadCatalog();
   const ok = checkTeam(team(), c, models, false);
   assert.deepEqual(ok.problems, []); assert.equal(ok.team?.playbook, 'build');
-  assert.match(checkTeam(team({ playbook: 'define' }), c, models, false).problems.join(), /planned/);
+  assert.match(checkTeam(team({ playbook: 'define' }), c, models, true).problems.join(), /draft/);
+  assert.match(checkTeam(team({ playbook: 'research' }), c, models, false).problems.join(), /planned/);
   assert.match(checkTeam(team({ playbook: 'quick-fix' }), c, models, false).problems.join(), /request/);
   assert.deepEqual(checkTeam(team({ playbook: 'quick-fix' }), c, models, true).problems, []);
   assert.match(checkTeam(team({ models: { build: 'gpt-x', coder: SONNET, audit: OPUS } }), c, models, false).problems.join(), /models.build/);

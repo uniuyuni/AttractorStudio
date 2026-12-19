@@ -107,6 +107,11 @@ export function planRequest(argv: string[]): Plan {
       const n = name(a[0], 'the log name'); const lines = a[1] ? int(a[1], 1, 2000) : 80;
       return { kind: 'ssh', timeoutMs: 15_000, cmd: `tail -n ${lines} ~/logs/${n}.log` };
     }
+    case 'wait': {
+      // One call that waits for a --bg program to end (instead of reading its log again and again).
+      const n = name(a[0], 'the name'); const secs = a[1] ? int(a[1], 1, 600) : 600;
+      return { kind: 'ssh', timeoutMs: secs * 1000 + 20_000, cmd: `p=$(cat ~/logs/${n}.pid 2>/dev/null) || { echo "no program named ${n}"; exit 1; }; i=0; while kill -0 "$p" 2>/dev/null && [ $i -lt ${secs} ]; do sleep 1; i=$((i+1)); done; if kill -0 "$p" 2>/dev/null; then echo "[${n} is still running after ${secs} s; wait again]"; else echo "[${n} has ended]"; fi; tail -n 40 ~/logs/${n}.log` };
+    }
     case 'kill': {
       const n = name(a[0], 'the name');
       return { kind: 'ssh', timeoutMs: 15_000, cmd: `p=$(cat ~/logs/${n}.pid 2>/dev/null) && { pkill -TERM -P "$p"; kill "$p"; sleep 1; echo "stopped ${n}"; } || echo "no program named ${n}"` };
@@ -183,7 +188,7 @@ export function planRequest(argv: string[]): Plan {
       return { kind: 'ssh', timeoutMs: 15_000, cmd: cc(`${down} ${press}${up}`.trim(), `pressed ${mods.length ? mods.join('+') + '+' : ''}${k}`) };
     }
     default:
-      throw new Error(`unknown action ${JSON.stringify(verb)}; use one of: sync, run, log, kill, shot, ui, click, move, drag, type, key, reset, ping`);
+      throw new Error(`unknown action ${JSON.stringify(verb)}; use one of: sync, run, log, wait, kill, shot, ui, click, move, drag, type, key, reset, ping`);
   }
 }
 
@@ -212,7 +217,8 @@ export function vmNote(runtime?: string): string {
     '- `.studio-vm/vm sync` copies this folder (without .git) to `~/work` in the VM. Run it again after each change you want to try there.',
     "- `.studio-vm/vm run 'COMMAND'` runs COMMAND in `~/work` in the VM and prints its output (limit 120 s; put `--timeout SECONDS`, at most 600, before the command for longer).",
     "- `.studio-vm/vm run --bg NAME 'COMMAND'` starts a program that keeps running, such as the app's window, and returns; `.studio-vm/vm log NAME` shows its output and `.studio-vm/vm kill NAME` stops it.",
-    "- A command that can take longer than 10 minutes (a whole test suite, a first build) must use `--bg NAME`: a call that waits longer is cut off. End it with a marker, for example `.studio-vm/vm run --bg tests 'swift test; echo EXIT=$?'`, then read `.studio-vm/vm log tests` from time to time, doing other work in between, until the marker shows.",
+    "- A command that can take longer than 10 minutes (a whole test suite, a first build) must use `--bg NAME`: a call that waits longer is cut off. End it with a marker, for example `.studio-vm/vm run --bg tests 'swift test; echo EXIT=$?'`, then `.studio-vm/vm wait tests` waits for it in one call (up to 600 s; call it again if it says still running) and prints the end of its output. Do not poll the log in a loop.",
+    '- Build output (`.build`) is kept between the throwaway VMs of this project, so a build after the first one is incremental. `sync` leaves it in place.',
     '- `.studio-vm/vm shot NAME` takes a screenshot and saves it here as `.studio-vm/shots/NAME.png`; read that file to look at it. It is scaled to the screen size in points, so a pixel in it is a point for click and drag. Add `full` (`shot NAME full`) only when you must read fine detail such as small text; every picture you read stays in your conversation and makes each later step cost more.',
     '- `.studio-vm/vm ui [APP]` lists the controls in the windows of APP (default: the frontmost app) with position and size in points. Apps that draw their own widgets (Kivy, games, OpenGL views) show only their window here: find controls on a screenshot instead (in a default screenshot pixels are points; in a `full` one divide by 2).',
     '- The VM draws OpenGL in software (Apple Software Renderer, OpenGL 2.1): drawing is slower than on a real Mac and fine details may differ, so judge layout and behaviour here, not exact rendering.',
@@ -231,10 +237,21 @@ export interface BrokerOptions {
   host?: VmHost;
   tart?: string;
   pollMs?: number;
+  /** Host folder that keeps the VM's build output between throwaway VMs (copied in after boot, back before delete). */
+  cacheDir?: string;
+}
+
+/** Build output kept between VMs (SwiftPM). Never copied from the host's own work folder, which has host paths. */
+export const CACHE_DIRS = ['.build'];
+
+/** A command for a long run in ~/work (the studio's own runs, such as the baseline tests), with a hard time limit. */
+export function longRunCmd(cmd: string, seconds: number): string {
+  const inner = `cd ~/work && { perl -e 'alarm shift; exec @ARGV' ${seconds} bash -lc ${q(cmd)} 2>&1 | tail -c 30000; exit \${PIPESTATUS[0]}; }`;
+  return `${AS_USER} bash -lc ${q(inner)}`;
 }
 
 export class VmBroker {
-  private readonly o: Required<Omit<BrokerOptions, 'host' | 'tart' | 'pollMs'>> & { host: VmHost; tart: string; pollMs: number };
+  private readonly o: Required<Omit<BrokerOptions, 'host' | 'tart' | 'pollMs' | 'cacheDir'>> & { host: VmHost; tart: string; pollMs: number; cacheDir?: string };
   private readonly dir: string;
   private vm: string | null = null;
   private ip: string | null = null;
@@ -283,10 +300,35 @@ export class VmBroker {
     if (!up) { this.bootError = 'the VM did not answer over SSH'; this.log('boot failed: ' + this.bootError); return; }
     this.bootError = null;
     this.log(`VM ${this.vm} up at ${this.ip}`);
+    await this.cache('in');
+  }
+
+  /** Build output between throwaway VMs: 'in' after boot, 'out' before delete. A failure only costs a cold build. */
+  private async cache(dir: 'in' | 'out'): Promise<void> {
+    const c = this.o.cacheDir;
+    if (!c || !this.ip) return;
+    for (const d of CACHE_DIRS) {
+      const host = path.join(c, d);
+      if (dir === 'in' && !fs.existsSync(host)) continue;
+      if (dir === 'out') fs.mkdirSync(host, { recursive: true });
+      const [from, to] = dir === 'in' ? [host + '/', `admin@${this.ip}:work/${d}/`] : [`admin@${this.ip}:work/${d}/`, host + '/'];
+      if (dir === 'in') await this.ssh(`mkdir -p ~/work/${d}`, 15_000);
+      const r = await this.o.host.run('rsync', ['-a', '--delete', '-e', ['ssh', ...this.sshArgs()].join(' '), from, to], 900_000);
+      this.log(`build cache ${dir} (${d}): exit ${r.code}`);
+    }
+  }
+
+  /** The studio's own long command in ~/work (after a sync), up to `seconds`. */
+  async runLong(cmd: string, seconds: number): Promise<HostResult> {
+    if (this.bootError || !this.ip) return { code: 1, out: `no VM: ${this.bootError ?? 'not started'}` };
+    const s = await this.handle(['sync']);
+    if (s.code !== 0) return s;
+    return this.ssh(longRunCmd(cmd, seconds), seconds * 1000 + 60_000);
   }
 
   async shutdown(): Promise<void> {
     if (!this.vm) return;
+    await this.cache('out');
     const vm = this.vm; this.vm = null; this.ip = null;
     await this.o.host.run(this.o.tart, ['stop', vm], 60_000);
     this.stopVm?.(); this.stopVm = null;
@@ -353,7 +395,7 @@ export class VmBroker {
     switch (plan.kind) {
       case 'ping': return { code: 0, out: 'ok' };
       case 'sync': {
-        const r = await this.o.host.run('rsync', ['-a', '--delete', '--exclude', '.git', '--exclude', VM_DIR, '--exclude', '.studio-tmp', '-e', ['ssh', ...this.sshArgs()].join(' '), this.o.workdir + '/', `admin@${this.ip}:work/`], 300_000);
+        const r = await this.o.host.run('rsync', ['-a', '--delete', '--exclude', '.git', '--exclude', VM_DIR, '--exclude', '.studio-tmp', ...CACHE_DIRS.flatMap((d) => ['--exclude', d]), '-e', ['ssh', ...this.sshArgs()].join(' '), this.o.workdir + '/', `admin@${this.ip}:work/`], 300_000);
         return r.code === 0 ? { code: 0, out: 'copied this folder to ~/work in the VM' } : r;
       }
       case 'ssh': return this.ssh(plan.cmd, plan.timeoutMs);

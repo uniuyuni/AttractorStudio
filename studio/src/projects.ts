@@ -38,6 +38,8 @@ export interface ProjectOptions {
   vm: string;
   /** What the VM holds, told to the roles (e.g. which Python and packages). */
   vmNote: string;
+  /** The project's own test command (e.g. `swift test --no-parallel`): run once on the starting version in the VM. */
+  testCmd?: string;
 }
 
 export interface Project { schema: 1; name: string; createdAt: string; workdir: string; runsRoot: string; options: ProjectOptions }
@@ -71,6 +73,8 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (d.playbook !== undefined && d.playbook !== 'inspect') errs.push('the playbook option may only be inspect');
   if (typeof d.vm !== 'string' || !/^[A-Za-z0-9._-]{0,64}$/.test(d.vm)) errs.push('the VM name may use letters, digits, dot, dash and underscore');
   if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('the VM note must be text up to 1000 characters');
+  if (d.testCmd !== undefined && (typeof d.testCmd !== 'string' || d.testCmd.length > 300 || /[\n\r]/.test(d.testCmd))) errs.push('the test command must be one line up to 300 characters');
+  if (d.testCmd === '') delete d.testCmd;
   if (errs.length) throw new Error(errs.join('; '));
   return d;
 }
@@ -261,6 +265,7 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   for (const c of o.requireCmds) a.push('--require-cmd', c);
   for (const t of o.toolkits ?? []) a.push('--toolkit', t);
   if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
+  if (o.testCmd) a.push('--test-cmd', o.testCmd);
   return a;
 }
 
@@ -292,6 +297,35 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
     if (choice.requestFile) a.push('--request', choice.requestFile);
   }
   return a;
+}
+
+/**
+ * The person's change of a project's settings in the GUI. The kind of project (playbook) stays; the next run uses the
+ * new settings, a run already going keeps its own.
+ */
+export function updateOptions(runsRoot: string, change: Partial<ProjectOptions>): Project {
+  const p = readProject(runsRoot);
+  if (!p) throw new Error('this folder was not created here');
+  const { playbook: _ignored, ...rest } = change ?? {};
+  const next: Project = { ...p, options: checkOptions({ ...p.options, ...rest, ...(p.options.playbook ? { playbook: p.options.playbook } : {}) }) };
+  if (!next.options.playbook) delete next.options.playbook;
+  fs.writeFileSync(projectFile(runsRoot), JSON.stringify(next, null, 2) + '\n');
+  return next;
+}
+
+/** A project that starts from a wish only: an empty work folder, no specification yet (the interviewer drafts one). */
+export function createBlank(root: string, name: string, options: Partial<ProjectOptions>, now = new Date().toISOString()): Project {
+  if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('name: lower-case letters, digits and hyphens, up to 40');
+  const opts = checkOptions(options ?? {});
+  delete opts.playbook;
+  const workdir = path.join(fs.realpathSync(root), name);
+  const runsRoot = defaultRunsRoot(workdir);
+  for (const p of [workdir, runsRoot]) if (fs.existsSync(p)) throw new Error(`already exists: ${p}`);
+  fs.mkdirSync(workdir);
+  fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
+  const p: Project = { schema: 1, name, createdAt: now, workdir, runsRoot, options: opts };
+  fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
+  return p;
 }
 
 /** Resuming needs only where the run is: everything else was saved when it started. */

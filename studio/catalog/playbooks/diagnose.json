@@ -2,15 +2,18 @@
   "schema": 1,
   "id": "diagnose",
   "name": "診断",
-  "status": "planned",
-  "summary": "診断役が失敗を再現して原因を分け、次の型を決める。",
-  "when": "The work is stuck: the environment fails, or the same finding stays for rounds.",
+  "status": "active",
+  "summary": "診断役が止まった原因や気になる症状を再現して原因を分け、次の一手を出す。コードは変えない。",
+  "when": "The work is stuck or something behaves oddly: a run keeps failing, the environment breaks, or the same finding stays for rounds. Find the cause with evidence, change nothing.",
   "roles": [
     "diagnoser",
-    "ui-checker"
+    "auditor"
   ],
   "settings": {
-    "needsRequest": false
+    "council": false,
+    "maxRounds": 1,
+    "needsRequest": true,
+    "existing": true
   },
   "switches": [
     {

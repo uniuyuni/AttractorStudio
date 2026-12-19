@@ -1,0 +1,140 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { loadCatalog } from '../src/catalog.ts';
+import { adoptInspection, createProject, createBlank, updateOptions, type Project } from '../src/projects.ts';
+import { changesSince, checkNextRun, guardNote, guardViolations, isTestPath, nextArgs, nextSteps, prepareNextRun, startable } from '../src/nextRun.ts';
+import { explainRun, parsePreflightDetail } from '../src/explain.ts';
+import type { LoopState } from '../src/loopState.ts';
+
+const CRIT = { schema: 1, title: 't', items: [{ id: 'F1', text: 'prints hello', required: true, how: 'run it' }, { id: 'F2', text: 'prints bye', required: true, how: 'run it' }] };
+const tmp = (p: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
+const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' });
+
+function specProject(): Project {
+  return createProject(tmp('next-'), { name: 'hello', spec: 'Print hello.', criteria: CRIT, options: { maxCostUsd: 4, testCmd: 'npm test' } });
+}
+function existingProject(): Project {
+  const root = tmp('next-');
+  fs.mkdirSync(path.join(root, 'app'));
+  return adoptInspection(root, { name: 'app', request: 'look at it', options: { vm: 'studio-swift', testCmd: 'swift test' } });
+}
+
+/** A finished run folder with one audit. */
+function fakeRun(p: Project, id: string, s: Partial<LoopState>, audit?: object): string {
+  const root = path.join(p.runsRoot, 'runs', id);
+  fs.mkdirSync(path.join(root, 'loop', 'audits'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'loop', 'criteria.json'), JSON.stringify(CRIT));
+  if (audit) fs.writeFileSync(path.join(root, 'loop', 'audits', 'r1-a1.json'), JSON.stringify(audit));
+  const state = {
+    schema: 1, runId: id, createdAt: '2026-12-19T00:00:00Z', attempts: [{ round: 1, attempt: 1, phase: 'judged', auditFile: audit ? 'loop/audits/r1-a1.json' : null, runs: [] }],
+    accepted: null, passHistory: [1], knownMutations: [], costUsd: 5, elapsedMs: 0, final: null,
+    config: { workdir: p.workdir, limits: { maxRounds: 3, maxCostUsd: 6, maxTotalMs: 1 }, playbook: 'build' }, ...s,
+  };
+  fs.writeFileSync(path.join(root, 'loop', 'state.json'), JSON.stringify(state));
+  return root;
+}
+
+test('a next run is checked against what this project can start; playbooks for existing code bring their own spec and file rule', () => {
+  const c = loadCatalog();
+  const sp = specProject();
+  const ex = existingProject();
+  assert.ok(startable(c, sp).some((b) => b.id === 'build'));
+  assert.ok(!startable(c, ex).some((b) => b.id === 'build'), 'no build without a specification');
+  for (const id of ['refactor', 'add-tests', 'restructure', 'diagnose', 'define', 'quick-fix', 'inspect']) assert.ok(startable(c, ex).some((b) => b.id === id), id);
+  assert.match(checkNextRun({ playbook: 'build', title: 'x', request: 'y', maxCostUsd: 3 }, c, ex).problems.join(), /cannot be started/);
+  assert.match(checkNextRun({ playbook: 'refactor', title: 'x', request: '', maxCostUsd: 3 }, c, ex).problems.join(), /needs a written request/);
+  assert.match(checkNextRun({ playbook: 'refactor', title: 'x', request: 'y', maxCostUsd: 99 }, c, ex).problems.join(), /cost cap/);
+  const ok = checkNextRun({ playbook: 'refactor', title: ' 長い関数を分ける ', request: 'split f()', maxCostUsd: 3.456, from: 'app-1' }, c, ex);
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.next!.title, '長い関数を分ける'); assert.equal(ok.next!.maxCostUsd, 3.46);
+
+  const f = prepareNextRun(ex, ok.next!, 'app-2', c);
+  assert.match(fs.readFileSync(f.request, 'utf8'), /^# 長い関数を分ける\n\nsplit f\(\)/);
+  assert.match(fs.readFileSync(f.spec!, 'utf8'), /Refactor an existing project/);
+  assert.ok(JSON.parse(fs.readFileSync(f.criteria!, 'utf8')).items.some((i: { id: string }) => i.id === 'G1'));
+  const a = nextArgs(ex, 'app-2', ok.next!, f, c);
+  assert.deepEqual(a.slice(0, 3), ['loop', '--playbook', 'refactor']);
+  for (const x of ['--compare-base', '--vm', '--test-cmd']) assert.ok(a.includes(x), x);
+  assert.equal(a[a.indexOf('--max-cost') + 1], '3.46');
+
+  // a quick fix on a project with its own spec is judged by that spec and criteria
+  const q = checkNextRun({ playbook: 'quick-fix', title: 'x', request: 'fix F2', maxCostUsd: 2 }, c, sp).next!;
+  const fq = prepareNextRun(sp, q, 'hello-2', c);
+  assert.equal(fq.spec, path.join(sp.runsRoot, 'project', 'spec.md'));
+  // an inspection gets only the request; the default inspection spec is the loop's
+  const d = checkNextRun({ playbook: 'diagnose', title: 'x', request: 'why does it hang', maxCostUsd: 2 }, c, ex).next!;
+  const fd = prepareNextRun(ex, d, 'app-3', c);
+  assert.equal(fd.spec, undefined);
+  assert.ok(!nextArgs(ex, 'app-3', d, fd, c).includes('--compare-base'));
+});
+
+test('the file rule: tests-only allows only tests; tests-unchanged allows new tests but not edits to old ones', () => {
+  for (const f of ['test/a.test.ts', 'Tests/AppTests/GitTests.swift', 'src/x.spec.js', 'pkg/foo_test.go', 'tests/test_x.py', 'app/__tests__/a.js']) assert.ok(isTestPath(f), f);
+  for (const f of ['src/a.ts', 'Sources/App/Git.swift', 'README.md', 'testing.md']) assert.ok(!isTestPath(f), f);
+  const dir = tmp('guard-');
+  fs.mkdirSync(path.join(dir, 'test')); fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'test', 'old.test.ts'), 'a'); fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'a');
+  git(dir, 'init', '-q'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'base');
+  const base = git(dir, 'rev-parse', 'HEAD').trim();
+  fs.writeFileSync(path.join(dir, 'test', 'new.test.ts'), 'b');
+  assert.deepEqual(guardViolations('tests-only', changesSince(dir, base)), []);
+  assert.deepEqual(guardViolations('tests-unchanged', changesSince(dir, base)), []);
+  fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'changed');
+  fs.writeFileSync(path.join(dir, 'test', 'old.test.ts'), 'changed');
+  assert.deepEqual(guardViolations('tests-only', changesSince(dir, base)).map((c) => c.path), ['src/a.ts']);
+  const bad = guardViolations('tests-unchanged', changesSince(dir, base));
+  assert.deepEqual(bad.map((c) => c.path), ['test/old.test.ts']);
+  assert.match(guardNote('tests-unchanged', bad), /G1[\s\S]*M `test\/old\.test\.ts`/);
+  assert.match(guardNote('tests-only', []), /- none/);
+});
+
+test('after a run: what is still open becomes a quick fix; a finished run offers a check and tests; a stuck one a diagnosis', () => {
+  const p = specProject();
+  const audit = { schema: 1, items: [{ id: 'F1', verdict: 'pass', evidence: '' }, { id: 'F2', verdict: 'fail', evidence: '' }], findings: [{ severity: 'major', text: 'crashes on empty input' }, { severity: 'minor', text: 'style' }, { severity: 'critical', text: 'outside', beyondSpec: true }], claimChecks: [], mutations: [] };
+  const limit = fakeRun(p, 'hello-1', { final: { kind: 'aborted', reason: 'limit', detail: 'cost cap', at: '2026-12-19T01:00:00Z' } }, audit);
+  const steps = nextSteps(limit, p);
+  assert.equal(steps[0]!.playbook, 'quick-fix');
+  assert.match(steps[0]!.request, /F2（fail）: prints bye/);
+  assert.match(steps[0]!.request, /crashes on empty input/);
+  assert.doesNotMatch(steps[0]!.request, /style|outside/);
+  assert.ok(steps.every((s) => checkNextRun(s, loadCatalog(), p).next), 'every candidate passes the same checks as a proposal');
+  const done = fakeRun(p, 'hello-2', { final: { kind: 'done', reason: 'done', detail: '', at: '2026-12-19T02:00:00Z' } }, { ...audit, items: audit.items.map((i) => ({ ...i, verdict: 'pass' })), findings: [] });
+  assert.deepEqual(nextSteps(done, p).map((s) => s.playbook), ['inspect', 'add-tests']);
+  const stuck = fakeRun(p, 'hello-3', { final: { kind: 'aborted', reason: 'stalled', detail: 'no progress', at: '2026-12-19T03:00:00Z' } }, audit);
+  assert.ok(nextSteps(stuck, p).some((s) => s.playbook === 'diagnose'));
+  const pf = fakeRun(p, 'hello-4', { final: { kind: 'aborted', reason: 'preflight-failed', detail: 'build: x', at: '2026-12-19T04:00:00Z' } });
+  assert.deepEqual(nextSteps(pf, p), [], 'the environment comes first');
+});
+
+test('why a run stopped, in Japanese, with the buttons that help', () => {
+  const base = { costUsd: 0.12, config: { limits: { maxCostUsd: 6, maxRounds: 3 } }, passHistory: [] } as unknown as LoopState;
+  assert.deepEqual(parsePreflightDetail('audit: preflight failed: 2 probes (home-list, cmd-1)'), { role: 'audit', probes: ['home-list', 'cmd-1'] });
+  const pf = explainRun({ ...base, final: { kind: 'aborted', reason: 'preflight-failed', detail: 'audit: preflight failed (home-list, toolkit-swift)', at: '' } }, 'aborted:preflight-failed')!;
+  assert.match(pf.title, /監査役は動かしていません/);
+  assert.match(pf.lines.join('\n'), /ホームフォルダ/); assert.match(pf.lines.join('\n'), /道具の組 swift/);
+  assert.deepEqual(pf.actions.map((a) => a.kind), ['preflight', 'settings', 'resume']);
+  const sf = explainRun({ ...base, final: { kind: 'aborted', reason: 'safety', detail: 'inspect run: 1 outside-folder operation(s) not refused, secrets clean=true; see x', at: '' } }, 'aborted:safety')!;
+  assert.match(sf.lines[0]!, /点検役/); assert.equal(sf.actions[0]!.kind, 'recheck');
+  const stopped = explainRun({ ...base, final: null }, 'stopped', 'round 1\nerror: spawn claude ENOENT\n')!;
+  assert.match(stopped.lines.join('\n'), /最後のエラー: error: spawn claude ENOENT/);
+  assert.equal(explainRun({ ...base, final: null }, 'running'), null);
+  assert.equal(explainRun({ ...base, final: { kind: 'aborted', reason: 'limit', detail: 'cost cap reached', at: '' } }, 'aborted:limit')!.actions[0]!.kind, 'next');
+});
+
+test('settings change in the screen; the kind of project stays; a blank project starts from a wish', () => {
+  const ex = existingProject();
+  const u = updateOptions(ex.runsRoot, { maxCostUsd: 9, playbook: undefined, toolkits: ['swift'] });
+  assert.equal(u.options.maxCostUsd, 9); assert.equal(u.options.playbook, 'inspect'); assert.deepEqual(u.options.toolkits, ['swift']);
+  assert.throws(() => updateOptions(ex.runsRoot, { maxCostUsd: 500 }), /cost cap/);
+  assert.throws(() => updateOptions(ex.runsRoot, { testCmd: 'a\nb' }), /one line/);
+  const root = tmp('blank-');
+  const b = createBlank(root, 'wish', { maxCostUsd: 2 });
+  assert.equal(b.options.playbook, undefined);
+  assert.ok(startable(loadCatalog(), b).some((x) => x.id === 'define'));
+  assert.ok(!startable(loadCatalog(), b).some((x) => x.id === 'build'));
+  assert.throws(() => createBlank(root, 'wish', {}), /already exists/);
+});

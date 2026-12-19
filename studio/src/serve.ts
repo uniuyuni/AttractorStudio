@@ -10,11 +10,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  checkOptions, createProject, defaultOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
+  checkOptions, createBlank, createProject, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
   readState, resumeArgs, runBrief, runFiles, tail, type GuiRun, type NewProject,
 } from './projects.ts';
 import { loadRoles } from './roles.ts';
@@ -29,6 +29,14 @@ import { getAdapter } from './adapters/index.ts';
 import { openRunDir } from './runDir.ts';
 import { prepareFix } from './fixFromInspection.ts';
 import { headOf, isClean } from './gitOps.ts';
+import { explainRun, PROBE_JA } from './explain.ts';
+import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
+import { playbook } from './catalog.ts';
+import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
+import { approveDefinition, approveHistory, defineDir, defineDraft } from './drafts.ts';
+import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, sourceOf } from './transcripts.ts';
+import { describeSource, importFolder } from './importFolder.ts';
+import { deleteLeftover, listVms, prepareCommand, RECIPES, vmLogFile } from './vmAdmin.ts';
 
 /** A non-JSON answer (a screenshot). */
 class Binary { data: Buffer; type: string; constructor(data: Buffer, type: string) { this.data = data; this.type = type; } }
@@ -52,7 +60,25 @@ export const realSpawner: Spawner = (args, logFile) => {
   return child.pid;
 };
 
-export interface ServeOptions { root: string; port: number; token?: string; spawner?: Spawner; host?: string }
+export interface ServeOptions { root: string; port: number; token?: string; spawner?: Spawner; scriptSpawner?: ScriptSpawner; host?: string }
+
+/** Starts a script (not the studio CLI) detached, output appended to `logFile`; returns the process id. */
+export type ScriptSpawner = (cmd: string, args: string[], env: Record<string, string>, logFile: string) => number;
+export const realScriptSpawner: ScriptSpawner = (cmd, args, env, logFile) => {
+  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  const fd = fs.openSync(logFile, 'a');
+  const child = spawn(cmd, args, { cwd: STUDIO_DIR, detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, ...env } });
+  fs.closeSync(fd);
+  child.unref();
+  if (!child.pid) throw new Error('the script could not be started');
+  return child.pid;
+};
+
+/** The studio's own version (git HEAD of this checkout), to tell the person when a pull needs a restart. */
+export function studioHead(): string | null {
+  try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: STUDIO_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
+}
+const startedHead = studioHead();
 
 class HttpError extends Error { code: number; constructor(code: number, msg: string) { super(msg); this.code = code; } }
 
@@ -106,7 +132,33 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     return g;
   };
 
-  const api: Record<string, (q: URLSearchParams, body: any) => unknown> = {
+  /** A helper process the GUI started (chat, digest, define, preflight): one at a time, tracked by its gui.json. */
+  const alive = (gui: string) => {
+    if (!fs.existsSync(gui)) return false;
+    try { return isAlive((JSON.parse(fs.readFileSync(gui, 'utf8')) as GuiRun).pid); } catch { return false; }
+  };
+  const spawnTracked = (gui: string, args: string[], log: string, fresh = false): GuiRun => {
+    if (alive(gui)) throw new HttpError(409, 'that is already running');
+    fs.mkdirSync(path.dirname(gui), { recursive: true });
+    if (fresh) fs.rmSync(log, { force: true });
+    const pid = spawner(args, log);
+    const g: GuiRun = { pid, startedAt: new Date().toISOString(), log, action: 'start' };
+    fs.writeFileSync(gui, JSON.stringify(g, null, 2) + '\n');
+    return g;
+  };
+  const defineGui = (runsRoot: string) => path.join(defineDir(runsRoot), 'gui.json');
+  const historyGui = (runsRoot: string) => path.join(historyDir(runsRoot), 'gui.json');
+  const preflightGui = (runsRoot: string) => path.join(runsRoot, 'preflight', 'gui.json');
+  const vmJobsDir = () => path.join(root, '.vm-jobs');
+  const projectVms = (): Record<string, string[]> => {
+    const m: Record<string, string[]> = {};
+    for (const pb of listProjects(root)) if (pb.project?.options.vm) (m[pb.project.options.vm] ??= []).push(pb.name);
+    return m;
+  };
+  const anyRunGoing = () => listProjects(root).some((pb) => pb.runs.some((r) => r.status === 'running'));
+  const scriptSpawner = o.scriptSpawner ?? realScriptSpawner;
+
+  const api: Record<string, (q: URLSearchParams, body: any) => unknown | Promise<unknown>> = {
     'GET /api/projects': () => ({ root, projects: listProjects(root) }),
     'GET /api/defaults': () => {
       const roles = loadRoles();
@@ -121,6 +173,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         log: g ? tail(g.log) : null, stoppable: !!g && isAlive(g.pid),
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
+        explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null),
       };
     },
     'GET /api/activity': (q) => {
@@ -239,6 +292,167 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
       return { id: plan.runId, chosen: plan.chosen, ...launch(path.join(runsRoot, 'runs', plan.runId), fixArgs(p, plan, cap), 'start') };
     },
+    // ---- the end of a run: why it stopped, and what could come next ----
+    'GET /api/next-steps': (q) => {
+      const runRoot = runRootOf(q.get('project'), q.get('id'));
+      const p = readProject(path.dirname(path.dirname(runRoot)));
+      return { steps: p ? nextSteps(runRoot, p) : [], playbooks: p ? startable(loadCatalog(), p).map((b) => ({ id: b.id, name: b.name, summary: b.summary, needsRequest: !!b.settings.needsRequest })) : [] };
+    },
+    // A next run (a candidate, the concierge's proposal or the person's own): the two-press start with its cap is the approval.
+    'POST /api/next': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      const p = readProject(runsRoot);
+      if (!p) throw new HttpError(400, 'this folder was not created here');
+      if (busy(runsRoot) || dispatching(runsRoot) || alive(defineGui(runsRoot))) throw new HttpError(409, 'a run of this project is already running');
+      const chk = checkNextRun(b?.proposal, loadCatalog(), p);
+      if (!chk.next) throw new HttpError(400, chk.problems.join('; '));
+      const n = chk.next;
+      if (playbook(loadCatalog(), n.playbook).settings.runner === 'draft') {
+        fs.mkdirSync(defineDir(runsRoot), { recursive: true });
+        const req = path.join(defineDir(runsRoot), 'request.md');
+        fs.writeFileSync(req, `# ${n.title}\n\n${n.request}\n`);
+        if (n.maxCostUsd > 5) throw new HttpError(400, 'a definition draft is capped at 5 dollars');
+        const g = spawnTracked(defineGui(runsRoot), ['define', '--project', runsRoot, '--request', req, '--max-cost', String(n.maxCostUsd)], path.join(defineDir(runsRoot), 'console.log'));
+        return { define: true, ...g };
+      }
+      const id = nextRunId(p);
+      const files = prepareNextRun(p, n, id);
+      return { id, ...launch(path.join(runsRoot, 'runs', id), nextArgs(p, id, n, files), 'start') };
+    },
+    // ---- project settings, import, a project from a wish ----
+    'POST /api/project-options': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      if (busy(runsRoot)) throw new HttpError(409, 'a run of this project is going; change the settings when it has stopped');
+      try { return updateOptions(runsRoot, b?.options ?? {}); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    },
+    'GET /api/import-check': async (q) => {
+      try { return await describeSource(q.get('source') ?? '', root); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    },
+    'POST /api/import': async (_q, b) => {
+      try { return await importFolder(root, { name: b?.name, source: b?.source, request: typeof b?.request === 'string' ? b.request : undefined, options: b?.options ?? {} }); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    },
+    'POST /api/projects-blank': (_q, b) => {
+      let p;
+      try { p = createBlank(root, b?.name, b?.options ?? {}); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      return { project: p };
+    },
+    'GET /api/define': (q) => {
+      const runsRoot = runsRootOf(q.get('project'));
+      const d = defineDraft(runsRoot);
+      const read = (f: string) => (fs.existsSync(path.join(d, f)) ? fs.readFileSync(path.join(d, f), 'utf8') : null);
+      const log = path.join(defineDir(runsRoot), 'console.log');
+      return { running: alive(defineGui(runsRoot)), spec: read('spec.md'), criteria: read('criteria.json'), questions: read('questions.json'), meta: read('meta.json'), log: fs.existsSync(log) ? tail(log, 30) : null };
+    },
+    'POST /api/define-approve': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      if (busy(runsRoot)) throw new HttpError(409, 'a run of this project is going');
+      let crit: unknown;
+      try { crit = typeof b?.criteria === 'string' ? JSON.parse(b.criteria) : b?.criteria; } catch { throw new HttpError(400, 'the criteria are not valid JSON'); }
+      try { approveDefinition(runsRoot, b?.spec, crit); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      appendChat(runsRoot, { at: new Date().toISOString(), from: 'studio', text: '仕様と合格基準を承認しました。次は「新規構築」で作れます。' });
+      return { ok: true };
+    },
+    // ---- the project chat ----
+    'GET /api/chat': (q) => {
+      const runsRoot = runsRootOf(q.get('project'));
+      const dir = path.join(runsRoot, 'runs');
+      const going = fs.existsSync(dir) ? fs.readdirSync(dir).find((id) => runBrief(path.join(dir, id)).status === 'running') ?? null : null;
+      return { entries: timeline(runsRoot), thinking: alive(chatGui(runsRoot)), runningRun: going };
+    },
+    'POST /api/chat': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      if (!readProject(runsRoot)) throw new HttpError(400, 'this folder was not created here');
+      const text = typeof b?.text === 'string' ? b.text.trim() : '';
+      if (!text || text.length > MAX_MESSAGE) throw new HttpError(400, `write 1 to ${MAX_MESSAGE} characters`);
+      if (alive(chatGui(runsRoot))) throw new HttpError(409, 'the concierge is still answering the last message');
+      const at = new Date().toISOString();
+      let toRun: string | undefined;
+      if (b?.toRun === true) {
+        const dir = path.join(runsRoot, 'runs');
+        const going = fs.existsSync(dir) ? fs.readdirSync(dir).find((id) => runBrief(path.join(dir, id)).status === 'running') : undefined;
+        if (!going) throw new HttpError(409, 'no run is going');
+        noteToRun(path.join(dir, going), text, at);
+        toRun = going;
+      }
+      appendChat(runsRoot, { at, from: 'person', text, ...(toRun ? { toRun } : {}) });
+      if (b?.answer === false) return { ok: true };
+      return spawnTracked(chatGui(runsRoot), ['chat', '--project', runsRoot], path.join(chatDir(runsRoot), 'console.log'));
+    },
+    // ---- earlier conversations (Claude Code, Codex) ----
+    'GET /api/transcripts': (q) => {
+      const runsRoot = runsRootOf(q.get('project'));
+      const source = sourceOf(runsRoot) ?? q.get('source') ?? '';
+      if (!source || !path.isAbsolute(source)) return { source: null, items: [] };
+      return { source, items: listTranscripts(source).map(({ file: _f, ...t }) => t) };
+    },
+    'POST /api/transcripts-import': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      if (!readProject(runsRoot)) throw new HttpError(400, 'this folder was not created here');
+      const source = sourceOf(runsRoot) ?? (typeof b?.source === 'string' ? b.source : '');
+      if (!source || !path.isAbsolute(source)) throw new HttpError(400, 'which folder were these conversations about?');
+      if (alive(historyGui(runsRoot))) throw new HttpError(409, 'the summarizer is still working');
+      const items = Array.isArray(b?.items) ? b.items.filter((x: any) => (x?.kind === 'claude' || x?.kind === 'codex') && typeof x.id === 'string') : [];
+      let copied: string[];
+      try { copied = copyTranscripts(runsRoot, source, items); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      return { copied: copied.length, ...spawnTracked(historyGui(runsRoot), ['digest', '--project', runsRoot], path.join(historyDir(runsRoot), 'console.log')) };
+    },
+    'GET /api/history': (q) => {
+      const runsRoot = runsRootOf(q.get('project'));
+      const read = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
+      return { running: alive(historyGui(runsRoot)), draft: read(draftFile(runsRoot)), approved: read(historyFile(runsRoot)), meta: read(path.join(historyDir(runsRoot), 'meta.json')) };
+    },
+    'POST /api/history-approve': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      try { approveHistory(runsRoot, b?.text); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      return { ok: true };
+    },
+    // ---- VMs ----
+    'GET /api/vms': () => {
+      const r = (() => { try { return listVms(projectVms()); } catch (e) { return { available: true, vms: [], error: (e as Error).message }; } })();
+      const jobs = Object.fromEntries(fs.existsSync(vmJobsDir()) ? fs.readdirSync(vmJobsDir()).filter((f) => f.endsWith('.json')).map((f) => [f.slice(0, -5), alive(path.join(vmJobsDir(), f))]) : []);
+      return { ...r, recipes: RECIPES, jobs, anyRunGoing: anyRunGoing() };
+    },
+    'GET /api/vm-log': (q) => {
+      const name = q.get('name') ?? '';
+      if (!SAFE.test(name)) throw new HttpError(400, 'bad VM name');
+      return { log: fs.existsSync(vmLogFile(name)) ? tail(vmLogFile(name), 80) : null, running: alive(path.join(vmJobsDir(), `${name}.json`)) };
+    },
+    'POST /api/vm-prepare': (_q, b) => {
+      let c;
+      try { c = prepareCommand(STUDIO_DIR, b?.name, b?.recipe, b?.reuse === true); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      const gui = path.join(vmJobsDir(), `${b.name}.json`);
+      if (alive(gui)) throw new HttpError(409, 'that VM is being prepared already');
+      fs.mkdirSync(vmJobsDir(), { recursive: true });
+      const pid = scriptSpawner(c.cmd, c.args, c.env, path.join(vmJobsDir(), `${b.name}.console.log`));
+      const g: GuiRun = { pid, startedAt: new Date().toISOString(), log: vmLogFile(b.name), action: 'start' };
+      fs.writeFileSync(gui, JSON.stringify(g, null, 2) + '\n');
+      return g;
+    },
+    'POST /api/vm-delete': (_q, b) => {
+      try { deleteLeftover(b?.name, anyRunGoing(), projectVms()); } catch (e) { throw new HttpError(409, (e as Error).message); }
+      return { deleted: b.name };
+    },
+    // ---- checks ----
+    'POST /api/preflight': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      const p = readProject(runsRoot);
+      if (!p) throw new HttpError(400, 'this folder was not created here');
+      if (busy(runsRoot) || alive(preflightGui(runsRoot))) throw new HttpError(409, 'a run or a preflight of this project is going');
+      const o = p.options;
+      const args = ['preflight', '--workdir', p.workdir, '--auth', 'apiKey', '--runs-root', path.join(runsRoot, 'preflight'), '--id', `pf-${Date.now().toString(36)}`,
+        ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t])];
+      return spawnTracked(preflightGui(runsRoot), args, path.join(runsRoot, 'preflight', 'console.log'), true);
+    },
+    'GET /api/preflight': (q) => {
+      const runsRoot = runsRootOf(q.get('project'));
+      const log = path.join(runsRoot, 'preflight', 'console.log');
+      const text = fs.existsSync(log) ? tail(log, 40) : null;
+      return { running: alive(preflightGui(runsRoot)), log: text, ok: text ? /PREFLIGHT OK/.test(text) && !alive(preflightGui(runsRoot)) : null, failed: (text ?? '').split('\n').filter((l) => l.startsWith('FAIL')).map((l) => { const id = l.split(/\s+/)[1] ?? ''; return { id, ja: PROBE_JA[id] ?? id }; }) };
+    },
+    'GET /api/version': () => {
+      const now = studioHead();
+      return { started: startedHead, now, changed: !!startedHead && !!now && now !== startedHead };
+    },
     'POST /api/recheck': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
@@ -283,7 +497,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         for await (const c of req) { size += (c as Buffer).length; if (size > 1_000_000) throw new HttpError(413, 'too large'); chunks.push(c as Buffer); }
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new HttpError(400, 'body is not JSON'); }
       }
-      const out = h(url.searchParams, body);
+      const out = await h(url.searchParams, body);
       if (out instanceof Binary) return send(200, out.data, out.type);
       send(200, out);
     } catch (e) {

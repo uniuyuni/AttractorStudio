@@ -150,3 +150,57 @@ test('a finished inspection starts a quick fix of the chosen findings, only on t
     assert.equal((await call('POST', '/api/fix', { project: 'qa', id: 'qa-1' })).code, 409, 'only one fix run per inspection');
   } finally { server.close(); }
 });
+
+test('the screen starts a next run, talks in the project chat, changes settings, and prepares VMs only through its own scripts', async () => {
+  const calls: { args: string[]; log: string }[] = [];
+  const scripts: { cmd: string; args: string[]; env: Record<string, string> }[] = [];
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'serve-')));
+  const { url, server } = await serve({ root, port: 0, token: 'T0K', spawner: sleeper(calls), scriptSpawner: (cmd, args, env) => { scripts.push({ cmd, args, env }); return sleeper([])(args, path.join(root, 'x.log')); } });
+  const call = async (method: string, p: string, body?: unknown) => {
+    const res = await fetch(url + p.replace(/^\//, ''), { method, headers: { 'content-type': 'application/json', 'x-studio-token': 'T0K' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { code: res.status, data: await res.json().catch(() => null) as any };
+  };
+  try {
+    fs.mkdirSync(path.join(root, 'app'));
+    adoptInspection(root, { name: 'app', request: 'look' });
+    // a refactor on existing code: its own spec and criteria, the starting version for the auditor
+    const bad = await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'build', title: 't', request: 'r', maxCostUsd: 2 } });
+    assert.equal(bad.code, 400); assert.match(bad.data.error, /cannot be started/);
+    const r = await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'refactor', title: '分ける', request: 'split', maxCostUsd: 2 } });
+    assert.equal(r.code, 200, JSON.stringify(r.data));
+    assert.equal(r.data.id, 'app-1');
+    const a = calls[0]!.args;
+    assert.ok(a.includes('--compare-base') && a[a.indexOf('--playbook') + 1] === 'refactor');
+    assert.ok(fs.existsSync(path.join(root, 'app-studio-runs', 'next', 'app-1', 'criteria.json')));
+    assert.equal((await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'inspect', title: 't', request: 'r', maxCostUsd: 2 } })).code, 409, 'one run at a time');
+    // settings wait for the run to stop
+    assert.equal((await call('POST', '/api/project-options', { project: 'app', options: { maxCostUsd: 7 } })).code, 409);
+    process.kill(JSON.parse(fs.readFileSync(path.join(root, 'app-studio-runs', 'runs', 'app-1', 'gui.json'), 'utf8')).pid);
+    await new Promise((res) => setTimeout(res, 200));
+    const o = await call('POST', '/api/project-options', { project: 'app', options: { maxCostUsd: 7, playbook: undefined } });
+    assert.equal(o.code, 200); assert.equal(o.data.options.maxCostUsd, 7); assert.equal(o.data.options.playbook, 'inspect');
+    // the chat: the person's message is kept and the concierge is started; one answer at a time
+    const c1 = await call('POST', '/api/chat', { project: 'app', text: '次はテストを足したい' });
+    assert.equal(c1.code, 200);
+    assert.deepEqual(calls.at(-1)!.args.slice(0, 2), ['chat', '--project']);
+    assert.equal((await call('POST', '/api/chat', { project: 'app', text: 'もう一つ' })).code, 409);
+    const tl = await call('GET', '/api/chat?project=app');
+    assert.ok(tl.data.thinking); assert.ok(tl.data.entries.some((e: any) => e.from === 'person' && /テスト/.test(e.text)));
+    assert.ok(tl.data.entries.some((e: any) => e.run?.id === 'app-1'));
+    // the run's page explains and offers next steps
+    const run = await call('GET', '/api/run?project=app&id=app-1');
+    assert.equal(run.code, 200); assert.ok('explain' in run.data);
+    // VMs: a recipe runs scripts/vm-prepare.sh; deleting anything but a leftover is refused
+    const vp = await call('POST', '/api/vm-prepare', { name: 'studio-x', recipe: 'swift-clt' });
+    assert.equal(vp.code, 200, JSON.stringify(vp.data));
+    assert.match(scripts[0]!.args[0]!, /scripts\/vm-prepare\.sh$/); assert.equal(scripts[0]!.args[1], 'studio-x');
+    assert.equal((await call('POST', '/api/vm-prepare', { name: 'studio-x', recipe: 'swift-clt' })).code, 409);
+    assert.equal((await call('POST', '/api/vm-prepare', { name: 'x', recipe: 'nope' })).code, 400);
+    assert.equal((await call('POST', '/api/vm-delete', { name: 'studio-swift' })).code, 409);
+    const v = await call('GET', '/api/version');
+    assert.equal(v.code, 200); assert.equal(v.data.changed, false);
+  } finally {
+    for (const f of [path.join(root, 'app-studio-runs', 'chat', 'gui.json'), path.join(root, '.vm-jobs', 'studio-x.json')]) try { process.kill(JSON.parse(fs.readFileSync(f, 'utf8')).pid); } catch { /* gone */ }
+    server.close();
+  }
+});

@@ -2,17 +2,19 @@
   "schema": 1,
   "id": "interviewer",
   "name": "聞き取り役",
-  "status": "planned",
+  "status": "active",
   "purpose": "要望から仕様と合格基準の草案を書き、GUI でのやりとりで詰める。",
   "sees": null,
-  "prompts": [],
-  "output": "spec.md と criteria.json の草案、確認したい点の一覧",
+  "prompts": [
+    "interviewer.md"
+  ],
+  "output": "spec.md と criteria.json の草案、確認したい点（questions.json）",
   "permissions": {
     "files": "scratch",
     "network": "none",
     "vm": false
   },
   "done": "人が仕様と合格基準を承認する",
-  "model": "build",
+  "model": "concierge",
   "runsAs": []
 }

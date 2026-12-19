@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "concierge",
+  "name": "窓口役",
+  "status": "active",
+  "purpose": "プロジェクトのチャットで人と話し、状態の要約だけを読んで答え、聞き返し、次の実行を提案する。",
+  "sees": null,
+  "prompts": [
+    "concierge.md"
+  ],
+  "output": "reply.json（返事、聞き返しの選択肢、次の実行の提案）",
+  "permissions": {
+    "files": "scratch",
+    "network": "none",
+    "vm": false
+  },
+  "done": "返事が機械チェックを通る",
+  "model": "concierge",
+  "runsAs": []
+}

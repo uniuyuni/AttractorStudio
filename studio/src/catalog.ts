@@ -15,7 +15,7 @@ import type { RoleName } from './loopState.ts';
 export const CATALOG_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'catalog');
 const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'prompts');
 
-export const ROLE_MODELS = ['build', 'coder', 'audit', 'council', 'chair', 'dispatch'] as const;
+export const ROLE_MODELS = ['build', 'coder', 'audit', 'council', 'chair', 'dispatch', 'concierge'] as const;
 export type RoleModel = (typeof ROLE_MODELS)[number];
 export const FILE_ACCESS = ['workdir', 'copy', 'scratch'] as const;
 const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research', 'learn', 'inspect', 'verify'];
@@ -60,6 +60,12 @@ export interface Playbook {
     maxRounds?: number;
     /** The run needs a written request (what to change) besides the specification. */
     needsRequest?: boolean;
+    /** Works on an existing project: it has its own spec and criteria in catalog/specs/ when the project has none. */
+    existing?: boolean;
+    /** A rule on which files may change, checked by the studio before every audit (see src/nextRun.ts guardViolations). */
+    guard?: 'tests-only' | 'tests-unchanged';
+    /** 'draft': no loop and no auditor; one confined role writes a draft that the person edits and approves. */
+    runner?: 'loop' | 'draft';
   };
   switches: PlaybookSwitch[];
 }
@@ -120,7 +126,10 @@ export function checkCatalog(c: Catalog, promptsDir = PROMPTS): Catalog {
     if (s.builder !== undefined && s.builder !== 'split' && s.builder !== 'single') errs.push(`${at}: builder must be split or single`);
     if (s.builderModel !== undefined && s.builderModel !== 'build' && s.builderModel !== 'coder') errs.push(`${at}: builderModel must be build or coder`);
     if (s.maxRounds !== undefined && !(Number.isInteger(s.maxRounds) && s.maxRounds >= 1 && s.maxRounds <= 10)) errs.push(`${at}: maxRounds must be 1 to 10`);
-    if (p.status === 'active' && !p.roles?.includes('auditor')) errs.push(`${at}: every active playbook ends with the auditor`);
+    if (s.guard !== undefined && s.guard !== 'tests-only' && s.guard !== 'tests-unchanged') errs.push(`${at}: guard must be tests-only or tests-unchanged`);
+    if (s.runner !== undefined && s.runner !== 'loop' && s.runner !== 'draft') errs.push(`${at}: runner must be loop or draft`);
+    // A draft is approved by the person instead of an auditor; everything that changes code ends with the auditor.
+    if (p.status === 'active' && s.runner !== 'draft' && !p.roles?.includes('auditor')) errs.push(`${at}: every active playbook ends with the auditor`);
     if (!Array.isArray(p.switches)) errs.push(`${at}: switches must be a list`);
   }
   for (const p of c.playbooks) for (const sw of p.switches ?? []) {

@@ -55,6 +55,8 @@ export interface RoundPromptInput {
   changedFiles?: string[];
   /** True when the snapshot holds the version the run started from in `.base/` (a fix of an existing project). */
   hasBase?: boolean;
+  /** The studio's check of the playbook's file rule (nextRun.ts guardNote), for criterion G1. */
+  guardNote?: string;
   templatesDir?: string;
 }
 
@@ -106,7 +108,7 @@ export function auditorPrompt(i: RoundPromptInput): string {
     ? `First re-run these mutations that the tests missed in the previous audit (mark each \`known: true\`): ${missed.map((m) => m.description).join(' | ')}. Do not re-run earlier mutations that were detected.`
     : '';
   return renderTemplate(loadTemplate('auditor', i.templatesDir), {
-    previous: previous + base, followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
+    previous: previous + base + (i.guardNote ?? ''), followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
     round: String(i.round), spec: i.spec, criteria: renderCriteria(i.criteria), report: i.report?.trim() || '(the builder wrote no report)',
     previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: AUDIT_SCHEMA_TEXT,
   });

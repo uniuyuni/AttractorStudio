@@ -16,6 +16,7 @@ import { planLens, stageLens } from './lens.ts';
 import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
+import { changesSince, guardNote, guardViolations, isInspection } from './nextRun.ts';
 import { auditorPrompt, BASE_DIR, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
@@ -48,6 +49,8 @@ export interface LoopDeps {
   ledgerFile?: string;
   /** Learned patterns (instincts.ts): the project's store and the common one. Absent = none given, no learning. */
   instincts?: { project: string; common: string };
+  /** Runs `cmd` once on a copy of the starting version, in a throwaway VM. Absent = no VM. */
+  baselineTests?(workdir: string, cmd: string): Promise<{ code: number; out: string; ms: number }>;
 }
 
 const loopDir = (d: RunDir) => path.join(d.root, 'loop');
@@ -157,10 +160,17 @@ export const answersPath = (d: RunDir, round: number, attempt: number, key?: str
 export function decisionsSection(d: RunDir): string {
   const dirA = path.join(loopDir(d), 'answers');
   if (!fs.existsSync(dirA)) return '';
-  const files = fs.readdirSync(dirA).filter((f) => /^r\d+-a\d+(-open)?\.md$/.test(f)).sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
+  const files = fs.readdirSync(dirA).filter((f) => /^r\d+-a\d+(-open|-note-\d+)?\.md$/.test(f)).sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
   if (!files.length) return '';
   const parts = files.map((f) => `### ${f.replace(/\.md$/, '')}\n${fs.readFileSync(path.join(dirA, f), 'utf8').trim()}`);
   return `\n\n## Decisions the person made during the run\nThese are part of the specification; where they differ from the text above, they win.\n\n${parts.join('\n\n')}\n`;
+}
+export const baselinePath = (d: RunDir) => path.join(loopDir(d), 'baseline-tests.md');
+/** The starting version's test results (run once by the studio), as a section of the specification. */
+export function baselineSection(d: RunDir): string {
+  const f = baselinePath(d);
+  if (!fs.existsSync(f)) return '';
+  return `\n\n## Test results of the starting version (already run once by the studio)\nUse these as the "before" numbers: do not run the whole suite on the starting version again unless one test needs a closer look.\n\n${fs.readFileSync(f, 'utf8').trim()}\n`;
 }
 const answersSection = (text: string) => `\n\n## The person's answers to the questions above\nThese override the lead's provisional choices wherever they differ; follow them.\n\n${text.trim()}\n`;
 
@@ -190,7 +200,7 @@ export function codeNotesSection(notes: string): string {
     'The audit above decides what is wrong; fix its findings first. Treat each note below as a lead: reproduce it yourself before you change anything, and leave alone whatever the specification does not ask for.\n\n' + clip(notes.trim());
 }
 
-const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix' | 'researcher' | 'inspector' | 'verifier') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
+const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix' | 'researcher' | 'inspector' | 'diagnoser' | 'verifier') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
 
 /** The review procedure's headings for things to change; a review without them ("Looks good") needs no second pass. */
 export function reviewAsksForFixes(review: string): boolean {
@@ -213,7 +223,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const cfg = s.config;
   const baseSpec = fs.readFileSync(path.join(loopDir(dir), 'spec.md'), 'utf8');
   // What the person decided when asked during the run is part of the specification from then on, for every role.
-  let spec = baseSpec + decisionsSection(dir);
+  let spec = baseSpec + decisionsSection(dir) + baselineSection(dir);
   const criteria = readCriteria(path.join(loopDir(dir), 'criteria.json'));
   // The table of who sees what is fixed for the whole run: copied in at the start, read from the run on resume.
   const visFile = path.join(loopDir(dir), VISIBILITY_FILE);
@@ -244,7 +254,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       });
       writeAtomic(path.join(dir.root, 'STATUS.md'), text);
       // An inspection changes nothing in the work folder, and the project may keep its own STATUS.md there.
-      if (fs.existsSync(cfg.workdir) && cfg.playbook !== 'inspect') writeAtomic(handoffFile(cfg.workdir), text);
+      if (fs.existsSync(cfg.workdir) && !isInspection(cfg.playbook)) writeAtomic(handoffFile(cfg.workdir), text);
     } catch (e) { deps.log(`  (STATUS.md was not updated: ${(e as Error).message})`); }
   };
   const save = () => { saveState(dir, s); handoff(); };
@@ -270,6 +280,19 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     deps.log(`  ${role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
     return !unsafe(run);
   };
+
+  // The starting version's tests, run once by the studio in the VM: every role gets the result instead of running them again.
+  const baseTests = baselinePath(dir);
+  if (!isInspection(cfg.playbook) && cfg.baseline && cfg.testCmd && deps.baselineTests && !s.final && s.attempts.length === 0 && !fs.existsSync(baseTests)) {
+    const wd = path.join(cfg.snapshotsRoot, dir.id, 'base-tests');
+    fs.rmSync(wd, { recursive: true, force: true });
+    exportSnapshot(cfg.workdir, cfg.baseline, wd);
+    deps.log(`  baseline tests: "${cfg.testCmd}" once in a VM on the starting version`);
+    const r = await deps.baselineTests(wd, cfg.testCmd);
+    writeAtomic(baseTests, `Command: \`${cfg.testCmd}\` in \`~/work\` of a throwaway VM, on the starting version (\`.base\`).\nExit code: ${r.code}. Took ${Math.round(r.ms / 60_000)} min.\nEnd of the output:\n\`\`\`\n${r.out.slice(-12_000)}\n\`\`\`\n`);
+    deps.log(`  baseline tests: exit ${r.code}, ${Math.round(r.ms / 60_000)} min`);
+    spec = baseSpec + decisionsSection(dir) + baselineSection(dir);
+  }
 
   // Specification review: once, before anything is built. Its notes go to the first builder only.
   if (cfg.lenses?.specReview && !s.final && s.attempts.length === 0 && !fs.existsSync(specReviewPath) && !outOfBudget()) {
@@ -315,7 +338,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     };
     const inspFile = path.join(reports, 'r1-a1-inspect.md');
     // The inspector gets most of the cap; the verifier only has to redo what was found.
-    const report = await one('inspect', inspFile, framed('build', renderTemplate(loadPart('inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6);
+    const report = await one('inspect', inspFile, framed('build', renderTemplate(loadPart(cfg.playbook === 'diagnose' ? 'diagnoser' : 'inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6);
     if (report === null) return;
     a.reportFile = rel(dir, inspFile);
     const findings = parseFindings(report);
@@ -353,9 +376,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     const sc = score ? `; known problems found ${score.found.length}/${score.expected}` : '';
     finish({ kind: 'done', reason: 'done', detail: `${findings.length} finding(s), ${verdicts.filter((v) => v.verdict === 'confirmed').length} confirmed, ${verdicts.filter((v) => v.verdict !== 'confirmed').length} not confirmed${sc}${fix ? '; the chosen ones are in loop/fix-request.md' : ''}` });
   };
-  if (cfg.playbook === 'inspect' && !s.final) await inspect();
+  if (isInspection(cfg.playbook) && !s.final) await inspect();
 
-  for (let guard = 0; cfg.playbook !== 'inspect' && guard < 200; guard++) {
+  for (let guard = 0; !isInspection(cfg.playbook) && guard < 200; guard++) {
     const step = nextStep(s);
     if (step.kind === 'finished') break;
 
@@ -371,7 +394,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     }
 
     const a = cur();
-    spec = baseSpec + decisionsSection(dir);
+    spec = baseSpec + decisionsSection(dir) + baselineSection(dir);
     if (step.kind === 'build' || step.kind === 'audit') {
       const limit = outOfBudget();
       if (limit) { finish({ kind: 'aborted', reason: 'limit', detail: limit }); break; }
@@ -389,7 +412,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
           break;
         }
         if (s.waiting?.key === key) { delete s.waiting; save(); }
-        spec = baseSpec + decisionsSection(dir);
+        spec = baseSpec + decisionsSection(dir) + baselineSection(dir);
       }
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
@@ -633,7 +656,8 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const report = !sees(vis, 'audit', 'builderReport') ? WITHHELD_REPORT : a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
       const since = s.accepted?.commit ?? cfg.baseline;
       const changedFiles = since && sees(vis, 'audit', 'changedFiles') ? changedSince(cfg.workdir, since) : undefined;
-      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles, hasBase: !!cfg.baseline });
+      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles, hasBase: !!cfg.baseline,
+        ...(cfg.guard && cfg.baseline ? { guardNote: guardNote(cfg.guard, guardViolations(cfg.guard, changesSince(cfg.workdir, cfg.baseline))) } : {}) });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
       const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });

@@ -38,6 +38,10 @@ export interface LoopConfig {
   selfCheck?: boolean;
   /** false = never pause for the lead's questions to the person (unattended runs). Absent = ask. */
   askPerson?: boolean;
+  /** The playbook's rule on which files may change, checked before every audit (needs baseline). */
+  guard?: 'tests-only' | 'tests-unchanged';
+  /** The project's test command: with a baseline and a VM, the studio runs it once on the starting version. */
+  testCmd?: string;
   /** The playbook this run follows (catalog/playbooks); absent = build. */
   playbook?: string;
   /** Where the run moves on its own when its work grows (e.g. a quick fix that turns out large); cleared once used. */

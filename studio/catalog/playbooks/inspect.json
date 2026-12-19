@@ -12,7 +12,8 @@
   "settings": {
     "council": false,
     "maxRounds": 1,
-    "needsRequest": true
+    "needsRequest": true,
+    "existing": true
   },
   "switches": []
 }

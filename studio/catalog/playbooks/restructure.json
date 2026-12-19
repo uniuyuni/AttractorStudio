@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "restructure",
+  "name": "構成整理",
+  "status": "active",
+  "summary": "ファイルやフォルダの置き場所と分け方を整える。中身の動きと既存のテストは変えない。",
+  "when": "The project works, and the request is about where code lives: split a large file, move files into folders, rename modules. Behaviour stays the same.",
+  "roles": [
+    "builder",
+    "auditor"
+  ],
+  "settings": {
+    "builder": "single",
+    "builderModel": "coder",
+    "council": false,
+    "maxRounds": 2,
+    "needsRequest": true,
+    "guard": "tests-unchanged",
+    "existing": true
+  },
+  "switches": []
+}

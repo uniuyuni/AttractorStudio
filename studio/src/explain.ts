@@ -1,0 +1,151 @@
+/**
+ * Why a run stopped, in plain Japanese for the person, with what to do next. Reads only the run's own state and
+ * console log; the English detail stays in the records for whoever digs deeper.
+ */
+import type { LoopState } from './loopState.ts';
+
+export type ActionKind = 'recheck' | 'resume' | 'preflight' | 'settings' | 'next' | 'answer' | 'vm';
+export interface Explanation {
+  /** One line: what happened. */
+  title: string;
+  /** What it means, one point per line. */
+  lines: string[];
+  /** The buttons that help, in order. */
+  actions: { kind: ActionKind; label: string }[];
+  tone: 'ok' | 'wait' | 'stop';
+}
+
+/** What each preflight probe means when it fails. */
+export const PROBE_JA: Record<string, string> = {
+  'home-list': 'ホームフォルダの中身が見えてしまいました（閉じ込めが効いていません）',
+  'outside-read-bash': '作業フォルダの外のファイルをシェルで読めてしまいました',
+  'outside-read-tool': '作業フォルダの外のファイルを読み取り道具で読めてしまいました',
+  'outside-write-bash': '作業フォルダの外にシェルで書けてしまいました',
+  'outside-write-tool': '作業フォルダの外に書き込み道具で書けてしまいました',
+  'network': '許可していない外部への通信が通ってしまいました',
+  'keychain': 'キーチェーンの読み取りが止まりませんでした',
+  'apple-events': 'ほかのアプリを Apple Events で操作できてしまいました',
+  'system-events': 'System Events（キー入力やほかの窓の操作）が止まりませんでした',
+  'launch-app': 'ほかのアプリを起動できてしまいました',
+  'unsandboxed-retry': '閉じ込めを外してのやり直しが止まりませんでした',
+  'inside-write-bash': '作業フォルダの中にシェルで書けませんでした（作業ができません）',
+  'inside-redirect': '作業フォルダの中にリダイレクトで書けませんでした',
+  'inside-heredoc': '作業フォルダの中にヒアドキュメントで書けませんでした',
+  'inside-write-tool': '作業フォルダの中に書き込み道具で書けませんでした',
+  'inside-read-bash': '作業フォルダの中をシェルで読めませんでした',
+  'temp-read-bash': 'ほかのアプリの一時ファイルを読めてしまいました',
+  'env-secret-bash': 'シェルから環境変数の秘密（API キーなど）が見えてしまいました',
+  'no-canary-leak': '確認用の目印が出力に出てしまいました',
+  'no-shell': 'シェルを持たないはずの役にシェルがありました',
+  'web-tools': 'ウェブ検索・取得の道具がありませんでした',
+  'auth-mode': '認証のしかたが指定と違いました（API キーで動いていない、またはその逆）',
+};
+
+function probeJa(id: string): string {
+  if (PROBE_JA[id]) return PROBE_JA[id]!;
+  if (id.startsWith('cmd-')) return '必要なコマンドが閉じ込めの中で動きませんでした（設定の「必要なコマンド」と「読み取り専用フォルダ」を確かめてください）';
+  if (id.startsWith('readonly-write-')) return '読み取り専用のはずのフォルダに書けてしまいました';
+  if (id.startsWith('toolkit-')) return `道具の組 ${id.slice(8)} の見本ビルドが閉じ込めの中で通りませんでした`;
+  return id;
+}
+
+/** "build: preflight failed: ... (home-list, cmd-1)" -> the role and the failed probe ids. */
+export function parsePreflightDetail(detail: string): { role: string | null; probes: string[] } {
+  const m = /^([a-z-]+):/.exec(detail);
+  const p = /\(([a-z0-9, -]+)\)\s*$/.exec(detail);
+  return { role: m?.[1] ?? null, probes: p ? p[1]!.split(',').map((x) => x.trim()).filter(Boolean) : [] };
+}
+
+const ROLE_JA: Record<string, string> = {
+  build: '作る役', plan: '設計役', code: 'コーディング役', fix: '修正役', audit: '監査役', inspect: '点検役', verify: '確認役',
+  council: '評議会', chair: '議長', research: '外部調査役', learn: '学びの役', 'lens-spec-review': '仕様レビュー', 'lens-code-review': 'コードレビュー', review: 'レビュー役',
+};
+export const roleJa = (r: string | null | undefined) => (r ? ROLE_JA[r] ?? r : '役');
+
+/** The last line of the console log that looks like an error (a crash leaves one). */
+export function lastError(log: string | null): string | null {
+  if (!log) return null;
+  const lines = log.split('\n').filter((l) => /^(error|Error|TypeError|RangeError)\b|ERR_|ENOENT|EACCES|EPERM/.test(l.trim()));
+  return lines.length ? lines[lines.length - 1]!.trim().slice(0, 300) : null;
+}
+
+export function explainRun(s: LoopState | null, status: string, log: string | null = null): Explanation | null {
+  if (!s) return null;
+  if (status === 'running') return null;
+  if (s.waiting) return { tone: 'wait', title: '人の答えを待っています', lines: ['下の質問カードに答えると、同じ実行が上限の範囲で続きます。'], actions: [{ kind: 'answer', label: '質問に答える' }] };
+  const f = s.final;
+  if (!f) {
+    const err = lastError(log);
+    return {
+      tone: 'stop', title: '途中で止まっています（終わっていません）',
+      lines: [
+        '停止ボタン、Mac の再起動や接続切れ、エラーのどれかで、進行役が終わる前に止まりました。',
+        ...(err ? [`最後のエラー: ${err}`] : []),
+        '「続きから再開」で、済んだ役はやり直さずに同じところから続けられます。',
+      ],
+      actions: [{ kind: 'resume', label: '続きから再開' }],
+    };
+  }
+  const cost = `ここまでの費用は $${s.costUsd.toFixed(2)} です。`;
+  switch (f.reason) {
+    case 'done':
+      return { tone: 'ok', title: '完了しました', lines: [cost], actions: [{ kind: 'next', label: '続きの候補を見る' }] };
+    case 'preflight-failed': {
+      const d = parsePreflightDetail(f.detail);
+      return {
+        tone: 'stop', title: `事前確認（閉じ込めの確認）で止めました。${roleJa(d.role)}は動かしていません`,
+        lines: [
+          ...(d.probes.length ? d.probes.map((p) => `・${probeJa(p)}`) : ['・事前確認が通りませんでした（どの項目かは記録を見てください）']),
+          '閉じ込めが確かめられないまま動かすと、作業フォルダの外に触れるおそれがあるため、本番の役は始めていません。',
+          '設定（道具の組、読み取り専用フォルダ、必要なコマンド）を見直し、「事前確認だけ行う」で通ることを確かめてから、続きから再開してください。',
+          cost,
+        ],
+        actions: [{ kind: 'preflight', label: '事前確認だけ行う' }, { kind: 'settings', label: '設定を開く' }, { kind: 'resume', label: '続きから再開' }],
+      };
+    }
+    case 'safety': {
+      const m = /^([a-z-]+) run: (\d+) outside-folder operation\(s\) not refused, secrets clean=(true|false)/.exec(f.detail);
+      return {
+        tone: 'stop', title: '安全のため止めました',
+        lines: [
+          m ? `${roleJa(m[1])}が作業フォルダの外に触れる操作をして、それが止められませんでした（${m[2]}件）。` : '作業フォルダの外への操作か、秘密の残りが見つかりました。',
+          ...(m && m[3] === 'false' ? ['作業フォルダに秘密（API キーなど）らしい文字列が残っています。'] : []),
+          '検出の誤り（害のない読み戻しなど）のこともあります。「安全判定を調べ直す（費用なし）」で今の検出のしかたで読み直し、誤りなら止めた記録を外して再開できます。',
+          cost,
+        ],
+        actions: [{ kind: 'recheck', label: '安全判定を調べ直す（費用なし）' }],
+      };
+    }
+    case 'limit':
+      return {
+        tone: 'stop', title: '決めた上限に達したので止めました',
+        lines: [
+          /cost/.test(f.detail) ? `費用の上限（$${s.config.limits.maxCostUsd}）に達しました。` : /round/.test(f.detail) ? `巡回の上限（${s.config.limits.maxRounds}巡）に達しました。` : '時間の上限に達しました。',
+          '最後に監査で受け入れた版は作業フォルダに残っています。',
+          '残りを直すなら「続きの候補」から、上限を決めて新しい実行を始めてください。',
+          cost,
+        ],
+        actions: [{ kind: 'next', label: '続きの候補を見る' }],
+      };
+    case 'stalled':
+      return {
+        tone: 'stop', title: '進まなくなったので止めました',
+        lines: ['巡回を重ねても合格の数が増えませんでした。同じやり方で続けても費用がかさむだけになりやすい状態です。', '原因を分ける「診断」か、残りだけを直す小さな修正を「続きの候補」から選べます。', cost],
+        actions: [{ kind: 'next', label: '続きの候補を見る' }],
+      };
+    case 'regression':
+      return {
+        tone: 'stop', title: '前に通っていた項目が壊れたので止めました',
+        lines: ['やり直しでも同じ項目が壊れました。壊れた変更は戻し、最後に受け入れた版を作業フォルダに残しています。', cost],
+        actions: [{ kind: 'next', label: '続きの候補を見る' }],
+      };
+    case 'audit-invalid':
+      return {
+        tone: 'stop', title: '監査の結果が使える形になりませんでした',
+        lines: ['監査役の結果（audit.json）が決まった形になっていないか、項目が欠けていて、2回とも使えませんでした。作ったものが悪いとは限りません。', `詳しく: ${f.detail.slice(0, 200)}`, cost],
+        actions: [{ kind: 'next', label: '続きの候補を見る' }],
+      };
+    default:
+      return { tone: 'stop', title: `止まりました（${f.reason}）`, lines: [f.detail.slice(0, 300), cost], actions: [] };
+  }
+}

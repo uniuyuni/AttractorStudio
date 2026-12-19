@@ -8,6 +8,9 @@ import type { LoopDeps } from './loop.ts';
 import { runRole } from './run.ts';
 import { VM_ROLES, VmBroker, vmNote, type VmHost } from './vm.ts';
 
+/** The studio's one run of the starting version's tests (a whole suite with a cold build). */
+export const BASELINE_TEST_SECONDS = 3600;
+
 export interface RealDepsOptions {
   adapter: CliAdapter;
   exec: Executor;
@@ -25,6 +28,9 @@ export interface RealDepsOptions {
   toolkits?: string[];
 }
 
+/** Where a project's VM build output is kept between roles and runs (the records folder: no role reads it). */
+export const vmCacheDir = (runsRoot: string) => path.join(runsRoot, 'vm-cache');
+
 export function realDeps(o: RealDepsOptions): LoopDeps {
   const tmpPrompts = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-prompts-'));
   return {
@@ -37,7 +43,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       const useVm = !!o.vm && VM_ROLES.has(c.role);
       fs.writeFileSync(promptFile, useVm ? `${c.prompt.trimEnd()}\n\n${vmNote(o.vm!.note)}\n` : c.prompt);
       const broker = useVm
-        ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
+        ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
         : null;
       if (broker) { (o.log ?? console.log)(`${c.role}: starting a throwaway VM from ${o.vm!.golden}`); await broker.start(); }
       let out: Awaited<ReturnType<typeof runRole>>;
@@ -56,5 +62,12 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       }
       return { status: 'done', record: out.record, recordPath: out.recordPath, reportText: out.reportText };
     },
+    // The starting version's tests, once, in a throwaway VM (never on this Mac outside the confinement).
+    ...(o.vm ? { async baselineTests(workdir: string, cmd: string) {
+      const t0 = Date.now();
+      const broker = new VmBroker({ workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `baseline-tests-${t0}.log`) });
+      await broker.start();
+      try { const r = await broker.runLong(cmd, BASELINE_TEST_SECONDS); return { code: r.code, out: r.out, ms: Date.now() - t0 }; } finally { await broker.stop(); }
+    } } : {}),
   };
 }

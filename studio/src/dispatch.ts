@@ -45,6 +45,7 @@ export function checkTeam(raw: unknown, c: Catalog, models: string[], hasRequest
   const p = c.playbooks.find((x) => x.id === o.playbook);
   if (!p) problems.push(`unknown playbook "${o.playbook}"`);
   else if (p.status !== 'active') problems.push(`the playbook "${p.id}" (${p.name}) is planned and cannot be used yet`);
+  else if (p.settings.runner === 'draft') problems.push(`the playbook "${p.id}" (${p.name}) makes a draft and is started from the project chat`);
   else if (p.settings.needsRequest && !hasRequest) problems.push(`the playbook "${p.id}" (${p.name}) needs a written request`);
   for (const k of ['build', 'coder', 'audit'] as const) {
     const m = o.models?.[k];

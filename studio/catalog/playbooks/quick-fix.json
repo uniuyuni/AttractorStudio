@@ -14,7 +14,8 @@
     "builderModel": "coder",
     "council": false,
     "maxRounds": 2,
-    "needsRequest": true
+    "needsRequest": true,
+    "existing": true
   },
   "switches": [
     {

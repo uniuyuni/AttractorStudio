@@ -58,3 +58,10 @@ export function scanDir(root: string, needles: string[] = []): SecretFinding[] {
 export function scanFile(file: string, needles: string[] = []): SecretFinding[] {
   return scanText(fs.readFileSync(file, 'utf8'), needles).map((h) => ({ file: path.basename(file), ...h }));
 }
+
+/** The same text with every credential-shaped string replaced by its pattern name (for copies shown to a role). */
+export function maskSecrets(text: string): string {
+  let out = text;
+  for (const [pattern, re] of Object.entries(PATTERNS)) out = out.replace(re, `[masked ${pattern}]`);
+  return out.replace(/\b(api[_-]?key|token|secret|password|passwd)(["'=: ]+)[^\s"']{8,}/gi, '$1$2[masked]');
+}
