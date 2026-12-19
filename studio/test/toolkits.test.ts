@@ -169,3 +169,11 @@ test('inspection project: adopts an existing folder without touching it; starts 
   assert.equal(at('--max-cost'), '8');
   assert.ok(!at('--expect')!.startsWith(p.workdir + path.sep) && !a.includes('--spec'));
 });
+
+test('tool output keeps its end: a verdict printed last is still seen', async () => {
+  const { clipResult } = await import('../src/adapters/claude.ts');
+  const long = 'Compiling...\n'.repeat(1000) + 'toolkit-tests-ok';
+  const c = clipResult(long);
+  assert.ok(c.endsWith('toolkit-tests-ok') && c.startsWith('Compiling') && c.length < 7000);
+  assert.equal(clipResult('short'), 'short');
+});

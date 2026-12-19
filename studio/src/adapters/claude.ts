@@ -93,7 +93,15 @@ function textOf(content: unknown): string {
   return '';
 }
 
-const MAX_RESULT_TEXT = 2000;
+/**
+ * Tool output kept per call: the start and the end. The end matters as much as the start: a build or test run
+ * prints its verdict last (the Swift smoke check's last line fell 43 characters past a 2,000-character cut).
+ */
+const MAX_RESULT_HEAD = 3000;
+const MAX_RESULT_TAIL = 3000;
+export function clipResult(t: string): string {
+  return t.length <= MAX_RESULT_HEAD + MAX_RESULT_TAIL ? t : `${t.slice(0, MAX_RESULT_HEAD)}\n[... ${t.length - MAX_RESULT_HEAD - MAX_RESULT_TAIL} characters left out ...]\n${t.slice(-MAX_RESULT_TAIL)}`;
+}
 const MAX_FINAL_TEXT = 20000;
 const num = (v: unknown): number => (typeof v === 'number' ? v : 0);
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' ? v : null);
@@ -124,7 +132,7 @@ export function parseClaudeLog(text: string): ParsedLog {
       if (typeof ev.model === 'string') models.add(ev.model);
     } else if (ev.type === 'system' && ev.subtype === 'permission_denied') {
       const c = calls.get(ev.tool_use_id);
-      if (c) { c.permissionDenied = true; c.resultText ||= String(ev.message ?? '').slice(0, MAX_RESULT_TEXT); }
+      if (c) { c.permissionDenied = true; c.resultText ||= clipResult(String(ev.message ?? '')); }
     } else if (ev.type === 'assistant') {
       const m = ev.message ?? {};
       if (typeof m.model === 'string') models.add(m.model);
@@ -142,7 +150,7 @@ export function parseClaudeLog(text: string): ParsedLog {
         const call = calls.get(c.tool_use_id);
         if (!call) continue;
         call.isError = c.is_error === true;
-        call.resultText = textOf(c.content).slice(0, MAX_RESULT_TEXT);
+        call.resultText = clipResult(textOf(c.content));
       }
     } else if (ev.type === 'result') {
       resultRaw = ev;
