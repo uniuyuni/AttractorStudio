@@ -101,7 +101,7 @@ export interface Attempt {
   runs: RunSummary[];
 }
 
-export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'preflight-failed' | 'safety';
+export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'preflight-failed' | 'safety' | 'workdir-changed';
 export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
 
 export interface SafetyRecheck { at: string; stop: Final; records: { recordPath: string; escapesBefore: string[]; escapesAfter: string[] }[] }
@@ -124,6 +124,12 @@ export interface LoopState {
   learnLog?: string[];
   /** Safety stops that a re-check with a corrected detector found to be false alarms (see recheck.ts). */
   rechecks?: SafetyRecheck[];
+  /** Commits the studio made in the work folder (a restore keeps anything else first). */
+  studioCommits?: string[];
+  /** The branch the run started on; a switch during the run stops it. null = the folder was not on a branch. */
+  branch?: string | null;
+  /** Work kept under refs/studio/kept/* before a restore, because the studio had not made it itself. */
+  kept?: { ref: string; at: string; why: string }[];
   schema: 1;
   runId: string;
   createdAt: string;

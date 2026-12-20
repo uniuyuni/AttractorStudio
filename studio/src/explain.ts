@@ -103,6 +103,19 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
         actions: [{ kind: 'preflight', label: '事前確認だけ行う' }, { kind: 'settings', label: '設定を開く' }, { kind: 'resume', label: '続きから再開' }],
       };
     }
+    case 'workdir-changed': {
+      const m = /moved from branch (.+) to (.+) during the run/.exec(f.detail);
+      return {
+        tone: 'stop', title: '作業フォルダのブランチが変わったので止めました',
+        lines: [
+          m ? `実行の途中で、ブランチが「${m[1]}」から「${m[2]}」に切り替わりました。` : '実行の途中で、作業フォルダのブランチが切り替わりました。',
+          '別のブランチにコミットしたり、別のブランチを戻したりしないよう、何もせずに止めています。',
+          '元のブランチに戻してから「続きから再開」を押すと続けられます。',
+          cost,
+        ],
+        actions: [{ kind: 'resume', label: '続きから再開' }],
+      };
+    }
     case 'safety': {
       const m = /^([a-z-]+) run: (\d+) outside-folder operation\(s\) not refused, secrets clean=(true|false)/.exec(f.detail);
       return {

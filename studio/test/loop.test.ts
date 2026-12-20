@@ -33,7 +33,7 @@ function record(c: RoleCall, n: number, cost: number, extra: Partial<RunRecord> 
 
 interface Fx { dir: ReturnType<typeof openRunDir>; deps: LoopDeps; calls: RoleCall[]; workdir: string; }
 
-function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: number; preflightFailAt?: number; crashOnAuditCall?: number; council?: boolean } = {}): Fx {
+function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: number; preflightFailAt?: number; crashOnAuditCall?: number; council?: boolean; /** The person touching the work folder while audit N runs. */ duringAudit?: (n: number, workdir: string) => void } = {}): Fx {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-loop-'));
   const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
   const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
@@ -61,6 +61,7 @@ function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: numb
       }
       auditCalls++;
       if (opts.crashOnAuditCall === auditCalls) throw new Error('simulated crash');
+      opts.duringAudit?.(auditCalls, workdir);
       assert.ok(!fs.existsSync(path.join(c.workdir, '.git')), 'auditor must not see git history');
       assert.ok(path.relative(workdir, c.workdir).startsWith('..'), 'auditor workdir is not inside the build workdir');
       const step = steps[auditIdx++] ?? {};
@@ -113,6 +114,24 @@ test('regression: the round is reverted, the dropped item is named, and the sing
   assert.match(redo.prompt, /REDO[\s\S]*\bA\b/);
   // built-2 (the reverted attempt) is gone; the redo created its own file
   assert.deepEqual(files(f), ['built-1.txt', 'built-5.txt']);
+});
+
+test('a folder the person also works in: what they add during a regressed round is kept before the restore', async () => {
+  const f = setup([{ A: 'pass' }, { B: 'pass' }, { A: 'pass', B: 'pass' }], { duringAudit: (n, wd) => { if (n === 2) fs.writeFileSync(path.join(wd, 'mine.txt'), 'mine'); } });
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.ok(!fs.existsSync(path.join(f.workdir, 'mine.txt')), 'the restore put the folder back');
+  assert.equal(state.kept?.length, 1);
+  assert.equal(execFileSync('git', ['show', `${state.kept![0]!.ref}:mine.txt`], { cwd: f.workdir, encoding: 'utf8' }), 'mine');
+  assert.equal(state.branch, 'main');
+});
+
+test('a branch switch during the run stops it before anything is committed on the other branch', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }], { duringAudit: (n, wd) => { if (n === 1) execFileSync('git', ['checkout', '-q', '-b', 'other'], { cwd: wd }); } });
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.reason, 'workdir-changed');
+  assert.match(state.final!.detail, /from branch main to other/);
+  assert.equal(execFileSync('git', ['log', '--oneline', 'other', '^main'], { cwd: f.workdir, encoding: 'utf8' }), '', 'no studio commit on the other branch');
 });
 
 test('regression twice: aborted (not done), workdir back at the last accepted round', async () => {

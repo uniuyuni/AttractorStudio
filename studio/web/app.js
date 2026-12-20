@@ -54,7 +54,7 @@ const ago = (t) => {
   return s < 90 ? `${Math.round(s)}秒前` : s < 5400 ? `${Math.round(s / 60)}分前` : s < 172800 ? `${Math.round(s / 3600)}時間前` : new Date(t).toLocaleString('ja-JP');
 };
 const STATUS = { done: '完了', running: '実行中', stopped: '途中で停止', waiting: '質問の答え待ち', new: '未開始' };
-const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全停止', 'preflight-failed': '事前確認で停止', 'audit-invalid': '監査が無効' };
+const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が無効' };
 function badge(status) {
   const [k, r] = status.split(':');
   const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
@@ -200,11 +200,11 @@ async function projectView(name) {
       t.running ? h('p', { class: 'small' }, '振り分け役の提案が終わるまで開始できません。') : null,
       h('h3', {}, '設定（提案を使わないとき）'), optionsTable(o));
   }
-  const extra = p.managed ? await Promise.all([defineCard(name), chatCard(name), ownNextCard(name, p.project.options.maxCostUsd), settingsCard(name, p, running), historyCard(name)]) : [];
-  const [defineBox, chatBox, ownBox, settingsBox, historyBox] = extra;
+  const extra = p.managed ? await Promise.all([defineCard(name), chatCard(name), ownNextCard(name, p.project.options.maxCostUsd), settingsCard(name, p, running), historyCard(name), gitCard(name)]) : [];
+  const [defineBox, chatBox, ownBox, settingsBox, historyBox, gitBox] = extra;
   const note = flash ? h('p', { class: 'warn' }, flash) : null;
   flash = null;
-  show(h('div', { class: 'row spread' }, titleBox(name, p), h('span', { class: 'muted small' }, p.workdir)), note, defineBox, chatBox,
+  show(h('div', { class: 'row spread' }, titleBox(name, p), h('span', { class: 'muted small' }, p.workdir)), note, gitBox, defineBox, chatBox,
     h('div', { class: 'card' }, h('h2', {}, '実行の履歴'), p.runs.length ? runsTable : h('p', { class: 'muted' }, 'まだ実行していません。')),
     ownBox, teamBox, startBox, settingsBox, historyBox);
   return 10000;
@@ -459,6 +459,7 @@ async function runView(name, id) {
     h('div', { class: 'row spread' }, h('h1', {}, id), badge(b.status)),
     h('div', { class: 'small muted' }, h('a', { href: `#/p/${encodeURIComponent(name)}` }, (d.project && d.project.title) || name), ` ・ 最終更新 ${ago(b.lastActivity)}`, s ? ` ・ 経過（役の合計） ${mins(s.elapsedMs)}` : '', s?.config?.playbook ? ` ・ 進め方 ${s.config.playbook}` : ''),
     passes(b.passHistory, b.criteria), costBar(b.costUsd, b.maxCostUsd),
+    s?.kept?.length ? h('p', { class: 'small warn' }, `作業フォルダを戻す前に、studio が作っていない変更を残しました: ${s.kept.map((k) => k.ref).join('、')}（git checkout <名前> -- . で取り出せます）`) : null,
     b.activeRole ? h('p', {}, b.status === 'running' ? `いま動いている役: ${roleName(b.activeRole)}` : `記録のないまま止まった役: ${roleName(b.activeRole)}（この分の費用は合計に入っていません）`) : null,
     buttons);
   const preflight = async () => {
@@ -509,7 +510,7 @@ async function newView() {
   const f = {
     name: h('input', { type: 'text', placeholder: '例: color-enhancer（英小文字・数字・ハイフン）' }),
     title: h('input', { type: 'text', maxlength: '60', placeholder: '任意。画面に出す名前（日本語可、あとから変えられます）' }),
-    folder: h('input', { type: 'text', placeholder: `任意。絶対パス（新しいか空のフォルダ）。空なら ${def.root}/<名前>` }),
+    folder: h('input', { type: 'text', placeholder: `任意。絶対パス。空なら ${def.root}/<名前> に新しく作ります` }),
     wish: h('textarea', { placeholder: '任意。作りたいもの、直したいこと（ざっくりで構いません）。書くと、聞き取り役が仕様と合格基準の草案を書き、あなたが直して承認します。' }),
     spec: h('textarea', { placeholder: '任意。何を作るか。入力、出力、守るべきこと、作ってはいけないもの。書きかけでも構いません。' }),
     rules: h('textarea', { placeholder: '任意。このプロジェクトだけの決まり（使う言語や道具、テストの流儀など）。' }),
@@ -593,7 +594,7 @@ async function newView() {
     h('div', { class: 'card' },
       h('div', { class: 'two' }, h('div', {}, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), f.name), h('div', {}, h('label', {}, '表示名'), f.title)),
       h('label', {}, '作業フォルダ'), f.folder,
-      h('p', { class: 'small muted' }, `記録は ${def.root}/<名前>-studio-runs に入ります。素材が必要なら、作成後に作業フォルダへ置いてから開始してください。`)),
+      h('p', { class: 'small muted' }, `既にファイルがあるフォルダを指定すると、写さずにそのまま使います（実行の前に git の状態を確かめ、今のブランチにコミットを積みます）。記録は ${def.root}/<名前>-studio-runs に入ります。`)),
     h('div', { class: 'card' }, h('label', {}, '要望'), f.wish,
       h('label', {}, '仕様', h('span', { class: 'small muted' }, '（ファイルから読み込む: '), specFile, h('span', { class: 'small muted' }, '）')), f.spec),
     h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h2', {}, '合格基準'), h('span', { class: 'small' }, 'criteria.json から読み込む: ', critFile)),

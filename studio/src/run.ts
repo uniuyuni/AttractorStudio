@@ -6,6 +6,7 @@ import { launchOnce } from './launch.ts';
 import { runPreflight, type PreflightResult } from './preflight.ts';
 import type { RunRecord } from './record.ts';
 import { recordFromLog } from './recordFile.ts';
+import { scanDir } from './secrets.ts';
 import { assertSeparate, defaultRunsRoot, layout, newRunId, nextRound, openRunDir, type RunDir } from './runDir.ts';
 import { resolveToolkits } from './toolkits.ts';
 import type { AuthMode } from './types.ts';
@@ -86,6 +87,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   if (o.criteriaFile && !fs.existsSync(layout.criteria(dir))) fs.copyFileSync(o.criteriaFile, layout.criteria(dir));
   const round = nextRound(dir);
   const logPath = layout.roundLog(dir, round, o.role);
+  const before = scanDir(workdir); // keys already in the folder (the person's own) are not this role's doing
   const run = await launchOnce({
     adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
     configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.web ? [] : o.extraReadable, ...(o.web ? { web: true } : {}),
@@ -94,7 +96,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const recordPath = layout.roundRecord(dir, round, o.role);
   const record = recordFromLog({
     adapter: o.adapter, logPath, outPath: recordPath, workdir, role: o.role, runId: dir.id, round,
-    allowedRead: [...(o.extraReadable ?? []), ...grant.writable], secrets: run.secrets, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
+    allowedRead: [...(o.extraReadable ?? []), ...grant.writable], secrets: run.secrets, before, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
   });
   return { status: 'done', dir, round, preflight, record, recordPath, reportText: run.log.result?.finalText ?? '' };
 }

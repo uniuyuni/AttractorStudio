@@ -14,7 +14,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  checkOptions, createBlank, createProject, setTitle, inputsDir, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
+  checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
   readState, resumeArgs, runBrief, runFiles, tail, type GuiRun, type NewProject,
 } from './projects.ts';
 import { loadRoles } from './roles.ts';
@@ -28,7 +28,7 @@ import { answersPath } from './loop.ts';
 import { getAdapter } from './adapters/index.ts';
 import { openRunDir } from './runDir.ts';
 import { prepareFix } from './fixFromInspection.ts';
-import { headOf, isClean } from './gitOps.ts';
+import { gitCheck, headOf, isClean } from './gitOps.ts';
 import { explainRun, PROBE_JA } from './explain.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
 import { playbook } from './catalog.ts';
@@ -147,6 +147,20 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     return g;
   };
   const defineGui = (runsRoot: string) => path.join(defineDir(runsRoot), 'gui.json');
+  // A project in the person's own folder: before anything that may commit there, its git state must be safe, and what
+  // needs accepting (uncommitted work, possible secrets, being behind) must have been accepted for exactly this state.
+  const gitAckFile = (runsRoot: string) => path.join(inputsDir(runsRoot), 'git-ack.json');
+  const gitState = (p: Project) => { try { return gitCheck(p.workdir); } catch { throw new HttpError(409, `作業フォルダが見つかりません: ${p.workdir}`); } };
+  const gitGate = (runsRoot: string) => {
+    const p = readProject(runsRoot);
+    if (!p?.inPlace) return;
+    const c = gitState(p);
+    if (c.blocking.length) throw new HttpError(409, `作業フォルダの git: ${c.blocking.join(' ')}`);
+    if (!c.confirm.length) return;
+    let ack: { fingerprint?: string } | null = null;
+    try { ack = JSON.parse(fs.readFileSync(gitAckFile(runsRoot), 'utf8')); } catch { /* none */ }
+    if (ack?.fingerprint !== c.fingerprint) throw new HttpError(409, '作業フォルダの git の状態を確かめてください（プロジェクトの画面の「作業フォルダの git」で「この状態で始めてよい」を押すと始められます）');
+  };
   const historyGui = (runsRoot: string) => path.join(historyDir(runsRoot), 'gui.json');
   const preflightGui = (runsRoot: string) => path.join(runsRoot, 'preflight', 'gui.json');
   const vmJobsDir = () => path.join(root, '.vm-jobs');
@@ -250,6 +264,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         if ((now || null) !== (prop.request || null)) throw new HttpError(409, 'the request changed after the proposal; ask the dispatcher again');
         choice = { team: prop.team, teamFile: proposalFile(runsRoot), requestFile: prop.request ? requestFile(runsRoot) : null };
       }
+      gitGate(runsRoot);
       const id = nextRunId(p);
       return { id, ...launch(path.join(runsRoot, 'runs', id), loopArgs(p, id, cap, choice), 'start') };
     },
@@ -259,6 +274,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (!s) throw new HttpError(400, 'this run has no saved state to resume');
       if (s.final) throw new HttpError(409, 'this run has finished; start a new one');
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
+      gitGate(path.dirname(path.dirname(runRoot)));
       return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
     },
     'POST /api/answer': (_q, b) => {
@@ -266,6 +282,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const s = readState(runRoot);
       if (!s?.waiting) throw new HttpError(409, 'this run is not waiting for answers');
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
+      gitGate(path.dirname(path.dirname(runRoot)));
       const answers = Array.isArray(b?.answers) ? (b.answers as Answer[]).filter((x) => x && typeof x.id === 'string') : [];
       const text = renderAnswers(parseQuestions(s.waiting.questions), answers.map((x) => ({
         id: x.id, ...(Number.isInteger(x.choice) ? { choice: x.choice } : {}), ...(typeof x.text === 'string' ? { text: x.text.slice(0, 4000) } : {}),
@@ -293,6 +310,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       try { head = headOf(p.workdir); } catch { /* no commit */ }
       if (head !== plan.baseCommit) throw new HttpError(409, `the work folder is no longer at the inspected version (${plan.baseCommit.slice(0, 8)}); fix it in a new inspection`);
       if (!isClean(p.workdir)) throw new HttpError(409, 'the work folder has uncommitted changes; commit or remove them first');
+      gitGate(runsRoot);
       const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
       return { id: plan.runId, chosen: plan.chosen, ...launch(path.join(runsRoot, 'runs', plan.runId), fixArgs(p, plan, cap), 'start') };
     },
@@ -323,6 +341,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         const g = spawnTracked(defineGui(runsRoot), ['define', '--project', runsRoot, '--request', req, '--max-cost', String(n.maxCostUsd)], path.join(defineDir(runsRoot), 'console.log'));
         return { define: true, ...g };
       }
+      gitGate(runsRoot);
       const id = nextRunId(p);
       const files = prepareNextRun(p, n, id);
       return { id, ...launch(path.join(runsRoot, 'runs', id), nextArgs(p, id, n, files), 'start') };
@@ -337,7 +356,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       try { return await describeSource(q.get('source') ?? '', root); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
     'POST /api/import': async (_q, b) => {
-      try { return await importFolder(root, { name: b?.name, source: b?.source, request: typeof b?.request === 'string' ? b.request : undefined, options: b?.options ?? {}, folder: typeof b?.folder === 'string' && b.folder.trim() ? b.folder.trim() : undefined, title: typeof b?.title === 'string' ? b.title : undefined }); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      try { return await importFolder(root, { name: b?.name, source: b?.source, request: typeof b?.request === 'string' ? b.request : undefined, options: b?.options ?? {}, folder: typeof b?.folder === 'string' && b.folder.trim() ? b.folder.trim() : undefined, title: typeof b?.title === 'string' ? b.title : undefined, inPlace: b?.inPlace === true }); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
     // One form for a new project: a name, an optional display name and work folder, and a wish, a specification, or both.
     // Specification and criteria -> a project that can be built now; a wish as well -> the interviewer refines them.
@@ -362,6 +381,25 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         }
       } catch (e) { throw new HttpError(400, (e as Error).message); }
       return { project: p, define: !!wish };
+    },
+    'GET /api/git-check': (q) => {
+      const runsRoot = runsRootOf(q.get('project'));
+      const p = readProject(runsRoot);
+      if (!p?.inPlace) return { inPlace: false };
+      const check = gitState(p);
+      let ack: { fingerprint?: string; at?: string } | null = null;
+      try { ack = JSON.parse(fs.readFileSync(gitAckFile(runsRoot), 'utf8')); } catch { /* none */ }
+      return { inPlace: true, workdir: p.workdir, check, accepted: !check.confirm.length || ack?.fingerprint === check.fingerprint };
+    },
+    'POST /api/git-ack': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      const p = readProject(runsRoot);
+      if (!p?.inPlace) throw new HttpError(400, 'this project does not work in a folder of its own');
+      const c = gitState(p);
+      if (c.blocking.length) throw new HttpError(409, c.blocking.join(' '));
+      if (b?.fingerprint !== c.fingerprint) throw new HttpError(409, '確かめた後に作業フォルダの状態が変わりました。もう一度確かめてください');
+      fs.writeFileSync(gitAckFile(runsRoot), JSON.stringify({ fingerprint: c.fingerprint, at: new Date().toISOString(), accepted: c.confirm }, null, 2) + '\n');
+      return { ok: true };
     },
     'POST /api/project-title': (_q, b) => {
       try { return setTitle(runsRootOf(b?.project), b?.title); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, (e as Error).message); }

@@ -23,8 +23,8 @@ const git = (cwd: string, args: string[]) => run('git', args, { cwd, env: GIT_EN
 export const SKIP_DIRS = ['node_modules', '.build', '.venv', 'venv', '.pixi', 'DerivedData', '__pycache__', '.gradle', '.tox', '.mypy_cache', '.pytest_cache', '.next', '.cache', '.studio-tmp', '.studio-vm'];
 export const MAX_IMPORT_BYTES = 2 * 1024 ** 3;
 
-export interface ImportInput { name: string; source: string; request?: string; options?: Partial<ProjectOptions>; /** Where the copy goes (new or empty); absent = <root>/<name>. */ folder?: string; title?: string }
-export interface ImportResult { project: Project; mode: 'git' | 'copy'; notes: string[] }
+export interface ImportInput { name: string; source: string; request?: string; options?: Partial<ProjectOptions>; /** Where the copy goes (new or empty); absent = <root>/<name>. */ folder?: string; title?: string; /** Work in the folder itself, no copy. */ inPlace?: boolean }
+export interface ImportResult { project: Project; mode: 'git' | 'copy' | 'inPlace'; notes: string[] }
 export interface ImportSource { path: string; git: boolean; uncommitted: number; bytes: number | null; tooBig: boolean }
 
 /** The folder must exist, be a real folder, and not be the home folder, a whole volume, or the studio's own projects. */
@@ -67,10 +67,28 @@ export async function importFolder(root: string, input: ImportInput, now = new D
   if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) throw new Error('name: lower-case letters, digits and hyphens, up to 40');
   const options = checkOptions({ ...input.options, playbook: 'inspect' });
   const src = await describeSource(input.source, root);
+  const title = input.title?.trim();
+  const named = title && title !== input.name ? { title: title.slice(0, 60) } : {};
+  const write = (project: Project, mode: string) => {
+    fs.mkdirSync(inputsDir(project.runsRoot), { recursive: true });
+    fs.writeFileSync(path.join(inputsDir(project.runsRoot), 'source.json'), JSON.stringify({ source: src.path, mode, importedAt: now }, null, 2) + '\n');
+    const request = input.request?.trim() || '全体を読み、実際に起きる重要な不具合を根拠つきで探してください。コードは変えません。';
+    fs.writeFileSync(path.join(inputsDir(project.runsRoot), 'request.md'), request + '\n');
+    fs.writeFileSync(projectFile(project.runsRoot), JSON.stringify(project, null, 2) + '\n');
+  };
+  if (input.inPlace) {
+    // No copy and no change now: runs commit in this folder, after the git check the person sees before each start.
+    const runsRoot = runsRootFor(root, input.name);
+    if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
+    const { workdir } = chooseWorkdir(root, input.name, src.path);
+    const project: Project = { schema: 1, name: input.name, ...named, inPlace: true, createdAt: now, workdir, runsRoot, options };
+    write(project, 'inPlace');
+    return { project, mode: 'inPlace', notes: ['写さずに、このフォルダで直接作業します。実行の前に git の状態を確かめます。'] };
+  }
   if (src.tooBig) throw new Error(`the folder is larger than ${MAX_IMPORT_BYTES / 1024 ** 3} GB without caches; copy a smaller part`);
   const runsRoot = runsRootFor(root, input.name);
   if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
-  const workdir = chooseWorkdir(root, input.name, input.folder);
+  const { workdir } = chooseWorkdir(root, input.name, input.folder, { emptyOnly: true });
   if (!path.relative(src.path, workdir).startsWith('..') || !path.relative(workdir, src.path).startsWith('..')) throw new Error('the copy cannot go inside the source folder (or hold it)');
   if (fs.existsSync(workdir)) fs.rmdirSync(workdir); // empty (checked): git clone and cp want to create it
   const notes: string[] = [];
@@ -90,12 +108,7 @@ export async function importFolder(root: string, input: ImportInput, now = new D
     throw new Error(`could not copy the folder: ${(e as Error).message.split('\n')[0]}`);
   }
   ensureRepo(workdir);
-  fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
-  fs.writeFileSync(path.join(inputsDir(runsRoot), 'source.json'), JSON.stringify({ source: src.path, mode: src.git ? 'git' : 'copy', importedAt: now }, null, 2) + '\n');
-  const request = input.request?.trim() || '全体を読み、実際に起きる重要な不具合を根拠つきで探してください。コードは変えません。';
-  fs.writeFileSync(path.join(inputsDir(runsRoot), 'request.md'), request + '\n');
-  const title = input.title?.trim();
-  const project: Project = { schema: 1, name: input.name, ...(title && title !== input.name ? { title: title.slice(0, 60) } : {}), createdAt: now, workdir, runsRoot, options };
-  fs.writeFileSync(projectFile(runsRoot), JSON.stringify(project, null, 2) + '\n');
+  const project: Project = { schema: 1, name: input.name, ...named, createdAt: now, workdir, runsRoot, options };
+  write(project, src.git ? 'git' : 'copy');
   return { project, mode: src.git ? 'git' : 'copy', notes };
 }

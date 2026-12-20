@@ -7,6 +7,8 @@ import { chooseWorkdir, createBlank, createProject, listProjects, readProject, s
 import { snapshotsRootOf } from '../src/runDir.ts';
 import { approveDefinition, currentDefinition, defineDraft, givenDir } from '../src/drafts.ts';
 import { serve } from '../src/serve.ts';
+import { branchOf, commitAll, gitCheck, keepBeforeRestore, restoreTo } from '../src/gitOps.ts';
+import { execFileSync } from 'node:child_process';
 
 const CRIT = { schema: 1, title: 't', items: [{ id: 'F1', text: 'prints hello', required: true, how: 'run it' }] };
 const tmp = (p: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -19,21 +21,26 @@ function home() {
   return { h, root, done: () => { process.env.HOME = before; } };
 }
 
-test('a work folder can be anywhere sensible, but only new or empty; never home, its settings, system folders or the records', () => {
+test('a work folder can be anywhere sensible, existing ones are used in place; never home, its settings, system folders or the records', () => {
   const { h, root, done } = home();
   try {
-    assert.equal(chooseWorkdir(root, 'a', undefined, h), path.join(root, 'a'));
+    const at = (f?: string, o: { emptyOnly?: boolean } = {}) => chooseWorkdir(root, 'a', f, { home: h, ...o });
+    assert.deepEqual(at(), { workdir: path.join(root, 'a'), existing: false });
     const want = path.join(h, 'Projects', 'New'); fs.mkdirSync(path.dirname(want));
-    assert.equal(chooseWorkdir(root, 'a', want, h), want); // a new folder in an existing parent
+    assert.deepEqual(at(want), { workdir: want, existing: false }); // a new folder in an existing parent
     fs.mkdirSync(want); fs.writeFileSync(path.join(want, '.DS_Store'), '');
-    assert.equal(chooseWorkdir(root, 'a', want, h), want); // empty (Finder's file does not count)
+    assert.deepEqual(at(want), { workdir: want, existing: false }); // empty (Finder's file does not count)
     fs.writeFileSync(path.join(want, 'main.swift'), '');
-    assert.throws(() => chooseWorkdir(root, 'a', want, h), /not empty.*フォルダを取り込む/);
-    assert.throws(() => chooseWorkdir(root, 'a', 'Projects/X', h), /absolute/);
-    assert.throws(() => chooseWorkdir(root, 'a', path.join(h, 'nope', 'X'), h), /does not exist/);
+    assert.deepEqual(at(want), { workdir: want, existing: true }); // the person's own folder, used in place
+    assert.throws(() => at(want, { emptyOnly: true }), /not empty/); // but never as the destination of a copy
+    assert.throws(() => at('Projects/X'), /absolute/);
+    assert.throws(() => at(path.join(h, 'nope', 'X')), /does not exist/);
     for (const bad of [h, path.dirname(h), path.join(h, 'Library', 'X'), path.join(h, '.claude', 'X'), path.join(h, '.ssh', 'k'), '/usr/local/x', '/System/x/y', path.join(root, 'b-studio-runs', 'x')]) {
-      if (fs.existsSync(path.dirname(bad))) assert.throws(() => chooseWorkdir(root, 'a', bad, h), /not a place|records|not empty/, bad);
+      if (fs.existsSync(path.dirname(bad))) assert.throws(() => at(bad), /not a place|records/, bad);
     }
+    // one folder, one project
+    createProject(root, { name: 'first', folder: want, spec: 's', criteria: CRIT, options: {} });
+    assert.throws(() => at(want), /another project \(first\)/);
   } finally { done(); }
 });
 
@@ -130,4 +137,86 @@ test('an imported copy can go to a chosen empty folder, never inside the source'
     assert.equal(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8'), 'a');
     assert.equal(r.project.runsRoot, path.join(root, 'app-studio-runs'));
   } finally { done(); }
+});
+
+const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } });
+
+test('the git check of a folder in use: what stops a start, what must be accepted, what is good to know', () => {
+  const dir = tmp('gc-');
+  let c = gitCheck(dir);
+  assert.equal(c.repo, false); assert.equal(c.blocking.length, 0); assert.match(c.confirm.join(), /git init/);
+  git(dir, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'a.txt'), 'a'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'one');
+  c = gitCheck(dir);
+  assert.deepEqual([c.blocking, c.confirm], [[], []]); assert.equal(c.branch, 'main'); assert.match(c.info.join(), /ブランチ「main」/);
+  const clean = c.fingerprint;
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'b'); fs.writeFileSync(path.join(dir, '.env'), 'KEY=x'); fs.writeFileSync(path.join(dir, '写真.txt'), '');
+  c = gitCheck(dir);
+  assert.deepEqual(c.changed, ['a.txt']); assert.deepEqual(c.untracked.sort(), ['.env', '写真.txt']); assert.deepEqual(c.secretLike, ['.env']);
+  assert.match(c.confirm.join(), /未コミットの変更 1 件/); assert.match(c.confirm.join(), /秘密らしい/);
+  assert.notEqual(c.fingerprint, clean);
+  // a nested folder of a repository, a detached HEAD, a merge half done: no start
+  fs.mkdirSync(path.join(dir, 'sub'));
+  assert.match(gitCheck(path.join(dir, 'sub')).blocking.join(), /別のリポジトリ/);
+  git(dir, 'stash', '-u', '-q'); git(dir, 'checkout', '-q', '--detach');
+  assert.match(gitCheck(dir).blocking.join(), /detached/);
+  git(dir, 'checkout', '-q', 'main');
+  fs.writeFileSync(path.join(fs.realpathSync(dir), '.git', 'MERGE_HEAD'), git(dir, 'rev-parse', 'HEAD'));
+  assert.match(gitCheck(dir).blocking.join(), /マージの途中/);
+});
+
+test('a restore never loses what the studio did not make: it is kept under refs/studio/kept', () => {
+  const dir = tmp('keep-');
+  git(dir, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
+  const base = commitAll(dir, 'base');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'studio');
+  const built = commitAll(dir, 'built');
+  assert.equal(keepBeforeRestore(dir, base, [base, built], 'x1'), null); // only the studio's own commit: nothing to keep
+  fs.writeFileSync(path.join(dir, 'mine.txt'), 'the person wrote this during the run');
+  const ref = keepBeforeRestore(dir, base, [base, built], 'x2');
+  assert.equal(ref, 'refs/studio/kept/x2');
+  restoreTo(dir, base);
+  assert.ok(!fs.existsSync(path.join(dir, 'mine.txt')));
+  assert.match(git(dir, 'show', `${ref}:mine.txt`), /the person wrote this/);
+  assert.equal(branchOf(dir), 'main'); // no branch moved
+  assert.equal(git(dir, 'rev-parse', 'HEAD').trim(), base);
+});
+
+test('a project in a folder of the person: starts wait for a safe, accepted git state', async () => {
+  const { h, root, done } = home();
+  const { url, server } = await serve({ root, port: 0, token: 'T', spawner: () => 0 });
+  const call = async (method: string, p: string, body?: unknown) => {
+    const r = await fetch(url + p.slice(1), { method, headers: { 'content-type': 'application/json', 'x-studio-token': 'T' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { code: r.status, data: await r.json() as any };
+  };
+  try {
+    const mine = path.join(h, 'Projects', 'Mine'); fs.mkdirSync(mine, { recursive: true });
+    fs.writeFileSync(path.join(mine, 'a.txt'), 'a'); git(mine, 'init', '-q', '-b', 'main'); git(mine, 'add', '-A'); git(mine, 'commit', '-qm', 'one');
+    fs.writeFileSync(path.join(mine, 'draft.txt'), 'half done');
+    const made = await call('POST', '/api/import', { name: 'mine', source: mine, inPlace: true, options: {} });
+    assert.equal(made.code, 200, JSON.stringify(made.data)); assert.equal(made.data.project.inPlace, true); assert.equal(made.data.project.workdir, fs.realpathSync(mine));
+    assert.equal(git(mine, 'status', '--porcelain').trim(), '?? draft.txt'); // registering changed nothing
+    const g = await call('GET', '/api/git-check?project=mine');
+    assert.equal(g.data.accepted, false); assert.match(g.data.check.confirm.join(), /まだ追加していないファイル 1 件/);
+    const start = await call('POST', '/api/start', { project: 'mine', maxCostUsd: 1 });
+    assert.equal(start.code, 409); assert.match(start.data.error, /この状態で始めてよい/);
+    assert.equal((await call('POST', '/api/git-ack', { project: 'mine', fingerprint: 'stale' })).code, 409);
+    assert.equal((await call('POST', '/api/git-ack', { project: 'mine', fingerprint: g.data.check.fingerprint })).code, 200);
+    assert.equal((await call('GET', '/api/git-check?project=mine')).data.accepted, true);
+    assert.equal((await call('POST', '/api/start', { project: 'mine', maxCostUsd: 1 })).code, 200);
+    // the state changes after the acceptance: accept again
+    fs.writeFileSync(path.join(mine, 'more.txt'), '');
+    fs.rmSync(path.join(root, 'mine-studio-runs', 'runs'), { recursive: true, force: true });
+    assert.equal((await call('POST', '/api/start', { project: 'mine', maxCostUsd: 1 })).code, 409);
+    // a project made by the studio is never gated
+    assert.equal((await call('GET', '/api/git-check?project=nope')).code, 404);
+  } finally { server.close(); done(); }
+});
+
+test('keys that were already in a person\'s folder do not stop a run; new ones still do', async () => {
+  const { newFindings } = await import('../src/recordFile.ts');
+  const before = [{ file: '.env', pattern: 'github-token', count: 1 }];
+  assert.deepEqual(newFindings([{ file: '.env', pattern: 'github-token', count: 1 }], before), []);
+  assert.equal(newFindings([{ file: '.env', pattern: 'github-token', count: 2 }], before).length, 1);
+  assert.equal(newFindings([{ file: 'notes.md', pattern: 'github-token', count: 1 }], before).length, 1);
+  assert.equal(newFindings([{ file: 'x', pattern: 'anthropic-key', count: 1 }]).length, 1);
 });

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, renderCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
-import { changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, restoreTo } from './gitOps.ts';
+import { branchOf, changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, keepBeforeRestore, restoreTo } from './gitOps.ts';
 import { renderStatus, STATUS_MARK } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
@@ -259,6 +259,19 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   };
   const save = () => { saveState(dir, s); handoff(); };
   const finish = (f: Omit<Final, 'at'>) => { s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`); };
+  // The work folder may be one the person also works in: the studio's commits are remembered, a restore first keeps
+  // anything else under refs/studio/kept/, and a branch switch during the run stops it instead of committing elsewhere.
+  const commit = (message: string): string => { const c = commitAll(cfg.workdir, message); (s.studioCommits ??= []).push(c); return c; };
+  const restore = (to: string, why: string): void => {
+    const ref = keepBeforeRestore(cfg.workdir, to, s.studioCommits ?? [], `${s.runId}-${deps.now().replace(/[:.]/g, '-')}`);
+    if (ref) { (s.kept ??= []).push({ ref, at: deps.now(), why }); deps.log(`  kept what was in the work folder under ${ref} before restoring`); }
+    restoreTo(cfg.workdir, to);
+  };
+  const branchMoved = (): string | null => {
+    if (s.branch === undefined) return null;
+    const now = branchOf(cfg.workdir);
+    return now === s.branch ? null : `the work folder moved from branch ${s.branch ?? '(none)'} to ${now ?? '(none)'} during the run; nothing was committed or restored there`;
+  };
   const cur = (): Attempt => s.attempts[s.attempts.length - 1]!;
   const remaining = () => cfg.limits.maxCostUsd - s.costUsd;
   /** A run that got outside its folder, or left a secret behind, stops the loop at once: nothing is launched after it. */
@@ -385,8 +398,11 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     if (step.kind === 'begin') {
       const prev = s.attempts[s.attempts.length - 1];
       ensureRepo(cfg.workdir);
-      if (step.restore && prev?.baseCommit) restoreTo(cfg.workdir, prev.baseCommit); // undo the regressed attempt
-      const base = commitAll(cfg.workdir, `studio: before round ${step.round} attempt ${step.attempt}`);
+      const moved = branchMoved();
+      if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); break; }
+      if (step.restore && prev?.baseCommit) restore(prev.baseCommit, `before round ${step.round} attempt ${step.attempt}: undo the regressed attempt`);
+      const base = commit(`studio: before round ${step.round} attempt ${step.attempt}`);
+      if (s.branch === undefined) s.branch = branchOf(cfg.workdir);
       s.attempts.push({ round: step.round, attempt: step.attempt, phase: 'start', baseCommit: base, buildCommit: null, snapshotDir: null, auditTries: 0, auditFile: null, auditProblems: [], reportFile: null, judgement: null, runs: [] });
       save();
       deps.log(`round ${step.round} attempt ${step.attempt}: start (base ${base.slice(0, 8)})`);
@@ -602,10 +618,12 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         if (plan !== null && coded !== null) {
           finalReport = coded;
           const over = outOfBudget();
+          const moved = over ? null : branchMoved();
           if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); stop = true; }
+          else if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); stop = true; }
           else {
             // The review happens on a clean copy of what the coder left, with the previous accepted version beside it.
-            const coderCommit = commitAll(cfg.workdir, `studio: round ${a.round} attempt ${a.attempt} (coder, before review)`);
+            const coderCommit = commit(`studio: round ${a.round} attempt ${a.attempt} (coder, before review)`);
             const wd = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-review`);
             fs.rmSync(wd, { recursive: true, force: true });
             exportSnapshot(cfg.workdir, coderCommit, wd);
@@ -643,7 +661,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       writeAtomic(reportFile, finalReport); // the last voice of the build step is the report the auditor checks
       a.reportFile = rel(dir, reportFile); a.phase = 'built'; save();
     } else if (step.kind === 'commit') {
-      a.buildCommit = commitAll(cfg.workdir, `studio: round ${a.round} attempt ${a.attempt} (builder)`);
+      const moved = branchMoved();
+      if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); break; }
+      a.buildCommit = commit(`studio: round ${a.round} attempt ${a.attempt} (builder)`);
       a.phase = 'committed'; save();
     } else if (step.kind === 'snapshot') {
       const snap = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-t${a.auditTries + 1}`);
@@ -716,7 +736,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         s.accepted = { round: a.round, attempt: a.attempt, commit: a.buildCommit!, auditFile: a.auditFile! };
         s.passHistory.push(j.passCount);
       } else if (a.baseCommit) {
-        restoreTo(cfg.workdir, a.baseCommit); // regressed changes are not kept, whether we redo or give up
+        const moved = branchMoved();
+        if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); break; }
+        restore(a.baseCommit, `round ${a.round} attempt ${a.attempt} regressed`); // regressed changes are not kept in the folder, whether we redo or give up
       }
       save();
       if (j.action === 'finish') finish({ kind: 'done', reason: 'done', detail: j.reason });

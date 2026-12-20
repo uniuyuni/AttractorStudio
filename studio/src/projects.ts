@@ -49,6 +49,8 @@ export interface Project {
   name: string;
   /** The name shown in the screen; the person can change it any time. Absent = name. */
   title?: string;
+  /** The work folder held files before the project: the person's own folder, used in place (a git check before runs). */
+  inPlace?: boolean;
   createdAt: string; workdir: string; runsRoot: string; options: ProjectOptions;
 }
 
@@ -70,16 +72,18 @@ const SYSTEM_TOPS = ['System', 'Library', 'Applications', 'usr', 'bin', 'sbin', 
 const HOME_KEEP = ['Library', '.claude', '.codex', '.ssh', '.config', '.studio-vm'];
 
 /**
- * The work folder of a new project: <root>/<name> by default, or a folder the person chose anywhere that is new or
- * empty (an existing folder with files is brought in with the import, as a copy). Never the home folder, a system
- * folder, a hidden settings folder of the home, or anything inside the studio's records.
+ * The work folder of a new project: <root>/<name> by default, or a folder the person chose anywhere. A folder that
+ * already holds files is used in place (`existing`): the runs commit there, after a git check the person sees
+ * (gitOps.gitCheck). Never the home folder or above it, a system folder, a hidden settings folder of the home, the
+ * studio's records, or a folder another project already works in. `emptyOnly` is for a destination (an imported copy).
  */
-export function chooseWorkdir(root: string, name: string, folder?: string, home = os.homedir()): string {
+export function chooseWorkdir(root: string, name: string, folder?: string, opts: { home?: string; emptyOnly?: boolean } = {}): { workdir: string; existing: boolean } {
+  const home = opts.home ?? os.homedir();
   const realRoot = fs.realpathSync(root);
   if (!folder) {
     const w = path.join(realRoot, name);
     if (fs.existsSync(w)) throw new Error(`already exists: ${w}`);
-    return w;
+    return { workdir: w, existing: false };
   }
   if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('the work folder must be an absolute path');
   const norm = path.resolve(folder);
@@ -92,12 +96,14 @@ export function chooseWorkdir(root: string, name: string, folder?: string, home 
   if (parts.length < 3 || w === h || !path.relative(w, h).startsWith('..') || (!inHome && SYSTEM_TOPS.includes(parts[0]!))) throw new Error(`not a place for a work folder: ${w}`);
   if (inHome && HOME_KEEP.includes(path.relative(h, w).split(path.sep)[0]!)) throw new Error(`not a place for a work folder: ${w}`);
   if (/-studio-(runs|snapshots)$/.test(w) || w.split(path.sep).some((s) => /-studio-(runs|snapshots)$/.test(s))) throw new Error('that is inside the studio\'s records');
-  if (fs.existsSync(w)) {
-    if (!fs.statSync(w).isDirectory()) throw new Error(`not a folder: ${w}`);
-    const files = fs.readdirSync(w).filter((f) => f !== '.DS_Store');
-    if (files.length) throw new Error(`the folder is not empty: ${w}. To work on an existing folder, use "フォルダを取り込む" (it is copied)`);
-  }
-  return w;
+  if (!fs.existsSync(w)) return { workdir: w, existing: false };
+  if (!fs.statSync(w).isDirectory()) throw new Error(`not a folder: ${w}`);
+  const real = fs.realpathSync(w);
+  const other = listProjects(realRoot).find((p) => p.managed && fs.existsSync(p.workdir) && fs.realpathSync(p.workdir) === real);
+  if (other) throw new Error(`another project (${other.name}) already works in ${w}`);
+  const files = fs.readdirSync(w).filter((f) => f !== '.DS_Store');
+  if (files.length && opts.emptyOnly) throw new Error(`the folder is not empty: ${w}`);
+  return { workdir: real, existing: files.length > 0 };
 }
 
 /** Records always live under the projects root, whatever the work folder. */
@@ -147,13 +153,13 @@ export function createProject(root: string, input: NewProject, now = new Date().
   if (errs.length) throw new Error(errs.join('; '));
   const runsRoot = runsRootFor(root, input.name);
   if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
-  const workdir = chooseWorkdir(root, input.name, input.folder);
+  const { workdir, existing } = chooseWorkdir(root, input.name, input.folder);
   fs.mkdirSync(workdir, { recursive: true });
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'spec.md'), input.spec.endsWith('\n') ? input.spec : input.spec + '\n');
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'criteria.json'), JSON.stringify(criteria, null, 2) + '\n');
   if (input.rules?.trim()) fs.writeFileSync(path.join(inputsDir(runsRoot), 'rules.md'), input.rules.trim() + '\n');
-  const p: Project = { schema: 1, name: input.name, ...(input.title?.trim() && input.title.trim() !== input.name ? { title: input.title.trim().slice(0, 60) } : {}), createdAt: now, workdir, runsRoot, options: options! };
+  const p: Project = { schema: 1, name: input.name, ...(input.title?.trim() && input.title.trim() !== input.name ? { title: input.title.trim().slice(0, 60) } : {}), ...(existing ? { inPlace: true } : {}), createdAt: now, workdir, runsRoot, options: options! };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
   return p;
 }
@@ -375,10 +381,10 @@ export function createBlank(root: string, name: string, options: Partial<Project
   delete opts.playbook;
   const runsRoot = runsRootFor(root, name);
   if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
-  const workdir = chooseWorkdir(root, name, folder);
+  const { workdir, existing } = chooseWorkdir(root, name, folder);
   fs.mkdirSync(workdir, { recursive: true });
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
-  const p: Project = { schema: 1, name, ...(title?.trim() && title.trim() !== name ? { title: title.trim().slice(0, 60) } : {}), createdAt: now, workdir, runsRoot, options: opts };
+  const p: Project = { schema: 1, name, ...(title?.trim() && title.trim() !== name ? { title: title.trim().slice(0, 60) } : {}), ...(existing ? { inPlace: true } : {}), createdAt: now, workdir, runsRoot, options: opts };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
   return p;
 }

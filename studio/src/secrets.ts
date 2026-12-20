@@ -18,7 +18,7 @@ export interface SecretFinding {
   count: number;
 }
 
-const SKIP_DIRS = new Set(['node_modules', '.venv', '.pixi', '__pycache__']);
+const SKIP_DIRS = new Set(['node_modules', '.venv', '.pixi', '__pycache__', '.build', 'DerivedData', '.gradle']); // dependencies and build output
 const MAX_BYTES = 5 * 1024 * 1024;
 
 /** Scan text. `needles` are exact secret values to look for (never reported). */

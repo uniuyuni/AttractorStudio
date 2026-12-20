@@ -237,6 +237,8 @@ async function importView() {
   const req = h('textarea', { class: 'short', placeholder: '任意。最初の点検で見てほしいこと（空なら全体を点検）' });
   const title = h('input', { type: 'text', maxlength: '60', placeholder: '任意。画面に出す名前（日本語可、あとから変えられます）' });
   const folder = h('input', { type: 'text', placeholder: `任意。写しを置く場所（絶対パス、新しいか空のフォルダ）。空なら ${def.root}/<名前>` });
+  const inPlace = h('input', { type: 'checkbox' });
+  inPlace.addEventListener('change', () => { folder.disabled = inPlace.checked; go.textContent = inPlace.checked ? 'このフォルダで登録する' : '写して登録する'; });
   const kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox' }), detail: k.detail }));
   const info = h('div', { class: 'small' });
   const check = h('button', { onclick: async () => {
@@ -249,15 +251,15 @@ async function importView() {
   } }, '確かめる');
   const msg = h('p', { class: 'small' });
   const go = h('button', { class: 'primary', onclick: async () => {
-    go.disabled = true; msg.textContent = '写しています（大きいフォルダは数分）…'; msg.className = 'small';
+    go.disabled = true; msg.textContent = inPlace.checked ? '登録しています…' : '写しています（大きいフォルダは数分）…'; msg.className = 'small';
     try {
-      const r = await api('POST', '/api/import', { name: name.value.trim(), title: title.value, folder: folder.value.trim(), source: src.value.trim(), request: req.value, options: { toolkits: kits.filter((k) => k.box.checked).map((k) => k.name) } });
+      const r = await api('POST', '/api/import', { name: name.value.trim(), title: title.value, folder: inPlace.checked ? '' : folder.value.trim(), inPlace: inPlace.checked, source: src.value.trim(), request: req.value, options: { toolkits: kits.filter((k) => k.box.checked).map((k) => k.name) } });
       location.hash = `#/p/${enc(r.project.name)}`;
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; go.disabled = false; }
   } }, '写して登録する');
   show(h('h1', {}, '既存のフォルダを取り込む'),
     h('p', { class: 'small muted' }, `元のフォルダは読むだけで変えません。写しは ${def.root}/<名前>（または指定した場所）に置き、役はその写しだけで作業します。登録すると、点検・小さな修正・リファクタリング・テスト追加・構成整理・診断を始められます。`),
-    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row' }, src, check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', {}, '写しを置く場所'), folder, h('label', {}, '最初の点検で見てほしいこと'), req,
+    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row' }, src, check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', { class: 'check' }, inPlace, '写さずに、このフォルダで直接作業する（実行の前に git の状態を確かめ、今のブランチにコミットを積みます。新しいブランチは作りません）'), h('label', {}, '写しを置く場所'), folder, h('label', {}, '最初の点検で見てほしいこと'), req,
       h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)), go, msg));
   return 0;
 }
@@ -378,4 +380,30 @@ function titleBox(name, p) {
     h('div', { class: 'small muted' }, `画面に出す名前だけが変わります。フォルダ、記録、実行の番号は「${name}」のままです。`));
   setTimeout(() => { if (document.activeElement === document.body) input.focus(); }, 0);
   return box;
+}
+
+// ---- a project in the person's own folder: its git state before anything commits there ----
+
+async function gitCard(name) {
+  const g = await api('GET', `/api/git-check?project=${enc(name)}`);
+  if (!g.inPlace) return null;
+  const c = g.check;
+  const msg = h('span', { class: 'small' });
+  const files = (title, list) => list.length ? h('details', { 'data-key': `git|${name}|${title}` }, h('summary', { class: 'small' }, `${title}（${list.length} 件）`),
+    h('pre', {}, list.slice(0, 200).join('\n') + (list.length > 200 ? `\n…ほか ${list.length - 200} 件` : ''))) : null;
+  const accept = c.confirm.length && !c.blocking.length && !g.accepted ? h('button', { class: 'primary', onclick: async () => {
+    try { await api('POST', '/api/git-ack', { project: name, fingerprint: c.fingerprint }); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+  } }, `この状態で始めてよい（${c.confirm.length} 件を確認）`) : null;
+  const head = c.repo ? [c.branch ? `ブランチ ${c.branch}` : 'ブランチなし', c.head ? `最新 ${c.head.slice(0, 8)}` : 'コミットなし', c.upstream ? `追跡先 ${c.upstream}${c.behind || c.ahead ? `（${c.ahead ? `${c.ahead} 件先行` : ''}${c.ahead && c.behind ? '、' : ''}${c.behind ? `${c.behind} 件遅れ` : ''}）` : ''}` : null].filter(Boolean).join(' ・ ') : 'git のリポジトリではありません';
+  const ok = !c.blocking.length && (!c.confirm.length || g.accepted);
+  return h('div', { class: `card ${ok ? '' : 'ask'}` },
+    h('div', { class: 'row spread' }, h('h2', {}, '作業フォルダの git'), h('button', { class: 'quiet', onclick: () => render() }, '確かめ直す')),
+    h('p', { class: 'small muted' }, `${g.workdir} を写さずに使っています。実行は始める前と区切りごとにこのフォルダへコミットし、後退した巡は戻します（戻す前に、studio が作っていない変更は refs/studio/kept/ に残します）。実行中はこのフォルダで作業したり、ブランチを切り替えたりしないでください。`),
+    h('p', { class: 'small' }, head),
+    c.blocking.length ? h('div', {}, h('p', { class: 'err' }, '始められません:'), h('ul', {}, c.blocking.map((x) => h('li', { class: 'err' }, x)))) : null,
+    c.confirm.length ? h('div', {}, h('p', { class: g.accepted ? 'small muted' : 'warn' }, g.accepted ? '次のことは確認済みです:' : '始める前に確認してください:'), h('ul', {}, c.confirm.map((x) => h('li', { class: 'small' }, x)))) : null,
+    c.info.length ? h('ul', {}, c.info.map((x) => h('li', { class: 'small muted' }, x))) : null,
+    files('未コミットの変更', c.changed), files('まだ追加していないファイル', c.untracked),
+    ok && !c.confirm.length ? h('p', { class: 'small ok' }, '問題ありません。このまま始められます。') : null,
+    h('div', { class: 'row' }, accept, msg));
 }
