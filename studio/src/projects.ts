@@ -7,6 +7,7 @@
 import { TOOLKITS } from './toolkits.ts';
 import { checkAnswerKey, type AnswerKey } from './inspect.ts';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
@@ -42,9 +43,16 @@ export interface ProjectOptions {
   testCmd?: string;
 }
 
-export interface Project { schema: 1; name: string; createdAt: string; workdir: string; runsRoot: string; options: ProjectOptions }
+export interface Project {
+  schema: 1;
+  /** Fixed key: names the records folder and the run ids. */
+  name: string;
+  /** The name shown in the screen; the person can change it any time. Absent = name. */
+  title?: string;
+  createdAt: string; workdir: string; runsRoot: string; options: ProjectOptions;
+}
 
-export interface NewProject { name: string; spec: string; criteria: unknown; rules?: string; options: Partial<ProjectOptions> }
+export interface NewProject { name: string; spec: string; criteria: unknown; rules?: string; options: Partial<ProjectOptions>; /** Work folder anywhere (new or empty); absent = <root>/<name>. */ folder?: string; title?: string }
 
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RUNS_SUFFIX = '-studio-runs';
@@ -56,6 +64,54 @@ export const inputsDir = (runsRoot: string) => path.join(runsRoot, 'project');
 
 export function defaultOptions(): ProjectOptions {
   return { buildModel: '', coderModel: '', auditModel: '', singleBuilder: false, specReview: false, codeReview: false, council: true, maxCostUsd: 6, maxRounds: 3, allowRead: [], requireCmds: [], toolkits: [], vm: '', vmNote: '' };
+}
+
+const SYSTEM_TOPS = ['System', 'Library', 'Applications', 'usr', 'bin', 'sbin', 'etc', 'private', 'var', 'opt', 'cores', 'dev', 'tmp'];
+const HOME_KEEP = ['Library', '.claude', '.codex', '.ssh', '.config', '.studio-vm'];
+
+/**
+ * The work folder of a new project: <root>/<name> by default, or a folder the person chose anywhere that is new or
+ * empty (an existing folder with files is brought in with the import, as a copy). Never the home folder, a system
+ * folder, a hidden settings folder of the home, or anything inside the studio's records.
+ */
+export function chooseWorkdir(root: string, name: string, folder?: string, home = os.homedir()): string {
+  const realRoot = fs.realpathSync(root);
+  if (!folder) {
+    const w = path.join(realRoot, name);
+    if (fs.existsSync(w)) throw new Error(`already exists: ${w}`);
+    return w;
+  }
+  if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('the work folder must be an absolute path');
+  const norm = path.resolve(folder);
+  let parent: string;
+  try { parent = fs.realpathSync(path.dirname(norm)); } catch { throw new Error(`the folder that should hold it does not exist: ${path.dirname(norm)}`); }
+  const w = path.join(parent, path.basename(norm));
+  const parts = w.split(path.sep).filter(Boolean);
+  const h = fs.realpathSync(home);
+  const inHome = !path.relative(h, w).startsWith('..');
+  if (parts.length < 3 || w === h || !path.relative(w, h).startsWith('..') || (!inHome && SYSTEM_TOPS.includes(parts[0]!))) throw new Error(`not a place for a work folder: ${w}`);
+  if (inHome && HOME_KEEP.includes(path.relative(h, w).split(path.sep)[0]!)) throw new Error(`not a place for a work folder: ${w}`);
+  if (/-studio-(runs|snapshots)$/.test(w) || w.split(path.sep).some((s) => /-studio-(runs|snapshots)$/.test(s))) throw new Error('that is inside the studio\'s records');
+  if (fs.existsSync(w)) {
+    if (!fs.statSync(w).isDirectory()) throw new Error(`not a folder: ${w}`);
+    const files = fs.readdirSync(w).filter((f) => f !== '.DS_Store');
+    if (files.length) throw new Error(`the folder is not empty: ${w}. To work on an existing folder, use "フォルダを取り込む" (it is copied)`);
+  }
+  return w;
+}
+
+/** Records always live under the projects root, whatever the work folder. */
+export const runsRootFor = (root: string, name: string) => path.join(fs.realpathSync(root), `${name}${RUNS_SUFFIX}`);
+
+/** The person renames a project: only the name shown changes (folders and run ids keep the fixed key). */
+export function setTitle(runsRoot: string, title: string): Project {
+  const p = readProject(runsRoot);
+  if (!p) throw new Error('this folder was not created here');
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > 60 || /[\n\r]/.test(title)) throw new Error('the name must be one line up to 60 characters');
+  const { title: _old, ...rest } = p;
+  const next: Project = title.trim() === p.name ? rest : { ...rest, title: title.trim() };
+  fs.writeFileSync(projectFile(runsRoot), JSON.stringify(next, null, 2) + '\n');
+  return next;
 }
 
 /** Checks the options a person typed; throws one Error listing every problem. */
@@ -89,16 +145,15 @@ export function createProject(root: string, input: NewProject, now = new Date().
   let options: ProjectOptions | null = null;
   try { options = checkOptions(input.options ?? {}); } catch (e) { errs.push((e as Error).message); }
   if (errs.length) throw new Error(errs.join('; '));
-  const realRoot = fs.realpathSync(root);
-  const workdir = path.join(realRoot, input.name);
-  const runsRoot = defaultRunsRoot(workdir);
-  for (const p of [workdir, runsRoot]) if (fs.existsSync(p)) throw new Error(`already exists: ${p}`);
-  fs.mkdirSync(workdir);
+  const runsRoot = runsRootFor(root, input.name);
+  if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
+  const workdir = chooseWorkdir(root, input.name, input.folder);
+  fs.mkdirSync(workdir, { recursive: true });
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'spec.md'), input.spec.endsWith('\n') ? input.spec : input.spec + '\n');
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'criteria.json'), JSON.stringify(criteria, null, 2) + '\n');
   if (input.rules?.trim()) fs.writeFileSync(path.join(inputsDir(runsRoot), 'rules.md'), input.rules.trim() + '\n');
-  const p: Project = { schema: 1, name: input.name, createdAt: now, workdir, runsRoot, options: options! };
+  const p: Project = { schema: 1, name: input.name, ...(input.title?.trim() && input.title.trim() !== input.name ? { title: input.title.trim().slice(0, 60) } : {}), createdAt: now, workdir, runsRoot, options: options! };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
   return p;
 }
@@ -314,16 +369,16 @@ export function updateOptions(runsRoot: string, change: Partial<ProjectOptions>)
 }
 
 /** A project that starts from a wish only: an empty work folder, no specification yet (the interviewer drafts one). */
-export function createBlank(root: string, name: string, options: Partial<ProjectOptions>, now = new Date().toISOString()): Project {
+export function createBlank(root: string, name: string, options: Partial<ProjectOptions>, folder?: string, title?: string, now = new Date().toISOString()): Project {
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('name: lower-case letters, digits and hyphens, up to 40');
   const opts = checkOptions(options ?? {});
   delete opts.playbook;
-  const workdir = path.join(fs.realpathSync(root), name);
-  const runsRoot = defaultRunsRoot(workdir);
-  for (const p of [workdir, runsRoot]) if (fs.existsSync(p)) throw new Error(`already exists: ${p}`);
-  fs.mkdirSync(workdir);
+  const runsRoot = runsRootFor(root, name);
+  if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
+  const workdir = chooseWorkdir(root, name, folder);
+  fs.mkdirSync(workdir, { recursive: true });
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
-  const p: Project = { schema: 1, name, createdAt: now, workdir, runsRoot, options: opts };
+  const p: Project = { schema: 1, name, ...(title?.trim() && title.trim() !== name ? { title: title.trim().slice(0, 60) } : {}), createdAt: now, workdir, runsRoot, options: opts };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(p, null, 2) + '\n');
   return p;
 }

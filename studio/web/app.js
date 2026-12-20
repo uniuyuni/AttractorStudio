@@ -6,6 +6,8 @@ let timer = null;
 /** What the person typed on a project page, kept across the page's automatic refresh. */
 const drafts = {};
 const caps = {};
+/** A one-time note for the next project page (e.g. a project was made but its draft could not start). */
+let flash = null;
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -102,7 +104,7 @@ async function projectsView() {
   const cards = projects.map((p) => {
     const r = p.runs[0];
     return h('div', { class: 'card' },
-      h('div', { class: 'row spread' }, h('a', { href: `#/p/${encodeURIComponent(p.name)}` }, h('strong', {}, p.name)), r ? badge(r.status) : h('span', { class: 'muted small' }, '実行なし')),
+      h('div', { class: 'row spread' }, h('a', { href: `#/p/${encodeURIComponent(p.name)}` }, h('strong', {}, titleOf(p))), r ? badge(r.status) : h('span', { class: 'muted small' }, '実行なし')),
       h('div', { class: 'small muted' }, p.managed ? 'この画面で作成' : 'コマンドで実行した記録', ` ・ 実行 ${p.runs.length} 回`, r ? ` ・ 最終更新 ${ago(r.lastActivity)}` : ''),
       r ? h('div', {}, passes(r.passHistory, r.criteria), costBar(r.costUsd, r.maxCostUsd), r.activeRole && r.status === 'running' ? h('div', { class: 'small' }, `いま: ${roleName(r.activeRole)}`) : null) : null);
   });
@@ -200,7 +202,9 @@ async function projectView(name) {
   }
   const extra = p.managed ? await Promise.all([defineCard(name), chatCard(name), ownNextCard(name, p.project.options.maxCostUsd), settingsCard(name, p, running), historyCard(name)]) : [];
   const [defineBox, chatBox, ownBox, settingsBox, historyBox] = extra;
-  show(h('div', { class: 'row spread' }, h('h1', {}, name), h('span', { class: 'muted small' }, p.workdir)), defineBox, chatBox,
+  const note = flash ? h('p', { class: 'warn' }, flash) : null;
+  flash = null;
+  show(h('div', { class: 'row spread' }, titleBox(name, p), h('span', { class: 'muted small' }, p.workdir)), note, defineBox, chatBox,
     h('div', { class: 'card' }, h('h2', {}, '実行の履歴'), p.runs.length ? runsTable : h('p', { class: 'muted' }, 'まだ実行していません。')),
     ownBox, teamBox, startBox, settingsBox, historyBox);
   return 10000;
@@ -453,7 +457,7 @@ async function runView(name, id) {
     !d.stoppable && s?.final?.reason === 'safety' ? h('button', { onclick: recheck }, '安全判定を調べ直す（費用なし）') : null, msg);
   const head = h('div', { class: 'card' },
     h('div', { class: 'row spread' }, h('h1', {}, id), badge(b.status)),
-    h('div', { class: 'small muted' }, h('a', { href: `#/p/${encodeURIComponent(name)}` }, name), ` ・ 最終更新 ${ago(b.lastActivity)}`, s ? ` ・ 経過（役の合計） ${mins(s.elapsedMs)}` : '', s?.config?.playbook ? ` ・ 進め方 ${s.config.playbook}` : ''),
+    h('div', { class: 'small muted' }, h('a', { href: `#/p/${encodeURIComponent(name)}` }, (d.project && d.project.title) || name), ` ・ 最終更新 ${ago(b.lastActivity)}`, s ? ` ・ 経過（役の合計） ${mins(s.elapsedMs)}` : '', s?.config?.playbook ? ` ・ 進め方 ${s.config.playbook}` : ''),
     passes(b.passHistory, b.criteria), costBar(b.costUsd, b.maxCostUsd),
     b.activeRole ? h('p', {}, b.status === 'running' ? `いま動いている役: ${roleName(b.activeRole)}` : `記録のないまま止まった役: ${roleName(b.activeRole)}（この分の費用は合計に入っていません）`) : null,
     buttons);
@@ -504,7 +508,10 @@ async function newView() {
   const o = def.options;
   const f = {
     name: h('input', { type: 'text', placeholder: '例: color-enhancer（英小文字・数字・ハイフン）' }),
-    spec: h('textarea', { placeholder: '何を作るか。入力、出力、守るべきこと、作ってはいけないもの。' }),
+    title: h('input', { type: 'text', maxlength: '60', placeholder: '任意。画面に出す名前（日本語可、あとから変えられます）' }),
+    folder: h('input', { type: 'text', placeholder: `任意。絶対パス（新しいか空のフォルダ）。空なら ${def.root}/<名前>` }),
+    wish: h('textarea', { placeholder: '任意。作りたいもの、直したいこと（ざっくりで構いません）。書くと、聞き取り役が仕様と合格基準の草案を書き、あなたが直して承認します。' }),
+    spec: h('textarea', { placeholder: '任意。何を作るか。入力、出力、守るべきこと、作ってはいけないもの。書きかけでも構いません。' }),
     rules: h('textarea', { placeholder: '任意。このプロジェクトだけの決まり（使う言語や道具、テストの流儀など）。' }),
     build: h('input', { type: 'text', placeholder: `既定: ${def.roles.build}` }), coder: h('input', { type: 'text', placeholder: `既定: ${def.roles.coder ?? def.roles.build}` }),
     audit: h('input', { type: 'text', placeholder: `既定: ${def.roles.audit}` }),
@@ -527,19 +534,41 @@ async function newView() {
   };
   addRow();
   const readFile = (input, cb) => input.addEventListener('change', async () => { const file = input.files[0]; if (file) cb(await file.text()); });
-  const specFile = h('input', { type: 'file', accept: '.md,.txt' }); readFile(specFile, (t) => { f.spec.value = t; });
+  const specFile = h('input', { type: 'file', accept: '.md,.txt' }); readFile(specFile, (t) => { f.spec.value = t; plan(); });
   const critFile = h('input', { type: 'file', accept: '.json' });
   const err = h('p', { class: 'err' });
   readFile(critFile, (t) => {
-    try { const c = JSON.parse(t); rows.replaceChildren(); for (const it of c.items || []) addRow(it); err.textContent = ''; } catch (e) { err.textContent = 'criteria.json を読めません: ' + e.message; }
+    try { const c = JSON.parse(t); rows.replaceChildren(); for (const it of c.items || []) addRow(it); err.textContent = ''; plan(); } catch (e) { err.textContent = 'criteria.json を読めません: ' + e.message; }
   });
+  const items = () => [...rows.children].map((tr) => { const i = tr.querySelectorAll('input'); return { id: i[0].value.trim(), text: i[1].value.trim(), how: i[2].value.trim(), required: i[3].checked }; }).filter((x) => x.id || x.text);
 
+  // What pressing the button will do, from what is filled in: said before it is pressed.
+  const what = h('p', { class: 'small' });
   const submit = h('button', { class: 'primary' }, 'プロジェクトを作成');
+  let armed = false;
+  const plan = () => {
+    armed = false;
+    const wish = !!f.wish.value.trim(); const spec = !!f.spec.value.trim(); const crit = items().length > 0;
+    what.className = 'small';
+    if (wish && spec && crit) { what.textContent = '仕様と合格基準でプロジェクトを作り、聞き取り役が要望をもとに仕様を詰めた草案を書きます（API 利用分で最大 $1）。草案を承認するまでは、書いた仕様のまま作ることもできます。'; submit.textContent = '作成して草案を作る'; }
+    else if (wish && spec) { what.textContent = '書きかけの仕様と要望から、聞き取り役が仕様と合格基準の草案を書きます（API 利用分で最大 $1）。直して承認すると作れるようになります。'; submit.textContent = '作成して草案を作る'; }
+    else if (wish) { what.textContent = '要望から、聞き取り役が仕様と合格基準の草案を書きます（API 利用分で最大 $1）。直して承認すると作れるようになります。'; submit.textContent = '作成して草案を作る'; }
+    else if (spec && crit) { what.textContent = '仕様と合格基準でプロジェクトを作ります。すぐに「新しい実行」で作れます。'; submit.textContent = 'プロジェクトを作成'; }
+    else if (spec) { what.textContent = '合格基準が無いときは、要望も書いてください（聞き取り役が合格基準を作ります）。'; what.className = 'small warn'; submit.textContent = 'プロジェクトを作成'; }
+    else { what.textContent = '要望か仕様のどちらか（両方でも）を書いてください。'; what.className = 'small muted'; submit.textContent = 'プロジェクトを作成'; }
+  };
+  for (const el of [f.wish, f.spec]) el.addEventListener('input', plan);
+  rows.addEventListener('input', plan);
+  plan();
+
   submit.addEventListener('click', async () => {
-    const items = [...rows.children].map((tr) => { const i = tr.querySelectorAll('input'); return { id: i[0].value.trim(), text: i[1].value.trim(), how: i[2].value.trim(), required: i[3].checked }; }).filter((x) => x.id || x.text);
+    const wish = f.wish.value.trim();
+    if (wish && !armed) { armed = true; submit.textContent = '作成して、API 利用分で最大 $1 で草案を作る'; return; }
+    const its = items();
+    const name = f.name.value.trim();
     const body = {
-      name: f.name.value.trim(), spec: f.spec.value, rules: f.rules.value,
-      criteria: { schema: 1, title: f.name.value.trim() || 'project', items },
+      name, title: f.title.value, folder: f.folder.value.trim(), wish, spec: f.spec.value, rules: f.rules.value,
+      criteria: its.length ? JSON.stringify({ schema: 1, title: name || 'project', items: its }) : '',
       options: {
         buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), singleBuilder: f.single.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked, council: f.council.checked,
         maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
@@ -548,16 +577,27 @@ async function newView() {
       },
     };
     submit.disabled = true; err.textContent = '';
-    try { const p = await api('POST', '/api/projects', body); location.hash = `#/p/${encodeURIComponent(p.name)}`; } catch (e) { err.textContent = e.message; submit.disabled = false; }
+    try {
+      const r = await api('POST', '/api/projects-new', body);
+      if (r.define) {
+        try { await api('POST', '/api/next', { project: name, proposal: { playbook: 'define', title: '案件定義', request: wish, maxCostUsd: 1 } }); }
+        catch (e) { flash = `プロジェクトは作りましたが、草案の作成を始められませんでした: ${e.message}（下の「次の実行を自分で決める」で案件定義を選ぶと始められます）`; }
+      }
+      location.hash = `#/p/${encodeURIComponent(name)}`;
+      renderSide();
+    } catch (e) { err.textContent = e.message; submit.disabled = false; plan(); }
   });
 
-  show(h('h1', {}, '新しいプロジェクト'), wishCard(),
-    h('p', { class: 'small' }, '手元に既にあるフォルダは ', h('a', { href: '#/import' }, '「フォルダを取り込む」'), ' から登録できます。仕様と合格基準が既にあるときは、下の形で作ります。'),
-    h('p', { class: 'muted small' }, `作業フォルダは ${def.root}/<名前> に空で作られ、記録は ${def.root}/<名前>-studio-runs に入ります。素材が必要なら、作成後に作業フォルダへ置いてから開始してください。`),
-    h('div', { class: 'card' }, h('label', {}, '名前'), f.name,
+  show(h('h1', {}, '新しいプロジェクト'),
+    h('p', { class: 'small muted' }, '要望と仕様は両方書けます。仕様と合格基準がそろっていれば、すぐ作れるプロジェクトになります。要望を書くと、聞き取り役が（仕様があればそれをもとに）草案を書き、あなたが直して承認します。手元に既にあるフォルダは ', h('a', { href: '#/import' }, '「フォルダを取り込む」'), ' から写して登録します。'),
+    h('div', { class: 'card' },
+      h('div', { class: 'two' }, h('div', {}, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), f.name), h('div', {}, h('label', {}, '表示名'), f.title)),
+      h('label', {}, '作業フォルダ'), f.folder,
+      h('p', { class: 'small muted' }, `記録は ${def.root}/<名前>-studio-runs に入ります。素材が必要なら、作成後に作業フォルダへ置いてから開始してください。`)),
+    h('div', { class: 'card' }, h('label', {}, '要望'), f.wish,
       h('label', {}, '仕様', h('span', { class: 'small muted' }, '（ファイルから読み込む: '), specFile, h('span', { class: 'small muted' }, '）')), f.spec),
     h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h2', {}, '合格基準'), h('span', { class: 'small' }, 'criteria.json から読み込む: ', critFile)),
-      h('p', { class: 'small muted' }, '「完了」の意味です。監査役が1項目ずつ、確かめ方に書いた方法で判定します。必須の項目がすべて合格すると完了です。'),
+      h('p', { class: 'small muted' }, '「完了」の意味です。監査役が1項目ずつ、確かめ方に書いた方法で判定します。必須の項目がすべて合格すると完了です。要望を書いたときは空でも構いません（聞き取り役が書きます）。'),
       h('table', { class: 'crit' }, h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, '内容'), h('th', {}, '確かめ方'), h('th', {}, '必須'), h('th'))), rows),
       h('button', { onclick: () => addRow() }, '行を追加')),
     h('div', { class: 'card' }, h('label', {}, 'プロジェクトの決まり'), f.rules),
@@ -573,7 +613,7 @@ async function newView() {
       h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
       h('label', {}, '道具の組（選んだ道具に要る場所とライブラリの取得先だけを開けます。ホームフォルダは読めないまま、API キーは役のコマンドから見えません）'),
       ...f.kits.map((k) => h('label', { class: 'check' }, k.box, k.detail))),
-    err, submit);
+    what, err, submit);
   return 0;
 }
 
@@ -585,6 +625,7 @@ async function render() {
   let again = 0;
   try {
     versionBanner();
+    renderSide();
     if (parts[0] === 'new') again = await newView();
     else if (parts[0] === 'import') again = await importView();
     else if (parts[0] === 'vms') again = await vmsView();
@@ -595,4 +636,5 @@ async function render() {
   if (again) timer = setTimeout(() => { if (!document.activeElement || !['INPUT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement.tagName)) render(); else timer = setTimeout(render, again); }, again);
 }
 window.addEventListener('hashchange', render);
+initSide();
 render();

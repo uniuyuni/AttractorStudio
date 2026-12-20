@@ -12,6 +12,7 @@ import { projectDigest } from './chat.ts';
 import { inputsDir, readProject, type Project } from './projects.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunOutcome } from './run.ts';
+import { snapshotsRootOf } from './runDir.ts';
 import { draftFile, historyDir, historyFile } from './transcripts.ts';
 
 export type Launch = (o: { workdir: string; runsRoot: string; runId: string; role: string; promptFile: string; model: string; budgetUsd: number }) => Promise<RunOutcome>;
@@ -24,7 +25,7 @@ export const defineDraft = (runsRoot: string) => path.join(defineDir(runsRoot), 
 async function scratchRole(p: Project, kind: string, records: string, prompt: string, inputs: Record<string, string>, model: string, budgetUsd: number, launch: Launch, now: string):
   Promise<{ dir: string; problem: string | null; costUsd: number }> {
   const stamp = now.replace(/[^0-9]/g, '').slice(0, 14);
-  const dir = path.join(path.dirname(p.workdir), `${p.name}-studio-snapshots`, `${kind}-${stamp}`);
+  const dir = path.join(snapshotsRootOf(p.runsRoot, p.workdir), `${kind}-${stamp}`);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   for (const [name, text] of Object.entries(inputs)) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text); }
@@ -67,12 +68,26 @@ export function approveHistory(runsRoot: string, text: string): string {
   return historyFile(runsRoot);
 }
 
+/** A specification the person gave when the project was made without criteria: the interviewer starts from it. */
+export const givenDir = (runsRoot: string) => path.join(defineDir(runsRoot), 'given');
+
+/** What the interviewer starts from: the project's own specification and criteria, or the one the person gave, in full. */
+export function currentDefinition(runsRoot: string): string {
+  for (const dir of [inputsDir(runsRoot), givenDir(runsRoot)]) {
+    const spec = readIf(path.join(dir, 'spec.md'));
+    if (!spec?.trim()) continue;
+    const crit = readIf(path.join(dir, 'criteria.json'));
+    return `The person already wrote this. Keep what they wrote and their wording; fill what is missing, make vague parts testable, and mark your additions \`（追加）\`. Do not start over.\n\n### spec.md\n${spec.trim()}\n${crit?.trim() ? `\n### criteria.json\n${crit.trim()}\n` : '\n(No acceptance criteria yet: write them.)\n'}`;
+  }
+  return 'None: start from the wish.';
+}
+
 /** The interviewer: a wish -> define/draft/{spec.md, criteria.json, questions.json}. */
 export async function draftDefinition(runsRoot: string, requestFile: string, capUsd: number, model: string, launch: Launch, now = new Date().toISOString()): Promise<DraftResult> {
   const p = readProject(runsRoot);
   if (!p) throw new Error(`not a GUI project: ${runsRoot}`);
   const request = fs.readFileSync(requestFile, 'utf8');
-  const prompt = renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'interviewer.md'), 'utf8'), { request: request.trim(), context: projectDigest(p) });
+  const prompt = renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'interviewer.md'), 'utf8'), { request: request.trim(), context: projectDigest(p), current: currentDefinition(runsRoot) });
   const r = await scratchRole(p, 'define', path.join(defineDir(runsRoot), 'records'), prompt, {}, model, capUsd, launch, now);
   const problems = r.problem ? [r.problem] : [];
   const out = defineDraft(runsRoot);
@@ -102,4 +117,8 @@ export function approveDefinition(runsRoot: string, spec: string, criteria: unkn
   for (const f of ['spec.md', 'criteria.json']) if (fs.existsSync(path.join(dir, f))) fs.copyFileSync(path.join(dir, f), path.join(dir, `${f}.before-define`));
   fs.writeFileSync(path.join(dir, 'spec.md'), spec.endsWith('\n') ? spec : spec + '\n');
   fs.writeFileSync(path.join(dir, 'criteria.json'), JSON.stringify(c, null, 2) + '\n');
+  // The draft is done with: keep it beside, so the screen stops offering it.
+  const d = defineDraft(runsRoot);
+  if (fs.existsSync(d)) fs.renameSync(d, path.join(defineDir(runsRoot), `approved-${new Date().toISOString().replace(/[:.]/g, '-')}`));
+  fs.rmSync(givenDir(runsRoot), { recursive: true, force: true });
 }

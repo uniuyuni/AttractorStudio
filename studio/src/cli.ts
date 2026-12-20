@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 const TRIALS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'trials');
 import { applyAccepted, checkPolicyEdits, decide, MAX_CHANGES, parseProposal, parseReview, POLICY_FILES, prepareImproveDir, stageForReview, writeResult } from './improve.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
-import { defaultRunsRoot, newRunId, openRunDir } from './runDir.ts';
+import { defaultRunsRoot, newRunId, openRunDir, snapshotsRootOf } from './runDir.ts';
 import type { AuthMode } from './types.ts';
 import { serve } from './serve.ts';
 import { createProject } from './projects.ts';
@@ -259,7 +259,7 @@ async function main(): Promise<number> {
         criteriaFile: path.resolve(isInspection(pb.id) && !v.criteria ? path.join(TRIALS_DIR, 'inspect', 'criteria.json') : need(v.criteria, 'criteria')),
         ...(v.request ? { requestFile: path.resolve(v.request) } : {}), ...(v.team ? { teamFile: path.resolve(v.team) } : {}),
         config: {
-          workdir, snapshotsRoot: path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`), limits,
+          workdir, snapshotsRoot: snapshotsRootOf(runsRoot, workdir), limits,
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
           build: single && pb.settings.builderModel === 'coder' ? role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) : role(v['build-model'], v['build-auth'], roles.build),
           audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,

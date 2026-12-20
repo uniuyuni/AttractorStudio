@@ -13,8 +13,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { commitAll, ensureRepo } from './gitOps.ts';
-import { checkOptions, inputsDir, NAME_RE, projectFile, type Project, type ProjectOptions } from './projects.ts';
-import { defaultRunsRoot } from './runDir.ts';
+import { checkOptions, chooseWorkdir, inputsDir, NAME_RE, projectFile, runsRootFor, type Project, type ProjectOptions } from './projects.ts';
 
 const run = promisify(execFile);
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
@@ -24,7 +23,7 @@ const git = (cwd: string, args: string[]) => run('git', args, { cwd, env: GIT_EN
 export const SKIP_DIRS = ['node_modules', '.build', '.venv', 'venv', '.pixi', 'DerivedData', '__pycache__', '.gradle', '.tox', '.mypy_cache', '.pytest_cache', '.next', '.cache', '.studio-tmp', '.studio-vm'];
 export const MAX_IMPORT_BYTES = 2 * 1024 ** 3;
 
-export interface ImportInput { name: string; source: string; request?: string; options?: Partial<ProjectOptions> }
+export interface ImportInput { name: string; source: string; request?: string; options?: Partial<ProjectOptions>; /** Where the copy goes (new or empty); absent = <root>/<name>. */ folder?: string; title?: string }
 export interface ImportResult { project: Project; mode: 'git' | 'copy'; notes: string[] }
 export interface ImportSource { path: string; git: boolean; uncommitted: number; bytes: number | null; tooBig: boolean }
 
@@ -69,9 +68,11 @@ export async function importFolder(root: string, input: ImportInput, now = new D
   const options = checkOptions({ ...input.options, playbook: 'inspect' });
   const src = await describeSource(input.source, root);
   if (src.tooBig) throw new Error(`the folder is larger than ${MAX_IMPORT_BYTES / 1024 ** 3} GB without caches; copy a smaller part`);
-  const workdir = path.join(fs.realpathSync(root), input.name);
-  const runsRoot = defaultRunsRoot(workdir);
-  for (const p of [workdir, runsRoot]) if (fs.existsSync(p)) throw new Error(`already exists: ${p}`);
+  const runsRoot = runsRootFor(root, input.name);
+  if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
+  const workdir = chooseWorkdir(root, input.name, input.folder);
+  if (!path.relative(src.path, workdir).startsWith('..') || !path.relative(workdir, src.path).startsWith('..')) throw new Error('the copy cannot go inside the source folder (or hold it)');
+  if (fs.existsSync(workdir)) fs.rmdirSync(workdir); // empty (checked): git clone and cp want to create it
   const notes: string[] = [];
   try {
     if (src.git) {
@@ -93,7 +94,8 @@ export async function importFolder(root: string, input: ImportInput, now = new D
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'source.json'), JSON.stringify({ source: src.path, mode: src.git ? 'git' : 'copy', importedAt: now }, null, 2) + '\n');
   const request = input.request?.trim() || '全体を読み、実際に起きる重要な不具合を根拠つきで探してください。コードは変えません。';
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'request.md'), request + '\n');
-  const project: Project = { schema: 1, name: input.name, createdAt: now, workdir, runsRoot, options };
+  const title = input.title?.trim();
+  const project: Project = { schema: 1, name: input.name, ...(title && title !== input.name ? { title: title.slice(0, 60) } : {}), createdAt: now, workdir, runsRoot, options };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(project, null, 2) + '\n');
   return { project, mode: src.git ? 'git' : 'copy', notes };
 }

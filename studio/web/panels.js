@@ -235,6 +235,8 @@ async function importView() {
   const src = h('input', { type: 'text', placeholder: '/Users/you/Projects/App' });
   const name = h('input', { type: 'text', placeholder: '英小文字・数字・ハイフン（例: app）' });
   const req = h('textarea', { class: 'short', placeholder: '任意。最初の点検で見てほしいこと（空なら全体を点検）' });
+  const title = h('input', { type: 'text', maxlength: '60', placeholder: '任意。画面に出す名前（日本語可、あとから変えられます）' });
+  const folder = h('input', { type: 'text', placeholder: `任意。写しを置く場所（絶対パス、新しいか空のフォルダ）。空なら ${def.root}/<名前>` });
   const kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox' }), detail: k.detail }));
   const info = h('div', { class: 'small' });
   const check = h('button', { onclick: async () => {
@@ -249,28 +251,15 @@ async function importView() {
   const go = h('button', { class: 'primary', onclick: async () => {
     go.disabled = true; msg.textContent = '写しています（大きいフォルダは数分）…'; msg.className = 'small';
     try {
-      const r = await api('POST', '/api/import', { name: name.value.trim(), source: src.value.trim(), request: req.value, options: { toolkits: kits.filter((k) => k.box.checked).map((k) => k.name) } });
+      const r = await api('POST', '/api/import', { name: name.value.trim(), title: title.value, folder: folder.value.trim(), source: src.value.trim(), request: req.value, options: { toolkits: kits.filter((k) => k.box.checked).map((k) => k.name) } });
       location.hash = `#/p/${enc(r.project.name)}`;
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; go.disabled = false; }
   } }, '写して登録する');
   show(h('h1', {}, '既存のフォルダを取り込む'),
-    h('p', { class: 'small muted' }, `元のフォルダは読むだけで変えません。写しは ${def.root}/<名前> に置き、役はその写しだけで作業します。登録すると、点検・小さな修正・リファクタリング・テスト追加・構成整理・診断を始められます。`),
-    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row' }, src, check), info, h('label', {}, '名前'), name, h('label', {}, '最初の点検で見てほしいこと'), req,
+    h('p', { class: 'small muted' }, `元のフォルダは読むだけで変えません。写しは ${def.root}/<名前>（または指定した場所）に置き、役はその写しだけで作業します。登録すると、点検・小さな修正・リファクタリング・テスト追加・構成整理・診断を始められます。`),
+    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row' }, src, check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', {}, '写しを置く場所'), folder, h('label', {}, '最初の点検で見てほしいこと'), req,
       h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)), go, msg));
   return 0;
-}
-
-// ---- a project from a wish ----
-
-function wishCard() {
-  const name = h('input', { type: 'text', placeholder: '英小文字・数字・ハイフン' });
-  const wish = h('textarea', { placeholder: '作りたいもの（ざっくりで構いません）。聞き取り役が仕様と合格基準の草案を書き、あなたが直して承認します。' });
-  const go = twoPress('要望から草案を作る', 'API 利用分で最大 $1 を使って草案を作る', async () => {
-    await api('POST', '/api/projects-blank', { name: name.value.trim(), options: {} });
-    await api('POST', '/api/next', { project: name.value.trim(), proposal: { playbook: 'define', title: '案件定義', request: wish.value, maxCostUsd: 1 } });
-    location.hash = `#/p/${enc(name.value.trim())}`;
-  });
-  return h('div', { class: 'card' }, h('h2', {}, '要望だけで始める（案件定義）'), h('label', {}, '名前'), name, h('label', {}, '要望'), wish, go);
 }
 
 // ---- VMs ----
@@ -316,4 +305,77 @@ async function versionBanner() {
   if (!el) return;
   const v = await api('GET', '/api/version').catch(() => null);
   el.replaceChildren(...(v && v.changed ? [h('div', { class: 'banner' }, '進行役のコードが更新されました（git pull のあと）。画面と動きを新しくするには、ターミナルで studio serve を止めて起動し直してください。実行中の回はそのまま続きます。')] : []));
+}
+
+// ---- the project sidebar (open or closed, remembered; on a narrow window it floats and closes after a choice) ----
+
+const SIDE_KEY = 'studio.side';
+const narrow = () => window.innerWidth < 900;
+function setSide(open, remember = true) {
+  if (remember) localStorage.setItem(SIDE_KEY, open ? 'open' : 'closed');
+  document.body.classList.toggle('side-closed', !open);
+  document.getElementById('side-toggle').setAttribute('aria-expanded', String(open));
+}
+const titleOf = (p) => (p.project && p.project.title) || p.name;
+/** The mark that matters when switching: running, waiting for the person, stopped, done. */
+function sideMark(p) {
+  const r = p.runs[0];
+  if (p.define === 'running') return ['●', 's-running', '案件定義の草案を作成中'];
+  if (p.define === 'ready') return ['?', 's-waiting', '草案の承認待ち'];
+  if (!r) return ['○', 's-new', '実行なし'];
+  if (r.status === 'running') return ['●', 's-running', `実行中${r.activeRole ? '・' + roleName(r.activeRole) : ''}`];
+  if (r.status === 'waiting') return ['?', 's-waiting', '質問の答え待ち'];
+  if (r.status === 'done') return ['✓', 's-done', '完了'];
+  if (r.status.startsWith('aborted:')) { const why = r.status.slice(8); return ['!', why === 'safety' ? 's-safety' : 's-aborted', REASON[why] || '打ち切り']; }
+  return ['○', 's-stopped', STATUS[r.status] || r.status];
+}
+async function renderSide() {
+  const side = document.getElementById('side');
+  let list;
+  try { list = (await api('GET', '/api/projects')).projects; } catch { return; }
+  const m = location.hash.match(/^#\/(?:p|r)\/([^/]+)/);
+  const current = m ? decodeURIComponent(m[1]) : null;
+  list.sort((a, b) => titleOf(a).localeCompare(titleOf(b), 'ja'));
+  side.replaceChildren(
+    h('div', { class: 'side-head' }, h('span', {}, 'プロジェクト'), h('a', { href: '#/new', title: '新しいプロジェクト' }, '＋ 新規')),
+    h('nav', { class: 'side-list' }, list.length ? list.map((p) => {
+      const [mark, cls, text] = sideMark(p);
+      return h('a', { href: `#/p/${enc(p.name)}`, class: p.name === current ? 'cur' : null, title: p.workdir },
+        h('span', { class: `mark ${cls}` }, mark), h('span', { class: 'side-name' }, titleOf(p), h('span', { class: 'side-sub' }, text)));
+    }) : h('p', { class: 'small muted' }, 'まだありません')),
+    h('div', { class: 'side-foot' }, h('a', { href: '#/' }, 'すべてのプロジェクト'), h('a', { href: '#/import' }, 'フォルダを取り込む'), h('a', { href: '#/vms' }, 'VM')));
+}
+function initSide() {
+  const saved = localStorage.getItem(SIDE_KEY);
+  setSide(narrow() ? false : saved ? saved === 'open' : true, false);
+  document.getElementById('side-toggle').addEventListener('click', () => setSide(document.body.classList.contains('side-closed'), !narrow()));
+  document.getElementById('side').addEventListener('click', (e) => { if (narrow() && e.target.closest('a')) setSide(false, false); });
+  setInterval(renderSide, 10000);
+}
+
+// ---- the project's name (the folder name stays; only the name shown changes) ----
+
+const titleDrafts = {};
+function titleBox(name, p) {
+  const shown = titleOf(p);
+  const box = h('div', { class: 'row title-box' });
+  if (!p.managed) { box.append(h('h1', {}, name)); return box; }
+  const edit = () => { titleDrafts[name] = shown; render(); };
+  if (titleDrafts[name] === undefined) {
+    box.append(h('h1', {}, shown), shown !== name ? h('span', { class: 'small muted' }, `（${name}）`) : null, h('button', { class: 'quiet', onclick: edit }, '名前を変える'));
+    return box;
+  }
+  const input = h('input', { type: 'text', maxlength: '60', value: titleDrafts[name] });
+  input.addEventListener('input', () => { titleDrafts[name] = input.value; });
+  const msg = h('span', { class: 'small' });
+  const save = async () => {
+    try { await api('POST', '/api/project-title', { project: name, title: input.value }); delete titleDrafts[name]; render(); renderSide(); }
+    catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+  };
+  const cancel = () => { delete titleDrafts[name]; render(); };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel(); });
+  box.append(input, h('button', { class: 'primary', onclick: save }, '保存'), h('button', { onclick: cancel }, 'やめる'), msg,
+    h('div', { class: 'small muted' }, `画面に出す名前だけが変わります。フォルダ、記録、実行の番号は「${name}」のままです。`));
+  setTimeout(() => { if (document.activeElement === document.body) input.focus(); }, 0);
+  return box;
 }

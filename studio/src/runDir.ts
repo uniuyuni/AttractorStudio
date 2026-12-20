@@ -13,6 +13,14 @@ export function defaultRunsRoot(workdir: string): string {
   return path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-runs`);
 }
 
+/**
+ * Where the throwaway copies for roles go: beside the records folder (so a work folder chosen anywhere gets no
+ * sibling folders of ours next to it). For a records folder with another name, beside the work folder as before.
+ */
+export function snapshotsRootOf(runsRoot: string, workdir: string): string {
+  return runsRoot.endsWith('-studio-runs') ? runsRoot.slice(0, -'-studio-runs'.length) + '-studio-snapshots' : path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`);
+}
+
 export function newRunId(now = new Date()): string {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
   return `${stamp}-${randomBytes(2).toString('hex')}`;

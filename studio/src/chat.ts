@@ -8,6 +8,7 @@
  * Run starts and endings are shown in the same timeline (read from the runs, not written here). A message written
  * while a run is going can also go to that run as a note: the loop puts it into the next role's specification.
  */
+import { snapshotsRootOf } from './runDir.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadCatalog } from './catalog.ts';
@@ -154,7 +155,7 @@ export async function answerChat(o: ConciergeOptions): Promise<ChatEntry> {
   const chat = timeline(o.runsRoot);
   const stamp = now().replace(/[^0-9]/g, '').slice(0, 14);
   // An empty folder beside the project's snapshots: the concierge reads nothing but its prompt.
-  const scratch = path.join(path.dirname(p.workdir), `${p.name}-studio-snapshots`, `chat-${stamp}`);
+  const scratch = path.join(snapshotsRootOf(p.runsRoot, p.workdir), `chat-${stamp}`);
   fs.rmSync(scratch, { recursive: true, force: true });
   fs.mkdirSync(scratch, { recursive: true });
   fs.mkdirSync(chatDir(o.runsRoot), { recursive: true });

@@ -14,7 +14,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  checkOptions, createBlank, createProject, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
+  checkOptions, createBlank, createProject, setTitle, inputsDir, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
   readState, resumeArgs, runBrief, runFiles, tail, type GuiRun, type NewProject,
 } from './projects.ts';
 import { loadRoles } from './roles.ts';
@@ -33,7 +33,7 @@ import { explainRun, PROBE_JA } from './explain.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
 import { playbook } from './catalog.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
-import { approveDefinition, approveHistory, defineDir, defineDraft } from './drafts.ts';
+import { approveDefinition, approveHistory, defineDir, defineDraft, givenDir } from './drafts.ts';
 import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, sourceOf } from './transcripts.ts';
 import { describeSource, importFolder } from './importFolder.ts';
 import { deleteLeftover, listVms, prepareCommand, RECIPES, vmLogFile } from './vmAdmin.ts';
@@ -159,7 +159,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const scriptSpawner = o.scriptSpawner ?? realScriptSpawner;
 
   const api: Record<string, (q: URLSearchParams, body: any) => unknown | Promise<unknown>> = {
-    'GET /api/projects': () => ({ root, projects: listProjects(root) }),
+    // Each project with what the sidebar marks: its newest run, and the definition draft being written or waiting for approval.
+    'GET /api/projects': () => ({
+      root,
+      projects: listProjects(root).map((p) => ({ ...p, define: alive(defineGui(p.runsRoot)) ? 'running' : fs.existsSync(path.join(defineDraft(p.runsRoot), 'spec.md')) ? 'ready' : null })),
+    }),
     'GET /api/defaults': () => {
       const roles = loadRoles();
       return { root, options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: { build: roles.build.model, coder: roles.coder?.model ?? null, audit: roles.audit.model } };
@@ -333,12 +337,34 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       try { return await describeSource(q.get('source') ?? '', root); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
     'POST /api/import': async (_q, b) => {
-      try { return await importFolder(root, { name: b?.name, source: b?.source, request: typeof b?.request === 'string' ? b.request : undefined, options: b?.options ?? {} }); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      try { return await importFolder(root, { name: b?.name, source: b?.source, request: typeof b?.request === 'string' ? b.request : undefined, options: b?.options ?? {}, folder: typeof b?.folder === 'string' && b.folder.trim() ? b.folder.trim() : undefined, title: typeof b?.title === 'string' ? b.title : undefined }); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
-    'POST /api/projects-blank': (_q, b) => {
+    // One form for a new project: a name, an optional display name and work folder, and a wish, a specification, or both.
+    // Specification and criteria -> a project that can be built now; a wish as well -> the interviewer refines them.
+    // A wish alone, or a specification without criteria and a wish -> the interviewer drafts from what was given.
+    'POST /api/projects-new': (_q, b) => {
+      const wish = typeof b?.wish === 'string' ? b.wish.trim() : '';
+      const spec = typeof b?.spec === 'string' ? b.spec.trim() : '';
+      const critText = typeof b?.criteria === 'string' ? b.criteria.trim() : '';
+      const folder = typeof b?.folder === 'string' && b.folder.trim() ? b.folder.trim() : undefined;
+      const title = typeof b?.title === 'string' ? b.title : undefined;
+      if (!wish && !spec) throw new HttpError(400, '要望か仕様のどちらかを書いてください');
+      if (spec && !critText && !wish) throw new HttpError(400, '合格基準が無いときは要望も書いてください（聞き取り役が基準を作ります）');
+      let criteria: unknown;
+      if (critText) try { criteria = JSON.parse(critText); } catch { throw new HttpError(400, '合格基準が JSON として読めません'); }
       let p;
-      try { p = createBlank(root, b?.name, b?.options ?? {}); } catch (e) { throw new HttpError(400, (e as Error).message); }
-      return { project: p };
+      try {
+        if (spec && critText) p = createProject(root, { name: b?.name, title, folder, spec, criteria, rules: b?.rules, options: b?.options ?? {} });
+        else {
+          p = createBlank(root, b?.name, b?.options ?? {}, folder, title);
+          if (spec) { fs.mkdirSync(givenDir(p.runsRoot), { recursive: true }); fs.writeFileSync(path.join(givenDir(p.runsRoot), 'spec.md'), spec + '\n'); }
+          if (typeof b?.rules === 'string' && b.rules.trim()) fs.writeFileSync(path.join(inputsDir(p.runsRoot), 'rules.md'), b.rules.trim() + '\n');
+        }
+      } catch (e) { throw new HttpError(400, (e as Error).message); }
+      return { project: p, define: !!wish };
+    },
+    'POST /api/project-title': (_q, b) => {
+      try { return setTitle(runsRootOf(b?.project), b?.title); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, (e as Error).message); }
     },
     'GET /api/define': (q) => {
       const runsRoot = runsRootOf(q.get('project'));

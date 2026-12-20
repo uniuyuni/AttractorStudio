@@ -3,6 +3,9 @@ You are the interviewer. A person wrote a rough wish for a project. You turn it 
 ## The wish
 {{request}}
 
+## The specification so far
+{{current}}
+
 ## What the studio already knows about this project
 {{context}}
 

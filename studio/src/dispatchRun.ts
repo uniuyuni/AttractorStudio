@@ -2,6 +2,7 @@
  * Running the dispatcher for a GUI project: gather what it needs, run it confined in an empty scratch folder, check
  * its team.json and store the proposal at <runs root>/project/team.json for the GUI. Nothing is started here.
  */
+import { snapshotsRootOf } from './runDir.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadCatalog } from './catalog.ts';
@@ -57,7 +58,7 @@ export async function dispatchTeam(o: DispatchOptions): Promise<{ ok: boolean; f
 
   // An empty folder beside the project's snapshots: the dispatcher reads nothing of the project but this prompt.
   const stamp = now().replace(/[^0-9]/g, '').slice(0, 14);
-  const scratch = path.join(path.dirname(p.workdir), `${p.name}-studio-snapshots`, `dispatch-${stamp}`);
+  const scratch = path.join(snapshotsRootOf(p.runsRoot, p.workdir), `dispatch-${stamp}`);
   fs.rmSync(scratch, { recursive: true, force: true });
   fs.mkdirSync(scratch, { recursive: true });
   const records = path.join(o.runsRoot, 'dispatch');
