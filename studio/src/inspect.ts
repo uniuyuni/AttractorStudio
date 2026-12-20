@@ -18,6 +18,8 @@ export interface Finding {
   severity: Severity; where: string; what: string; evidence: string; confidence: string;
   /** The `説明` field: two or three plain Japanese sentences for the person who decides whether to fix it. */
   plain: string;
+  /** What the obvious fix makes happen more often or at once, and at what size that could hurt (older reports: absent). */
+  cost?: string;
 }
 export type VerdictKind = 'confirmed' | 'not-reproduced' | 'not-a-problem';
 export interface Verdict { id: string; verdict: VerdictKind; severity?: Severity; note: string }
@@ -55,17 +57,17 @@ export function parseFindings(report: string): Finding[] {
     if (!head) continue;
     const field = (name: string) => {
       const label = (n: string) => `^\\s*[-*]\\s*\\**(?:${n})(?::\\**|\\**\\s*:)`;
-      const f = new RegExp(`${label(name)}\\s*([\\s\\S]*?)(?=${label('Severity|Where|What happens|Evidence|Confidence|説明')}|(?![\\s\\S]))`, 'im').exec(p);
+      const f = new RegExp(`${label(name)}\\s*([\\s\\S]*?)(?=${label('Severity|Where|What happens|Evidence|Confidence|Cost of fixing|説明')}|(?![\\s\\S]))`, 'im').exec(p);
       return f ? f[1]!.trim() : '';
     };
-    out.push({ id: head[1]!, title: head[2]!.trim(), severity: sev(field('Severity')), where: field('Where'), what: field('What happens'), evidence: field('Evidence'), confidence: field('Confidence').toLowerCase(), plain: field('説明') });
+    out.push({ id: head[1]!, title: head[2]!.trim(), severity: sev(field('Severity')), where: field('Where'), what: field('What happens'), evidence: field('Evidence'), confidence: field('Confidence').toLowerCase(), plain: field('説明'), ...(field('Cost of fixing') ? { cost: field('Cost of fixing') } : {}) });
   }
   return out;
 }
 
 /** The findings as the verifier sees them: the claims and their evidence, not the inspector's other notes. */
 export function renderFindings(fs: Finding[]): string {
-  return fs.map((f) => `### ${f.id}. ${f.title}\n- Severity (reviewer's): ${f.severity}\n- Where: ${f.where}\n- What happens: ${f.what}\n- Evidence given: ${f.evidence}`).join('\n\n');
+  return fs.map((f) => `### ${f.id}. ${f.title}\n- Severity (reviewer's): ${f.severity}\n- Where: ${f.where}\n- What happens: ${f.what}\n- Evidence given: ${f.evidence}${f.cost ? `\n- Cost of fixing (inspector's guess): ${f.cost}` : ''}`).join('\n\n');
 }
 
 /** The verifier's JSON block. Unknown ids and bad verdicts are dropped (reported as problems). */
@@ -147,7 +149,7 @@ export function chosenFindings(findings: Finding[], answersMd: string): Finding[
 export function fixRequest(findings: Finding[], verdicts: Verdict[], answersMd: string): string {
   const chosen = chosenFindings(findings, answersMd);
   if (!chosen.length) return '';
-  return '# Fix these confirmed findings\n\nAn inspection found these problems and the person chose to fix them. Reproduce each one first, then make the smallest change that fixes it, and add a test that fails before the fix and passes after it. Do not change anything else.\n\n' +
+  return '# Fix these confirmed findings\n\nAn inspection found these problems and the person chose to fix them. Reproduce each one first, then make the smallest change that fixes it, and add a test that fails before the fix and passes after it. Before changing, work out what your fix makes happen more often or at once, and test it at a realistic size past the obvious limits, not only at the size in the example. Do not change anything else.\n\n' +
     chosen.map((f) => `${renderFindings([f])}\n- Verifier: ${verdicts.find((v) => v.id === f.id)?.note ?? ''}`).join('\n\n') + '\n';
 }
 

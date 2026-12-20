@@ -12,5 +12,8 @@ Follow the review procedure given above as the skill `ponytail-review`, exactly,
 ## Also look for re-made parts
 Besides the skill's checks, look for duplication: the same logic written in two places, or a new helper that re-does what the project (see `COMPONENTS.md` if it exists) or a library it already uses provides. Report each one under "Should fix", or under "Must fix" when the copies already behave differently. Name both places.
 
+## Also look at what the change makes grow
+For each change, ask what now happens more often or at once: processes started, calls, threads or tasks, file reads, memory, waiting on a lock or a result. Follow the call into what it calls until you know whether it blocks a shared resource (a fixed pool of threads, a queue, a connection, the main thread). If it can grow with the user's data (the number of files, folders, repositories, items) past a fixed limit (for example the CPU count, which sizes many thread pools), report it under "Must fix" when it can stop the app, and say at what size. A test at the size of an example (two items) does not show it is safe.
+
 ## Output
 Your final message is the report, in the skill's format and nothing else. Also write the same text to `{{reportFile}}` in the current directory.

@@ -16,7 +16,7 @@ An independent auditor will judge every item below from your finished files alon
 ## Completion report (your final message)
 Do not edit files after your last verification. Use these headings, in this order, so that the next role and the person find each part:
 ### Done
-What you changed (files) and why.
+What you changed (files) and why. Also what your change makes happen more often or at once (processes, calls, threads, file reads, memory, waiting), and the largest size you tried it at; `nothing grows` when so.
 ### Verified
 Each claim with the command or method you used on the FINAL code (for example "ran `npm test`: 24 passed"). Claim only what you checked.
 ### Self-check

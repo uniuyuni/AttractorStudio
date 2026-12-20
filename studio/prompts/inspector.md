@@ -23,6 +23,7 @@ The person who decides what to fix reads Japanese. Write each finding's one-line
 - What happens: <the input or situation> -> <what the code does> (expected: <what it should do>)
 - Evidence: <the commands you ran and what they printed, the steps, or the failing test's path and output>
 - Confidence: high | medium | low
+- Cost of fixing: <what the obvious fix makes happen more often or at once (processes started, calls, threads, file reads, memory, waiting), and at what size that could hurt; `none` when nothing grows>
 
 Add ### F2, ### F3 ... as needed. Write `None.` under `## Findings` when there are none.
 

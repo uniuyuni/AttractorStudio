@@ -150,7 +150,7 @@ test('inspect run: inspector and verifier work in copies, the work folder is unt
   assert.match(fs.readFileSync(plan.request, 'utf8'), /F1\. The loading spinner/);
   assert.match(fs.readFileSync(plan.spec, 'utf8'), /Fix exactly the findings in the request/);
   const crit = readCriteria(plan.criteria);
-  assert.deepEqual(crit.items.map((i) => [i.id, i.required]), [['F1', true], ['T1', true], ['S1', true]]);
+  assert.deepEqual(crit.items.map((i) => [i.id, i.required]), [['F1', true], ['T1', true], ['S1', true], ['R1', true]]);
   const p = { schema: 1 as const, name: 'work', createdAt: 't', workdir, runsRoot: path.join(root, 'work-studio-runs'), options: { ...defaultOptions(), playbook: 'inspect' as const, toolkits: ['swift'] } };
   const args = fixArgs(p, plan, 6);
   assert.deepEqual(args.slice(0, 3), ['loop', '--playbook', 'quick-fix']);
@@ -224,4 +224,20 @@ test('a fix run\'s auditor is told about the starting version in .base/', () => 
   const crit = readCriteria(path.join(import.meta.dirname, '..', 'trials', 'inspect', 'criteria.json'));
   assert.match(auditorPrompt({ spec: 'S', criteria: crit, round: 1, prevAudit: null, hasBase: true }), /`\.base\/`/);
   assert.doesNotMatch(auditorPrompt({ spec: 'S', criteria: crit, round: 1, prevAudit: null }), /\.base\//);
+});
+
+test('a fix is asked what it makes grow: the inspector guesses the cost, the fix run checks it at a realistic size, a review comes along', async () => {
+  const { parseFindings, renderFindings } = await import('../src/inspect.ts');
+  const { fixCriteria, FIX_SPEC } = await import('../src/fixFromInspection.ts');
+  const { fixArgs } = await import('../src/projects.ts');
+  const md = '## Findings\n### F1. バッジが最初のリポジトリにしか出ない\n- 説明: 複数のリポジトリ。\n- Severity: major\n- Where: a.swift:1\n- What happens: x -> y\n- Evidence: e\n- Confidence: high\n- Cost of fixing: one git process per repository, all at once\n\n## Suspicions\nNone.';
+  const [f] = parseFindings(md);
+  assert.equal(f!.cost, 'one git process per repository, all at once');
+  assert.equal(f!.confidence, 'high'); // the new field does not swallow the one before it
+  assert.match(renderFindings([f!]), /Cost of fixing \(inspector's guess\): one git process/);
+  const r1 = fixCriteria([f!]).items.find((i) => i.id === 'R1')!;
+  assert.ok(r1.required); assert.match(r1.how, /CPU cores/); assert.match(r1.how, /start the app in the VM/);
+  assert.match(FIX_SPEC, /never only at the size in the finding's example/);
+  const p = { name: 'x', workdir: '/w', runsRoot: '/r', options: { coderModel: '', auditModel: '', allowRead: [], requireCmds: [], toolkits: [], vm: '', vmNote: '' } } as any;
+  assert.ok(fixArgs(p, { runId: 'x-1-fix', request: 'q', spec: 's', criteria: 'c' }, 5).includes('--code-review'));
 });

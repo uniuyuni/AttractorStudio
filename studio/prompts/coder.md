@@ -11,7 +11,7 @@ The work above is done by two people this round. A LEAD made the design decision
 - Run the tests yourself before you finish, and report the real result.
 - Your final message is a report. Under "Done", also name the existing parts you reused, each new part with why nothing existing fitted, and every deviation from the work order. Use these headings, in this order, so that the next role and the person find each part:
   ### Done
-  What you changed (files) and why.
+  What you changed (files) and why. Also what your change makes happen more often or at once (processes, calls, threads, file reads, memory, waiting), and the largest size you tried it at; `nothing grows` when so.
   ### Verified
   Each claim with the command or method you used on the FINAL code (for example "ran `npm test`: 24 passed"). Claim only what you checked.
   ### Self-check

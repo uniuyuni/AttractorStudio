@@ -319,7 +319,8 @@ function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
 export function fixArgs(p: Project, plan: { runId: string; request: string; spec: string; criteria: string }, maxCostUsd: number): string[] {
   const o = p.options;
   const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, '--auth', 'apiKey',
-    '--request', plan.request, '--spec', plan.spec, '--criteria', plan.criteria, '--max-cost', String(maxCostUsd), '--compare-base'];
+    '--request', plan.request, '--spec', plan.spec, '--criteria', plan.criteria, '--max-cost', String(maxCostUsd), '--compare-base',
+    '--code-review']; // a fix to existing code always gets an independent review (what the change makes grow, among others)
   if (o.coderModel) a.push('--coder-model', o.coderModel);
   if (o.auditModel) a.push('--audit-model', o.auditModel);
   for (const d of o.allowRead) a.push('--allow-read', d);

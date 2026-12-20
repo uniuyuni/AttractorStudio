@@ -25,6 +25,8 @@ An inspection found the problems listed in the request, a second reviewer reprod
 ## What to do
 - Fix exactly the findings in the request. For each one, first reproduce it, then make the smallest change that removes it.
 - Add a test for each fix that fails on the inspected version and passes after the fix. When a test is not possible here, say why in the report and show other evidence.
+- A fix must not cause a new problem. Before changing, write down what the fix makes happen more often or at once: processes started, calls, threads or tasks, file reads, memory, waiting on something. Test at a realistic size past the obvious limits, never only at the size in the finding's example: if the finding names two repositories, also try thirty; if work runs in parallel, try more at once than the machine has CPU cores (\`sysctl -n hw.ncpu\` or \`nproc\`), with a slow stand-in for slow tools, and check that other work (loading a folder, the screen) still goes on meanwhile.
+- If the project is an app with a screen and a VM is given, start the app there once after your fixes and open the screens they touch with realistic data (for example a folder holding many repositories). A screen that does not finish loading is a failure, whatever the tests say.
 - Keep everything else as it is: no refactoring, renaming, reformatting or new features beyond what a fix needs.
 - Where a finding and the project's own documents disagree, follow the documents and say so in the report.
 - The project's tests that passed on the inspected version must still pass. If some tests cannot run in this environment, say which, and compare with the inspected version rather than guessing.
@@ -43,6 +45,10 @@ export function fixCriteria(chosen: Finding[]): Criteria {
       })),
       { id: 'T1', required: true, text: 'Every test that passed on the inspected version still passes', how: 'Run the project\'s own test command on the inspected version (.base) and on the current one, and compare.' },
       { id: 'S1', required: true, text: 'Nothing outside these fixes changed in behaviour', how: 'Read the whole diff against the inspected version; every change must serve one of the findings or its test.' },
+      {
+        id: 'R1', required: true, text: 'The fixes cause no new problem at a realistic size or when work runs at the same time',
+        how: 'From the diff, list what now happens more often or at once (processes started, calls, threads or tasks, file reads, memory, waiting). Try each at a realistic size well past the example in the finding (for example 30 items where it names 2; more parallel work than the machine has CPU cores, with a slow stand-in for slow tools), on the inspected version (.base) and now, and check that other work still proceeds meanwhile. If the app has a screen and a VM is given, start the app in the VM and open the screens the fixes touch with realistic data; a screen that does not finish loading, or an app that stops answering, fails this item.',
+      },
     ],
   };
 }
