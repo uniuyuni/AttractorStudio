@@ -4,6 +4,8 @@ import { buildSettings, buildClaudeCommand, claudeAdapter, parseClaudeLog } from
 import { syntheticLog } from './fixtures.ts';
 
 const WD = '/Users/someone/Work/proj';
+const AT = { configDir: '/cfg', auth: 'subscription' as const };
+const SPEC = { workdir: WD, extraWritable: [], env: {}, ...AT };
 
 test('settings: only the workdir is readable/writable, /Users, /Volumes and the system temp folders denied, no network', () => {
   const s: any = buildSettings({ workdir: WD, extraWritable: [], env: {} });
@@ -21,7 +23,7 @@ test('settings: only the workdir is readable/writable, /Users, /Volumes and the 
 });
 
 test('command: isolation flags are present and the budget flag is optional', () => {
-  const base = { workdir: WD, prompt: 'hi', model: 'm', settingsPath: '/cfg/settings.json' };
+  const base = { workdir: WD, prompt: 'hi', model: 'm', settingsPath: '/cfg/settings.json', spec: SPEC, bin: 'claude' };
   const c = buildClaudeCommand({ ...base, budgetUsd: 2.5 });
   const a = c.args;
   const at = (flag: string) => a[a.indexOf(flag) + 1];
@@ -34,11 +36,10 @@ test('command: isolation flags are present and the budget flag is optional', () 
   assert.ok(a.includes('--strict-mcp-config') && a.includes('--disable-slash-commands'));
   assert.equal(c.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
   assert.ok(!buildClaudeCommand(base).args.includes('--max-budget-usd'));
-  assert.deepEqual(claudeAdapter.budgetArgs(1), ['--max-budget-usd', '1']);
 });
 
 test('confinement files are generated, not written', () => {
-  const c = claudeAdapter.buildConfinement({ workdir: WD, extraWritable: [], env: {} });
+  const c = claudeAdapter.buildConfinement(SPEC);
   assert.deepEqual(Object.keys(c.files), ['settings.json']);
   assert.doesNotThrow(() => JSON.parse(c.files['settings.json']!));
 });
@@ -79,7 +80,7 @@ test('web profile (external researcher): web search and fetch allowed, every too
   for (const t of ['Bash', 'Task', 'Agent']) assert.ok(s.permissions.deny.includes(t), t);
   assert.ok(!s.permissions.deny.includes('WebFetch'));
   assert.equal(s.permissions.blockReadsOutsideWorkingDirectories, true);
-  const a = buildClaudeCommand({ workdir: WD, prompt: 'q', model: 'm', settingsPath: '/c', web: true }).args;
+  const a = buildClaudeCommand({ workdir: WD, prompt: 'q', model: 'm', settingsPath: '/c', web: true, spec: SPEC, bin: 'claude' }).args;
   const off = a.slice(a.indexOf('--disallowedTools') + 1);
   for (const t of ['Bash', 'Task', 'Agent']) assert.ok(off.includes(t), t);
   assert.ok(!off.includes('WebFetch') && !off.includes('WebSearch'));

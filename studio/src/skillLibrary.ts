@@ -1,0 +1,264 @@
+/**
+ * The person's skill library: procedures a role can be given, in the open Agent Skills form (a folder with SKILL.md).
+ *
+ *   <projects root>/skills/<name>/            the skill as it was brought in
+ *   <projects root>/skills/<name>.studio.json where it came from, its hash, and the hash the person approved
+ *
+ * A skill is text that steers an agent, so: only the person brings one in and approves it, after seeing all of it;
+ * the approval is for that exact content (any change needs a new one); and its scripts only ever run where the role
+ * runs, inside the confinement. Projects switch approved skills on, separately for the makers and for the checkers.
+ */
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Skill } from './context.ts';
+
+const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const MAX_FILES = 200;
+const MAX_BYTES = 5 * 1024 * 1024;
+/** A skill of one short file goes into the role's instructions as it is; a larger one is read when needed. */
+const INLINE_CHARS = 8000;
+const TEXT = /\.(md|txt|json|ya?ml|toml|py|js|mjs|ts|sh|rb|swift|css|html|csv|xml)$|^[^.]+$/i;
+
+export interface SkillMeta { source: string; importedAt: string; hash: string; approvedHash?: string; approvedAt?: string }
+export interface SkillInfo { name: string; description: string; files: { path: string; bytes: number }[]; meta: SkillMeta; approved: boolean; /** Approved once, changed since. */ changed: boolean; warnings: string[]; inline: boolean }
+
+export const libraryDir = (root: string) => path.join(root, 'skills');
+const dirOf = (root: string, name: string) => path.join(libraryDir(root), checkName(name));
+const metaFile = (root: string, name: string) => path.join(libraryDir(root), `${checkName(name)}.studio.json`);
+function checkName(name: unknown): string {
+  if (typeof name !== 'string' || name.length > 64 || !NAME.test(name)) throw new Error('スキルの名前は小文字の英数字とハイフンで、64文字までです');
+  return name;
+}
+
+/** name and description from SKILL.md's front matter (plain, quoted, or folded over several lines). */
+export function skillHead(text: string): { name: string; description: string } {
+  const head = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+  const field = (k: string) => {
+    const m = new RegExp(`^${k}:[ \\t]*(.*(?:\\r?\\n[ \\t]+.*)*)`, 'm').exec(head);
+    return (m?.[1] ?? '').replace(/^[>|][+-]?\s*/, '').replace(/\s*\r?\n\s*/g, ' ').trim().replace(/^(['"])([\s\S]*)\1$/, '$2');
+  };
+  return { name: field('name'), description: field('description') };
+}
+
+/** Every file of a skill folder. Links are refused: they could point at anything. */
+function treeOf(dir: string): { path: string; data: Buffer }[] {
+  const out: { path: string; data: Buffer }[] = [];
+  let bytes = 0;
+  const walk = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (['.git', '.DS_Store', 'node_modules', '__pycache__'].includes(e.name)) continue;
+      const f = path.join(d, e.name);
+      if (e.isSymbolicLink()) throw new Error(`リンクを含むスキルは取り込めません: ${path.relative(dir, f)}`);
+      if (e.isDirectory()) { walk(f); continue; }
+      if (!e.isFile()) continue;
+      const data = fs.readFileSync(f);
+      bytes += data.length;
+      out.push({ path: path.relative(dir, f), data });
+      if (out.length > MAX_FILES || bytes > MAX_BYTES) throw new Error('スキルが大きすぎます（200ファイル、5MB まで）');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+function hashOf(tree: { path: string; data: Buffer }[]): string {
+  const h = createHash('sha256');
+  for (const f of tree) h.update(`${f.path}\0${f.data.length}\0`).update(f.data);
+  return h.digest('hex');
+}
+
+/** Things worth a look before approving. A hint for the reader, not a verdict. */
+export function skillWarnings(tree: { path: string; data: Buffer }[]): string[] {
+  const w: string[] = [];
+  const scripts = tree.filter((f) => /\.(sh|py|js|mjs|ts|rb|swift|command)$/i.test(f.path)).map((f) => f.path);
+  if (scripts.length) w.push(`実行できるファイルがあります: ${scripts.slice(0, 5).join('、')}${scripts.length > 5 ? ` ほか${scripts.length - 5}件` : ''}（動くのは閉じ込めの中だけです）`);
+  const binary = tree.filter((f) => f.data.subarray(0, 8000).includes(0)).map((f) => f.path);
+  if (binary.length) w.push(`文字でないファイルがあります: ${binary.slice(0, 5).join('、')}`);
+  const text = tree.filter((f) => !binary.includes(f.path)).map((f) => f.data.toString('utf8')).join('\n');
+  // Zero-width and direction-changing characters can hide text from a person while a model still reads it.
+  if (/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]|[\u{E0000}-\u{E007F}]/u.test(text)) w.push('目に見えない文字が含まれています。人に見えない指示が隠れていることがあります');
+  if (/<!--[\s\S]*?-->/.test(text)) w.push('表示されないコメントがあります（下の全文には出ています）');
+  if (/\b(curl|wget|nc|ssh|scp)\b|https?:\/\/(?!github\.com|docs\.)/i.test(text)) w.push('外部への通信やアドレスが書かれています（役は許可した先以外に出られません）');
+  if (/\bsudo\b|~\/\.ssh|keychain|api[_ -]?key|password/i.test(text)) w.push('権限や秘密に関わる言葉があります');
+  if (/ignore (all |any |the )?(previous|above|other) |disregard .{0,30}(rules|instructions)|do not (tell|mention|inform) the (user|person)/i.test(text)) w.push('ほかの指示を無視させる、または人に隠すよう求める文があります');
+  return w;
+}
+
+function readMeta(root: string, name: string): SkillMeta | null {
+  try { return JSON.parse(fs.readFileSync(metaFile(root, name), 'utf8')) as SkillMeta; } catch { return null; }
+}
+
+/** Copies a skill into the library, unapproved. Bringing in the same name again replaces it (an update). */
+function store(root: string, tree: { path: string; data: Buffer }[], source: string, now: string): SkillInfo {
+  const md = tree.find((f) => f.path === 'SKILL.md');
+  if (!md) throw new Error('SKILL.md がありません');
+  const { name, description } = skillHead(md.data.toString('utf8'));
+  checkName(name);
+  if (!description || description.length > 1024) throw new Error('SKILL.md に説明（description、1024文字まで）が必要です');
+  const old = readMeta(root, name);
+  const dir = dirOf(root, name);
+  const fresh = `${dir}.new`;
+  fs.rmSync(fresh, { recursive: true, force: true });
+  for (const f of tree) {
+    fs.mkdirSync(path.dirname(path.join(fresh, f.path)), { recursive: true });
+    fs.writeFileSync(path.join(fresh, f.path), f.data);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.renameSync(fresh, dir);
+  const meta: SkillMeta = { source, importedAt: now, hash: hashOf(tree), ...(old?.approvedHash ? { approvedHash: old.approvedHash, approvedAt: old.approvedAt } : {}) };
+  fs.writeFileSync(metaFile(root, name), JSON.stringify(meta, null, 2) + '\n');
+  return skillInfo(root, name)!;
+}
+
+/** From a folder with SKILL.md, or one Markdown file in the same form. */
+export function importSkill(root: string, from: string, source = from, now = new Date().toISOString()): SkillInfo {
+  if (!path.isAbsolute(from)) throw new Error('フォルダは / から始まる場所で指定してください');
+  const real = fs.realpathSync(from);
+  if (fs.statSync(real).isFile()) return store(root, [{ path: 'SKILL.md', data: fs.readFileSync(real) }], source, now);
+  if (!fs.existsSync(path.join(real, 'SKILL.md'))) throw new Error('このフォルダに SKILL.md がありません');
+  return store(root, treeOf(real), source, now);
+}
+
+/** A skill the person writes in the GUI. */
+export function writeSkill(root: string, text: string, now = new Date().toISOString()): SkillInfo {
+  return store(root, [{ path: 'SKILL.md', data: Buffer.from(text.trim() + '\n') }], '画面で作成', now);
+}
+
+export function skillInfo(root: string, name: string): SkillInfo | null {
+  const meta = readMeta(root, name);
+  const dir = dirOf(root, name);
+  if (!meta || !fs.existsSync(path.join(dir, 'SKILL.md'))) return null;
+  const tree = treeOf(dir);
+  const hash = hashOf(tree); // as it is now: a file changed by hand also needs a new approval
+  const md = tree.find((f) => f.path === 'SKILL.md')!.data.toString('utf8');
+  return {
+    name, description: skillHead(md).description, files: tree.map((f) => ({ path: f.path, bytes: f.data.length })), meta: { ...meta, hash },
+    approved: meta.approvedHash === hash, changed: !!meta.approvedHash && meta.approvedHash !== hash, warnings: skillWarnings(tree), inline: tree.length === 1 && md.length <= INLINE_CHARS,
+  };
+}
+
+export function listSkills(root: string): SkillInfo[] {
+  const dir = libraryDir(root);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.studio.json')).map((f) => f.slice(0, -'.studio.json'.length)).filter((n) => NAME.test(n)).sort()
+    .map((n) => skillInfo(root, n)).filter((s): s is SkillInfo => !!s);
+}
+
+/** One file of a skill, for reading it before approving. */
+export function skillFile(root: string, name: string, file: string): string {
+  const f = treeOf(dirOf(root, name)).find((x) => x.path === file);
+  if (!f) throw new Error('そのファイルはありません');
+  if (!TEXT.test(path.basename(file)) || f.data.subarray(0, 8000).includes(0)) return '（文字のファイルではありません）';
+  // Shown to the person: characters that cannot be seen are made visible.
+  return f.data.toString('utf8').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]/g, (c) => `⟦U+${c.charCodeAt(0).toString(16).toUpperCase()}⟧`).slice(0, 200_000);
+}
+
+/** The person approves exactly what they were shown. */
+export function approveSkill(root: string, name: string, hash: string, now = new Date().toISOString()): SkillInfo {
+  const s = skillInfo(root, name);
+  if (!s) throw new Error('そのスキルはありません');
+  if (s.meta.hash !== hash) throw new Error('表示した後に中身が変わりました。もう一度確かめてください');
+  fs.writeFileSync(metaFile(root, name), JSON.stringify({ ...s.meta, approvedHash: hash, approvedAt: now }, null, 2) + '\n');
+  return skillInfo(root, name)!;
+}
+
+export function removeSkill(root: string, name: string): void {
+  if (!readMeta(root, name)) throw new Error('そのスキルはありません');
+  fs.rmSync(dirOf(root, name), { recursive: true, force: true });
+  fs.rmSync(metaFile(root, name), { force: true });
+}
+
+// ---- where skills come from ----
+
+export interface FoundSkill { name: string; description: string; from: string; place: string; state: 'new' | 'same' | 'differs' | 'unusable'; problem?: string }
+
+function found(root: string, dir: string, place: string): FoundSkill {
+  try {
+    const tree = treeOf(fs.realpathSync(dir));
+    const { name, description } = skillHead(tree.find((f) => f.path === 'SKILL.md')!.data.toString('utf8'));
+    checkName(name);
+    if (!description) throw new Error('説明（description）がありません');
+    const have = skillInfo(root, name);
+    return { name, description, from: dir, place, state: !have ? 'new' : have.meta.hash === hashOf(tree) ? 'same' : 'differs' };
+  } catch (e) {
+    return { name: path.basename(dir), description: '', from: dir, place, state: 'unusable', problem: (e as Error).message };
+  }
+}
+
+/** The skills the person already uses with Claude Code and Codex. Read only; nothing is brought in without a pick. */
+export function localSkills(root: string, home = os.homedir()): FoundSkill[] {
+  const out: FoundSkill[] = [];
+  for (const place of ['.claude/skills', '.agents/skills', '.codex/skills']) {
+    const base = path.join(home, place);
+    if (!fs.existsSync(base)) continue;
+    for (const n of fs.readdirSync(base).sort()) if (!n.startsWith('.') && fs.existsSync(path.join(base, n, 'SKILL.md'))) out.push(found(root, path.join(base, n), `~/${place}`));
+  }
+  return out;
+}
+
+const fetchDir = (root: string) => path.join(root, '.skill-fetch');
+
+/** `https://github.com/OWNER/REPO` or a folder in it (`/tree/BRANCH/PATH`). */
+export function parseGitHub(url: string): { repo: string; branch: string | null; sub: string } {
+  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/tree\/([\w.-]+)((?:\/[\w. -]+)*))?\/?$/.exec(url.trim());
+  if (!m || m[4]?.split('/').includes('..')) throw new Error('GitHub のリポジトリかその中のフォルダのアドレスを入れてください（https://github.com/…）');
+  return { repo: `https://github.com/${m[1]}/${m[2]}.git`, branch: m[3] ?? null, sub: (m[4] ?? '').replace(/^\//, '') };
+}
+
+/** Fetches a public repository (its newest version only) and lists the skills in it. Nothing of it is run. */
+export async function fetchSkills(root: string, url: string, clone = cloneShallow): Promise<FoundSkill[]> {
+  const g = parseGitHub(url);
+  const dir = fetchDir(root);
+  fs.rmSync(dir, { recursive: true, force: true });
+  await clone(g.repo, g.branch, dir);
+  const base = path.join(dir, g.sub);
+  if (!fs.existsSync(base)) throw new Error('そのフォルダはリポジトリにありません');
+  const out: FoundSkill[] = [];
+  const walk = (d: string, depth: number) => {
+    if (out.length >= 100 || depth > 6) return;
+    if (fs.existsSync(path.join(d, 'SKILL.md'))) { out.push(found(root, d, url.trim())); return; }
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory() && !['.git', 'node_modules'].includes(e.name)) walk(path.join(d, e.name), depth + 1);
+  };
+  walk(base, 0);
+  if (!out.length) throw new Error('SKILL.md のあるフォルダが見つかりませんでした');
+  return out;
+}
+
+const cloneShallow = (repo: string, branch: string | null, dir: string) => new Promise<void>((resolve, reject) => {
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_LFS_SKIP_SMUDGE: '1', ...(process.env.HTTPS_PROXY ? { HTTPS_PROXY: process.env.HTTPS_PROXY } : {}) };
+  execFile('git', ['-c', 'core.hooksPath=/dev/null', 'clone', '--quiet', '--depth', '1', '--no-tags', ...(branch ? ['--branch', branch] : []), '--', repo, dir], { env, timeout: 90_000 },
+    (e) => (e ? reject(new Error('取得できませんでした。アドレスと、公開されているリポジトリかを確かめてください')) : resolve()));
+});
+
+/** Bring in one of the skills a search listed; only from the places a search can list. */
+export function importFound(root: string, from: string, source: string, home = os.homedir()): SkillInfo {
+  const real = path.resolve(from);
+  const places = [fetchDir(root), ...['.claude/skills', '.agents/skills', '.codex/skills'].map((p) => path.join(home, p))];
+  if (!places.some((p) => real === p || real.startsWith(p + path.sep))) throw new Error('一覧にあるスキルを選んでください');
+  const inFetch = real === fetchDir(root) || real.startsWith(fetchDir(root) + path.sep);
+  return importSkill(root, real, inFetch ? source : real);
+}
+
+// ---- giving skills to a run ----
+
+/**
+ * The skills a run gets. Each is checked again: approved, and unchanged since. Larger ones are copied into the run's
+ * records, a read-only folder for the roles, so a later change to the library does not reach a run already going.
+ */
+export function skillsForRun(root: string, names: string[], runDir: string): { skills: Skill[]; readable: string | null; skipped: string[] } {
+  const skills: Skill[] = []; const skipped: string[] = [];
+  let readable: string | null = null;
+  for (const name of names) {
+    const s = skillInfo(root, name);
+    if (!s?.approved) { skipped.push(name); continue; }
+    if (s.inline) { skills.push({ name, text: fs.readFileSync(path.join(dirOf(root, name), 'SKILL.md'), 'utf8').replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim() }); continue; }
+    readable = path.join(runDir, 'skills');
+    const to = path.join(readable, name);
+    if (!fs.existsSync(to)) fs.cpSync(dirOf(root, name), to, { recursive: true });
+    skills.push({ name, text: `${s.description}\n\nWhen this fits your work, read \`${to}/SKILL.md\` first and follow it. The files it names are beside it (read-only).` });
+  }
+  return { skills, readable, skipped };
+}

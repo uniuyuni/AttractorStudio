@@ -13,6 +13,8 @@ export interface ProcessSpec {
   killGraceMs?: number;
   stdoutPath: string;
   stderrPath: string;
+  /** A line of the studio's own, written to stdoutPath before the CLI starts. */
+  header?: string;
 }
 
 export interface ProcessResult {
@@ -39,6 +41,7 @@ export const runProcess: Executor = (spec) =>
     fs.mkdirSync(path.dirname(spec.stdoutPath), { recursive: true });
     const out = fs.openSync(spec.stdoutPath, 'w');
     const err = fs.openSync(spec.stderrPath, 'w');
+    if (spec.header) fs.writeSync(out, spec.header + '\n');
     const startedAt = new Date().toISOString();
     // detached = the child leads its own process group, so a timeout can stop grandchildren too.
     const child = spawn(spec.bin, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['ignore', out, err], detached: true });

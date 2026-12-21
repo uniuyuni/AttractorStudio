@@ -9,6 +9,7 @@ import { checkAnswerKey, type AnswerKey } from './inspect.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { rolesArgs } from './roles.ts';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
 import { defaultRunsRoot } from './runDir.ts';
@@ -41,6 +42,8 @@ export interface ProjectOptions {
   vmNote: string;
   /** The project's own test command (e.g. `swift test --no-parallel`): run once on the starting version in the VM. */
   testCmd?: string;
+  /** Approved skills of the person's library (skillLibrary.ts) for the makers and for the auditor. */
+  skills?: { build: string[]; audit: string[] };
 }
 
 export interface Project {
@@ -58,6 +61,7 @@ export interface NewProject { name: string; spec: string; criteria: unknown; rul
 
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RUNS_SUFFIX = '-studio-runs';
+const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MODEL_RE = /^[A-Za-z0-9._:-]*$/;
 const CMD_RE = /^[A-Za-z0-9._+-]+$/;
 
@@ -69,7 +73,7 @@ export function defaultOptions(): ProjectOptions {
 }
 
 const SYSTEM_TOPS = ['System', 'Library', 'Applications', 'usr', 'bin', 'sbin', 'etc', 'private', 'var', 'opt', 'cores', 'dev', 'tmp'];
-const HOME_KEEP = ['Library', '.claude', '.codex', '.ssh', '.config', '.studio-vm'];
+const HOME_KEEP = ['Library', '.claude', '.codex', '.agents', '.gemini', '.attractorstudio', '.ssh', '.config', '.studio-vm'];
 
 /**
  * The work folder of a new project: <root>/<name> by default, or a folder the person chose anywhere. A folder that
@@ -137,6 +141,9 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('the VM note must be text up to 1000 characters');
   if (d.testCmd !== undefined && (typeof d.testCmd !== 'string' || d.testCmd.length > 300 || /[\n\r]/.test(d.testCmd))) errs.push('the test command must be one line up to 300 characters');
   if (d.testCmd === '') delete d.testCmd;
+  const skillList = (l: unknown) => Array.isArray(l) && l.length <= 10 && l.every((n) => typeof n === 'string' && SKILL_NAME.test(n));
+  if (d.skills !== undefined && !(skillList(d.skills?.build) && skillList(d.skills?.audit))) errs.push('skills must be lists of at most 10 skill names');
+  else if (d.skills) { if (d.skills.build.length + d.skills.audit.length) d.skills = { build: [...d.skills.build], audit: [...d.skills.audit] }; else delete d.skills; }
   if (errs.length) throw new Error(errs.join('; '));
   return d;
 }
@@ -300,10 +307,16 @@ export function nextRunId(p: Project): string {
 /** A dispatcher's team chosen for this run: it replaces the project's options for the run (not the toolchain or the VM). */
 export interface TeamChoice { team: Team; teamFile: string; requestFile: string | null }
 
+/** The project's skills, as flags for the loop. */
+export function skillArgs(p: Project): string[] {
+  const s = p.options.skills;
+  return s ? ['--skills-root', path.dirname(p.runsRoot), ...s.build.flatMap((n) => ['--skill-build', n]), ...s.audit.flatMap((n) => ['--skill-audit', n])] : [];
+}
+
 /** An inspection: the request and the answer key live in the records folder, where no role can read them. */
 function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
   const o = p.options;
-  const a = ['loop', '--playbook', 'inspect', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, '--auth', 'apiKey',
+  const a = ['loop', '--playbook', 'inspect', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
     '--request', path.join(inputsDir(p.runsRoot), 'request.md'), '--max-cost', String(maxCostUsd ?? o.maxCostUsd)];
   const key = path.join(inputsDir(p.runsRoot), 'expect.json');
   if (fs.existsSync(key)) a.push('--expect', key);
@@ -318,7 +331,7 @@ function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
 /** A quick fix of the findings an inspection run's person chose (see fixFromInspection.ts), on the same work folder. */
 export function fixArgs(p: Project, plan: { runId: string; request: string; spec: string; criteria: string }, maxCostUsd: number): string[] {
   const o = p.options;
-  const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, '--auth', 'apiKey',
+  const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
     '--request', plan.request, '--spec', plan.spec, '--criteria', plan.criteria, '--max-cost', String(maxCostUsd), '--compare-base',
     '--code-review']; // a fix to existing code always gets an independent review (what the change makes grow, among others)
   if (o.coderModel) a.push('--coder-model', o.coderModel);
@@ -338,7 +351,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   const o: ProjectOptions = t
     ? { ...p.options, buildModel: t.models.build, coderModel: t.models.coder, auditModel: t.models.audit, singleBuilder: false, specReview: t.specReview, codeReview: t.codeReview, council: t.council, maxRounds: t.maxRounds }
     : p.options;
-  const a = ['loop', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, '--auth', 'apiKey',
+  const a = ['loop', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
     '--spec', path.join(inputsDir(p.runsRoot), 'spec.md'), '--criteria', path.join(inputsDir(p.runsRoot), 'criteria.json'),
     '--max-cost', String(maxCostUsd ?? o.maxCostUsd), '--max-rounds', String(o.maxRounds)];
   const rules = path.join(inputsDir(p.runsRoot), 'rules.md');

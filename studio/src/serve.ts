@@ -17,7 +17,7 @@ import {
   checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
   readState, resumeArgs, runBrief, runFiles, tail, type GuiRun, type NewProject,
 } from './projects.ts';
-import { loadRoles } from './roles.ts';
+import { rolesArgs, rolesFor } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
 import { activityDetail, newestShot, runActivity } from './activity.ts';
@@ -25,7 +25,7 @@ import { councilViews } from './councilView.ts';
 import { recheckSafety } from './recheck.ts';
 import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
 import { answersPath } from './loop.ts';
-import { getAdapter } from './adapters/index.ts';
+import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
 import { prepareFix } from './fixFromInspection.ts';
 import { gitCheck, headOf, isClean } from './gitOps.ts';
@@ -36,6 +36,9 @@ import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from '
 import { approveDefinition, approveHistory, defineDir, defineDraft, givenDir } from './drafts.ts';
 import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, sourceOf } from './transcripts.ts';
 import { describeSource, importFolder } from './importFolder.ts';
+import { setupApi } from './setupApi.ts';
+import { listSkills } from './skillLibrary.ts';
+import type { CliStatus } from './accounts.ts';
 import { deleteLeftover, listVms, prepareCommand, RECIPES, vmLogFile } from './vmAdmin.ts';
 
 /** A non-JSON answer (a screenshot). */
@@ -60,7 +63,7 @@ export const realSpawner: Spawner = (args, logFile) => {
   return child.pid;
 };
 
-export interface ServeOptions { root: string; port: number; token?: string; spawner?: Spawner; scriptSpawner?: ScriptSpawner; host?: string }
+export interface ServeOptions { root: string; port: number; token?: string; spawner?: Spawner; scriptSpawner?: ScriptSpawner; host?: string; /** Test seam. */ cliStatus?: () => Promise<CliStatus[]> }
 
 /** Starts a script (not the studio CLI) detached, output appended to `logFile`; returns the process id. */
 export type ScriptSpawner = (cmd: string, args: string[], env: Record<string, string>, logFile: string) => number;
@@ -172,15 +175,25 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const anyRunGoing = () => listProjects(root).some((pb) => pb.runs.some((r) => r.status === 'running'));
   const scriptSpawner = o.scriptSpawner ?? realScriptSpawner;
 
+  /** A project's skills must still be approved, exactly as they are now, when a run starts. */
+  const skillGate = (p: Project) => {
+    const want = [...new Set([...(p.options.skills?.build ?? []), ...(p.options.skills?.audit ?? [])])];
+    if (!want.length) return;
+    const ok = new Set(listSkills(root).filter((s) => s.approved).map((s) => s.name));
+    const bad = want.filter((n) => !ok.has(n));
+    if (bad.length) throw new HttpError(409, `承認されていないか、承認の後に中身が変わったスキルがあります: ${bad.join('、')}（「スキル」の画面で確かめるか、プロジェクトの設定から外してください）`);
+  };
+
   const api: Record<string, (q: URLSearchParams, body: any) => unknown | Promise<unknown>> = {
+    ...setupApi({ root, alive, spawnTracked, scriptSpawner, fail: (code, m) => new HttpError(code, m), ...(o.cliStatus ? { status: o.cliStatus } : {}) }),
     // Each project with what the sidebar marks: its newest run, and the definition draft being written or waiting for approval.
     'GET /api/projects': () => ({
       root,
       projects: listProjects(root).map((p) => ({ ...p, define: alive(defineGui(p.runsRoot)) ? 'running' : fs.existsSync(path.join(defineDraft(p.runsRoot), 'spec.md')) ? 'ready' : null })),
     }),
     'GET /api/defaults': () => {
-      const roles = loadRoles();
-      return { root, options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: { build: roles.build.model, coder: roles.coder?.model ?? null, audit: roles.audit.model } };
+      const roles = rolesFor(root);
+      return { root, options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: listSkills(root).filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: { build: roles.build.model, coder: roles.coder?.model ?? null, audit: roles.audit.model } };
     },
     'GET /api/run': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
@@ -238,7 +251,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (req) fs.writeFileSync(requestFile(runsRoot), req + '\n'); else fs.rmSync(requestFile(runsRoot), { force: true });
       fs.rmSync(proposalFile(runsRoot), { force: true });
       const cap = b?.maxCostUsd === undefined ? p.options.maxCostUsd : checkOptions({ ...p.options, maxCostUsd: b.maxCostUsd }).maxCostUsd;
-      const args = ['dispatch', '--project', runsRoot, '--max-cost', String(cap), ...(req ? ['--request', requestFile(runsRoot)] : [])];
+      const args = ['dispatch', ...rolesArgs(root), '--project', runsRoot, '--max-cost', String(cap), ...(req ? ['--request', requestFile(runsRoot)] : [])];
       const dir = path.join(runsRoot, 'dispatch');
       fs.mkdirSync(dir, { recursive: true });
       const log = path.join(dir, 'console.log');
@@ -265,6 +278,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         choice = { team: prop.team, teamFile: proposalFile(runsRoot), requestFile: prop.request ? requestFile(runsRoot) : null };
       }
       gitGate(runsRoot);
+      skillGate(p);
       const id = nextRunId(p);
       return { id, ...launch(path.join(runsRoot, 'runs', id), loopArgs(p, id, cap, choice), 'start') };
     },
@@ -311,6 +325,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (head !== plan.baseCommit) throw new HttpError(409, `the work folder is no longer at the inspected version (${plan.baseCommit.slice(0, 8)}); fix it in a new inspection`);
       if (!isClean(p.workdir)) throw new HttpError(409, 'the work folder has uncommitted changes; commit or remove them first');
       gitGate(runsRoot);
+      skillGate(p);
       const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
       return { id: plan.runId, chosen: plan.chosen, ...launch(path.join(runsRoot, 'runs', plan.runId), fixArgs(p, plan, cap), 'start') };
     },
@@ -338,10 +353,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         const req = path.join(defineDir(runsRoot), 'request.md');
         fs.writeFileSync(req, `# ${n.title}\n\n${n.request}\n`);
         if (n.maxCostUsd > 5) throw new HttpError(400, 'a definition draft is capped at 5 dollars');
-        const g = spawnTracked(defineGui(runsRoot), ['define', '--project', runsRoot, '--request', req, '--max-cost', String(n.maxCostUsd)], path.join(defineDir(runsRoot), 'console.log'));
+        const g = spawnTracked(defineGui(runsRoot), ['define', ...rolesArgs(root), '--project', runsRoot, '--request', req, '--max-cost', String(n.maxCostUsd)], path.join(defineDir(runsRoot), 'console.log'));
         return { define: true, ...g };
       }
       gitGate(runsRoot);
+      skillGate(p);
       const id = nextRunId(p);
       const files = prepareNextRun(p, n, id);
       return { id, ...launch(path.join(runsRoot, 'runs', id), nextArgs(p, id, n, files), 'start') };
@@ -444,7 +460,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       }
       appendChat(runsRoot, { at, from: 'person', text, ...(toRun ? { toRun } : {}) });
       if (b?.answer === false) return { ok: true };
-      return spawnTracked(chatGui(runsRoot), ['chat', '--project', runsRoot], path.join(chatDir(runsRoot), 'console.log'));
+      return spawnTracked(chatGui(runsRoot), ['chat', ...rolesArgs(root), '--project', runsRoot], path.join(chatDir(runsRoot), 'console.log'));
     },
     // ---- earlier conversations (Claude Code, Codex) ----
     'GET /api/transcripts': (q) => {
@@ -462,7 +478,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const items = Array.isArray(b?.items) ? b.items.filter((x: any) => (x?.kind === 'claude' || x?.kind === 'codex') && typeof x.id === 'string') : [];
       let copied: string[];
       try { copied = copyTranscripts(runsRoot, source, items); } catch (e) { throw new HttpError(400, (e as Error).message); }
-      return { copied: copied.length, ...spawnTracked(historyGui(runsRoot), ['digest', '--project', runsRoot], path.join(historyDir(runsRoot), 'console.log')) };
+      return { copied: copied.length, ...spawnTracked(historyGui(runsRoot), ['digest', ...rolesArgs(root), '--project', runsRoot], path.join(historyDir(runsRoot), 'console.log')) };
     },
     'GET /api/history': (q) => {
       const runsRoot = runsRootOf(q.get('project'));
@@ -507,7 +523,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (!p) throw new HttpError(400, 'this folder was not created here');
       if (busy(runsRoot) || alive(preflightGui(runsRoot))) throw new HttpError(409, 'a run or a preflight of this project is going');
       const o = p.options;
-      const args = ['preflight', '--workdir', p.workdir, '--auth', 'apiKey', '--runs-root', path.join(runsRoot, 'preflight'), '--id', `pf-${Date.now().toString(36)}`,
+      const args = ['preflight', '--all-roles', ...rolesArgs(root), '--workdir', p.workdir, '--runs-root', path.join(runsRoot, 'preflight'), '--id', `pf-${Date.now().toString(36)}`,
         ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t])];
       return spawnTracked(preflightGui(runsRoot), args, path.join(runsRoot, 'preflight', 'console.log'), true);
     },
@@ -526,7 +542,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const s = readState(runRoot);
       if (!s) throw new HttpError(400, 'this run has no saved state');
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
-      const r = recheckSafety(openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot)), getAdapter(s.config.cli), new Date().toISOString());
+      const r = recheckSafety(openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot)), claudeAdapter, new Date().toISOString());
       return { cleared: r.cleared, message: r.message };
     },
     'POST /api/stop': (_q, b) => {
@@ -551,7 +567,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app\.js|panels\.js|style\.css)$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app\.js|panels\.js|setup\.js|style\.css)$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];

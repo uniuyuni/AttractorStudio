@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { commonLog } from './logFormat.ts';
 import type { LoopState } from './loopState.ts';
 import type { Trigger } from './council.ts';
 
@@ -32,7 +33,7 @@ export function gistOf(text: string): { gist: string | null; changed: boolean | 
 /** The final message of a finished role log (stream-json `result`), or null while it is still running. */
 function resultText(file: string): string | null {
   let out: string | null = null;
-  for (const raw of fs.readFileSync(file, 'utf8').split('\n')) {
+  for (const raw of commonLog(fs.readFileSync(file, 'utf8')).split('\n')) {
     if (!raw.includes('"result"')) continue;
     try { const e = JSON.parse(raw); if (e.type === 'result') out = typeof e.result === 'string' ? e.result : ''; } catch { /* half written */ }
   }

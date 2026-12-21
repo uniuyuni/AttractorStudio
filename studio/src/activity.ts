@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { commonLog } from './logFormat.ts';
 
 export interface ActivityItem {
   kind: 'say' | 'read' | 'write' | 'run' | 'vm' | 'search' | 'agent' | 'other' | 'error' | 'done';
@@ -131,7 +132,7 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
   const items: ActivityItem[] = [];
   const byId = new Map<string, ActivityItem>();
   const cmdById = new Map<string, string>();
-  for (const raw of text.split('\n')) {
+  for (const raw of commonLog(text).split('\n')) {
     if (!raw.trim()) continue;
     let e: any;
     try { e = JSON.parse(raw); } catch { continue; } // the last line may be half written
@@ -299,7 +300,7 @@ export function activityDetail(runRoot: string, log: string, ref: string): { too
   const f = path.join(runRoot, 'rounds', log + '.jsonl');
   if (!fs.existsSync(f)) return null;
   let tool = '', input = '', output = '', found = false;
-  for (const raw of fs.readFileSync(f, 'utf8').split('\n')) {
+  for (const raw of commonLog(fs.readFileSync(f, 'utf8')).split('\n')) {
     if (!raw.includes(ref)) continue;
     let e: any;
     try { e = JSON.parse(raw); } catch { continue; }

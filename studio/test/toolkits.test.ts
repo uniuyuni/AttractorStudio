@@ -69,7 +69,7 @@ test('settings: the three walls stay; a tool set adds its spots and hosts; secre
 test('writeConfinement: the chosen set reaches the settings file and the role environment; scratch folders exist', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-kit-'));
   const wd = path.join(root, 'w'); fs.mkdirSync(wd);
-  const conf = writeConfinement(claudeAdapter, wd, path.join(root, 'cfg'), [], false, ['android']);
+  const conf = writeConfinement(claudeAdapter, wd, path.join(root, 'cfg'), { toolkits: ['android'] });
   const s = JSON.parse(fs.readFileSync(conf.settingsPath, 'utf8'));
   assert.ok(s.sandbox.network.allowedDomains.includes('repo1.maven.org'));
   assert.equal(conf.env.GRADLE_USER_HOME, path.join(wd, '.studio-tmp', 'gradle-home'));

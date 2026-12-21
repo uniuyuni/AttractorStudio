@@ -47,7 +47,7 @@ test('every role is told about the scratch folder, and the confinement gives it 
   const { frame, ENVIRONMENT_NOTE } = await import('../src/context.ts');
   const { claudeAdapter, SCRATCH_DIR } = await import('../src/adapters/claude.ts');
   assert.ok(frame('do x', { fixed: 'F', projectRules: null, skills: [] }).includes(ENVIRONMENT_NOTE));
-  const c = claudeAdapter.buildConfinement({ workdir: '/w/d', extraWritable: [], extraReadable: [], env: {} });
+  const c = claudeAdapter.buildConfinement({ workdir: '/w/d', extraWritable: [], extraReadable: [], env: {}, configDir: '/cfg', auth: 'subscription' });
   assert.equal(c.env.TMPDIR, `/w/d/${SCRATCH_DIR}`);
   assert.equal(c.env.npm_config_offline, 'true');
 });

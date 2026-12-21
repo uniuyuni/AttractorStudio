@@ -12,6 +12,8 @@ export interface ToolCall {
   /** undefined while no result was seen (e.g. the run was killed). */
   isError?: boolean;
   resultText: string;
+  /** The CLI's log does not say how the command ended (Gemini, Antigravity): an empty answer proves nothing. */
+  exitUnknown?: boolean;
   /** True when the CLI reported an explicit permission denial for this call. */
   permissionDenied: boolean;
 }
@@ -66,6 +68,13 @@ export interface ConfinementSpec {
   web?: boolean;
   /** Hosts shell commands may reach (a tool set's package registries). Empty by default: no network. */
   domains?: string[];
+  /** Where this run's generated config files go (outside the workdir). */
+  configDir: string;
+  auth: AuthMode;
+  /** Set when the CLI's model calls go through the metering gateway. */
+  gateway?: { url: string; port: number };
+  /** Where the CLI itself (and node) is installed: read-only for it. */
+  installDirs?: string[];
 }
 
 /** Files and env that make up one confinement. Files are written outside the workdir. */
@@ -83,6 +92,10 @@ export interface LaunchRequest {
   settingsPath: string;
   /** The web profile (external researcher): web search and fetch on, no shell. */
   web?: boolean;
+  /** The confinement this run was given. */
+  spec: ConfinementSpec;
+  /** The CLI's program: a full path when it was found. */
+  bin: string;
 }
 
 export interface CommandSpec {

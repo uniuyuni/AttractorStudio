@@ -27,7 +27,7 @@ const openKeys = new Set();
 let shownHash = null;
 const show = (...nodes) => {
   const same = shownHash === location.hash; const y = window.scrollY;
-  view.replaceChildren(...nodes.filter((n) => n !== null && n !== undefined));
+  view.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined));
   for (const d of view.querySelectorAll('details[data-key]')) {
     if (openKeys.has(d.dataset.key)) d.open = true;
     d.addEventListener('toggle', () => { if (d.open) openKeys.add(d.dataset.key); else openKeys.delete(d.dataset.key); });
@@ -630,6 +630,8 @@ async function render() {
     if (parts[0] === 'new') again = await newView();
     else if (parts[0] === 'import') again = await importView();
     else if (parts[0] === 'vms') again = await vmsView();
+    else if (parts[0] === 'ai') again = await aiView();
+    else if (parts[0] === 'skills') again = await skillsView();
     else if (parts[0] === 'p' && parts[1]) again = await projectView(parts[1]);
     else if (parts[0] === 'r' && parts[1] && parts[2]) again = await runView(parts[1], parts[2]);
     else again = await projectsView();

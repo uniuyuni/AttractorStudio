@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { CliAdapter } from './adapter.ts';
+import { adapterFor } from './adapters/index.ts';
 import type { Executor } from './exec.ts';
 import type { LoopDeps } from './loop.ts';
+import { roleGuidance } from './guidance.ts';
 import { runRole } from './run.ts';
 import { VM_ROLES, VmBroker, vmNote, type VmHost } from './vm.ts';
 
@@ -12,7 +14,8 @@ import { VM_ROLES, VmBroker, vmNote, type VmHost } from './vm.ts';
 export const BASELINE_TEST_SECONDS = 3600;
 
 export interface RealDepsOptions {
-  adapter: CliAdapter;
+  /** Force one CLI for every role; absent = each role's own, from its model and billing. */
+  adapter?: CliAdapter;
   exec: Executor;
   /** Records folder root (the part before "runs/<id>"). */
   runsRoot: string;
@@ -41,7 +44,8 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
     async runRole(c) {
       const promptFile = path.join(tmpPrompts, `${c.role}.txt`);
       const useVm = !!o.vm && VM_ROLES.has(c.role);
-      fs.writeFileSync(promptFile, useVm ? `${c.prompt.trimEnd()}\n\n${vmNote(o.vm!.note)}\n` : c.prompt);
+      const notes = [roleGuidance(c.cfg.model, path.dirname(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : [])].filter(Boolean);
+      fs.writeFileSync(promptFile, `${[c.prompt.trimEnd(), ...notes].join('\n\n')}\n`);
       const broker = useVm
         ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
         : null;
@@ -49,7 +53,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       let out: Awaited<ReturnType<typeof runRole>>;
       try {
         out = await runRole({
-          adapter: o.adapter, auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, exec: o.exec, keyReader: o.keyReader,
+          adapter: o.adapter ?? adapterFor(c.cfg.model, c.cfg.auth), auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, exec: o.exec, keyReader: o.keyReader,
           role: c.role, promptFile, model: c.cfg.model, budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds, ...(c.web ? { web: true } : {}),
           ...(o.toolkits?.length && !c.web ? { toolkits: o.toolkits } : {}),
         });

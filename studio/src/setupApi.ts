@@ -1,0 +1,124 @@
+/**
+ * The GUI's settings for the whole studio (not one project): the AI CLIs and their billing, which model does what,
+ * the vendors' working notes, and the skill library. serve.ts mounts these beside the project API.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { allStatus, cliStatus, loginCommand, storeKey, type CliStatus } from './accounts.ts';
+import { PROBE_JA } from './explain.ts';
+import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
+import { CLI_IDS, cliFor, modelCatalog, VENDORS, type Vendor } from './models.ts';
+import { clisOf, loadPresets, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, saveRoles, type RolesChoice } from './roles.ts';
+import type { ScriptSpawner } from './serve.ts';
+import { approveSkill, fetchSkills, importFound, importSkill, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
+import { listProjects, tail, type GuiRun } from './projects.ts';
+
+export interface SetupContext {
+  root: string;
+  alive: (gui: string) => boolean;
+  spawnTracked: (gui: string, args: string[], log: string, fresh?: boolean) => GuiRun;
+  scriptSpawner: ScriptSpawner;
+  fail: (code: number, message: string) => Error;
+  /** Test seam: asking the real CLIs is slow and depends on the machine. */
+  status?: () => Promise<CliStatus[]>;
+}
+type Handler = (q: URLSearchParams, body: any) => unknown | Promise<unknown>;
+
+const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+export function setupApi(c: SetupContext): Record<string, Handler> {
+  const { root } = c;
+  const aiDir = (cli: string) => path.join(root, '.ai-check', cli);
+  const cliId = (v: unknown) => { const id = CLI_IDS.find((x) => x === v); if (!id) throw c.fail(400, 'その CLI は知りません'); return id; };
+  const vendorId = (v: unknown): Vendor => { const id = VENDORS.find((x) => x === v); if (!id) throw c.fail(400, 'その会社は知りません'); return id; };
+  /** A refusal the person can act on, not a server error. */
+  const told = async <T>(f: () => T | Promise<T>): Promise<T> => { try { return await f(); } catch (e) { throw c.fail(400, (e as Error).message); } };
+
+  /** The last confinement check of one CLI with one billing. */
+  const check = (cli: string, auth: string) => {
+    const gui = path.join(aiDir(cli), `${auth}.gui.json`); const log = path.join(aiDir(cli), `${auth}.log`);
+    const running = c.alive(gui);
+    const text = fs.existsSync(log) ? tail(log, 60) : null;
+    return {
+      running, log: text, ok: running || !text ? null : /^PREFLIGHT OK$/m.test(text), at: text ? fs.statSync(log).mtimeMs : null,
+      failed: (text ?? '').split('\n').filter((l) => l.startsWith('FAIL')).map((l) => { const id = l.split(/\s+/)[1] ?? ''; return { id, ja: PROBE_JA[id] ?? id }; }),
+    };
+  };
+  const loginLog = (cli: string) => path.join(aiDir(cli), 'login.log');
+  const loginGui = (cli: string) => path.join(aiDir(cli), 'login.gui.json');
+  const fetchedFile = path.join(root, '.skill-fetch.json');
+
+  return {
+    // ---- the CLIs, their billing and the roles' models ----
+    'GET /api/ai': async () => {
+      const roles = rolesFor(root);
+      const clis = (await (c.status ?? allStatus)()).map((s) => {
+        const auths = s.cli === 'agy' ? ['subscription'] : s.cli === 'gemini' ? ['apiKey'] : ['subscription', 'apiKey'];
+        let login: string | null = null;
+        // The same sign-in as a line for the terminal, in case the browser page does not open.
+        if (s.bin && s.cli !== 'gemini') try { const l = loginCommand(s.cli); login = [...Object.entries(l.env).filter(([k]) => k !== 'PATH').map(([k, v]) => `${k}=${shellWord(v)}`), shellWord(l.bin), ...l.args.map(shellWord)].join(' '); } catch { /* not installed */ }
+        return { ...s, checks: Object.fromEntries(auths.map((a) => [a, check(s.cli, a)])), login, signingIn: c.alive(loginGui(s.cli)), loginLog: fs.existsSync(loginLog(s.cli)) ? tail(loginLog(s.cli), 12) : null };
+      });
+      return {
+        clis, chosen: fs.existsSync(rolesFile(root)), preset: roles.preset ?? null, billing: roles.billing, council: roles.council ?? null,
+        models: Object.fromEntries(ROLE_KEYS.map((k) => [k, roles[k]?.model ?? ''])), needs: clisOf(roles),
+        catalog: modelCatalog(), presets: loadPresets(),
+        cliOf: Object.fromEntries(VENDORS.map((v) => { const m = modelCatalog().models.find((x) => x.vendor === v)!.id; return [v, { subscription: cliFor(m, 'subscription'), apiKey: cliFor(m, 'apiKey') }]; })),
+      };
+    },
+    'POST /api/ai-roles': (_q, b: RolesChoice) => told(() => { saveRoles(root, b); return { ok: true }; }),
+    'POST /api/ai-roles-reset': () => { fs.rmSync(rolesFile(root), { force: true }); return { ok: true }; },
+    'POST /api/ai-key': (_q, b) => told(async () => { await storeKey(cliId(b?.cli), b?.key); return { ok: true }; }),
+    'POST /api/ai-login': (_q, b) => told(() => {
+      const cli = cliId(b?.cli);
+      if (c.alive(loginGui(cli))) throw new Error('サインインの途中です。ブラウザの画面を確かめてください');
+      const l = loginCommand(cli);
+      fs.mkdirSync(aiDir(cli), { recursive: true });
+      fs.rmSync(loginLog(cli), { force: true });
+      const g: GuiRun = { pid: c.scriptSpawner(l.bin, l.args, l.env, loginLog(cli)), startedAt: new Date().toISOString(), log: loginLog(cli), action: 'start' };
+      fs.writeFileSync(loginGui(cli), JSON.stringify(g, null, 2) + '\n');
+      return { ok: true };
+    }),
+    // The same check every real start goes through, in an empty folder. A few cents, or a little of the subscription.
+    'POST /api/ai-check': async (_q, b) => {
+      const cli = cliId(b?.cli); const auth = b?.auth;
+      if (auth !== 'subscription' && auth !== 'apiKey') throw c.fail(400, '支払い方を選んでください');
+      if (!c.status && !(await cliStatus(cli)).bin) throw c.fail(409, `${cli} がこの Mac に見つかりません`);
+      const work = path.join(aiDir(cli), 'work');
+      fs.mkdirSync(work, { recursive: true });
+      return c.spawnTracked(path.join(aiDir(cli), `${auth}.gui.json`), ['preflight', '--cli', cli, '--auth', auth, '--workdir', work, '--runs-root', path.join(aiDir(cli), 'records'), '--id', `check-${Date.now().toString(36)}`], path.join(aiDir(cli), `${auth}.log`), true);
+    },
+    // ---- the vendors' working notes ----
+    'GET /api/guidance': () => ({
+      budgetUsd: REFRESH_BUDGET_USD,
+      vendors: guidanceViews(root).map((g) => {
+        const log = path.join(guidanceDir(root), `${g.vendor}.log`);
+        return { ...g, running: c.alive(path.join(guidanceDir(root), `${g.vendor}.gui.json`)), log: fs.existsSync(log) ? tail(log, 20) : null };
+      }),
+    }),
+    'POST /api/guidance-refresh': (_q, b) => {
+      const v = vendorId(b?.vendor);
+      return c.spawnTracked(path.join(guidanceDir(root), `${v}.gui.json`), ['guidance-refresh', '--vendor', v, '--root', root, ...rolesArgs(root)], path.join(guidanceDir(root), `${v}.log`), true);
+    },
+    'POST /api/guidance-decide': (_q, b) => told(() => { decideDraft(root, vendorId(b?.vendor), b?.accept === true, typeof b?.text === 'string' ? b.text : undefined); return { ok: true }; }),
+    // ---- the skill library ----
+    'GET /api/skills': () => {
+      const used: Record<string, string[]> = {};
+      for (const p of listProjects(root)) for (const n of new Set([...(p.project?.options.skills?.build ?? []), ...(p.project?.options.skills?.audit ?? [])])) (used[n] ??= []).push(p.project?.title ?? p.name);
+      return { skills: listSkills(root).map((s) => ({ ...s, usedBy: used[s.name] ?? [] })), fetched: fs.existsSync(fetchedFile) ? JSON.parse(fs.readFileSync(fetchedFile, 'utf8')) : null };
+    },
+    'GET /api/skills-local': () => ({ found: localSkills(root) }),
+    'GET /api/skill-file': (q) => told(() => ({ text: skillFile(root, q.get('name') ?? '', q.get('file') ?? '') })),
+    'POST /api/skills-fetch': (_q, b) => told(async () => {
+      const url = String(b?.url ?? '').trim();
+      const r = { url, at: new Date().toISOString(), found: await fetchSkills(root, url) };
+      fs.writeFileSync(fetchedFile, JSON.stringify(r, null, 2) + '\n');
+      return r;
+    }),
+    'POST /api/skills-import': (_q, b) => told(() => importFound(root, String(b?.from ?? ''), String(b?.source ?? ''))),
+    'POST /api/skills-import-path': (_q, b) => told(() => importSkill(root, String(b?.path ?? '').trim())),
+    'POST /api/skills-write': (_q, b) => told(() => writeSkill(root, String(b?.text ?? ''))),
+    'POST /api/skill-approve': (_q, b) => told(() => approveSkill(root, String(b?.name ?? ''), String(b?.hash ?? ''))),
+    'POST /api/skill-remove': (_q, b) => told(() => { removeSkill(root, String(b?.name ?? '')); return { ok: true }; }),
+  };
+}

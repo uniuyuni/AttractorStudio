@@ -15,7 +15,7 @@ import type { RunOutcome } from './run.ts';
 import { snapshotsRootOf } from './runDir.ts';
 import { draftFile, historyDir, historyFile } from './transcripts.ts';
 
-export type Launch = (o: { workdir: string; runsRoot: string; runId: string; role: string; promptFile: string; model: string; budgetUsd: number }) => Promise<RunOutcome>;
+export type Launch = (o: { workdir: string; runsRoot: string; runId: string; role: string; promptFile: string; model: string; budgetUsd: number; web?: boolean }) => Promise<RunOutcome>;
 export interface DraftResult { ok: boolean; problems: string[]; costUsd: number }
 
 export const DIGEST_BUDGET_USD = 1;

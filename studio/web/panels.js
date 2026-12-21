@@ -10,8 +10,8 @@ const pbName = (id) => PB_JA[id] || id;
 const nextDrafts = {};
 
 /** A button that asks once more before it does anything that costs money or cannot be undone. */
-function twoPress(label, confirmLabel, run) {
-  const b = h('button', { class: 'primary' }, label);
+function twoPress(label, confirmLabel, run, cls = 'primary') {
+  const b = h('button', { class: cls }, label);
   const msg = h('span', { class: 'small' });
   let armed = false;
   b.addEventListener('click', async () => {
@@ -139,6 +139,10 @@ async function settingsCard(name, p, running) {
   };
   f.allowRead.value = o.allowRead.join('\n'); f.vmNote.value = o.vmNote || '';
   const kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox', checked: (o.toolkits || []).includes(k.name) }), detail: k.detail }));
+  // Approved skills of the library, switched on per project; one that lost its approval stays listed so it can be taken out.
+  const on = o.skills || { build: [], audit: [] };
+  const lost = [...new Set([...on.build, ...on.audit])].filter((n) => !(def.skills || []).some((s) => s.name === n)).map((n) => ({ name: n, description: '承認されていないか、もうありません。外してください。' }));
+  const skills = [...(def.skills || []), ...lost].map((s) => ({ ...s, build: h('input', { type: 'checkbox', checked: on.build.includes(s.name) }), audit: h('input', { type: 'checkbox', checked: on.audit.includes(s.name) }) }));
   const msg = h('span', { class: 'small' });
   const save = h('button', { class: 'primary', disabled: running }, '設定を保存');
   save.addEventListener('click', async () => {
@@ -149,6 +153,7 @@ async function settingsCard(name, p, running) {
         singleBuilder: f.single.checked, council: f.council.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
         toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, testCmd: f.testCmd.value.trim(),
+        skills: { build: skills.filter((s) => s.build.checked).map((s) => s.name), audit: skills.filter((s) => s.audit.checked).map((s) => s.name) },
       } });
       msg.textContent = '保存しました。次の実行から使います。';
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
@@ -170,6 +175,9 @@ async function settingsCard(name, p, running) {
     inspect ? null : h('label', { class: 'check' }, f.specReview, '開始前に仕様レビュー'), inspect ? null : h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー'),
     h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds),
     h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)),
+    h('label', {}, 'スキル'), skills.length
+      ? h('table', {}, h('tr', {}, h('th', {}, '名前'), h('th', {}, '作る役'), h('th', {}, '監査役')), skills.map((s) => h('tr', {}, h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted clamp' }, s.description)), h('td', {}, s.build), h('td', {}, s.audit))))
+      : h('p', { class: 'small muted' }, '使えるスキルはまだありません。', h('a', { href: '#/skills' }, 'スキルの画面'), 'で取り込んで承認すると、ここで選べます。'),
     h('label', {}, '読み取り専用で見せるフォルダ（1行に1つ）'), f.allowRead, h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
     h('div', { class: 'two' }, h('div', {}, h('label', {}, 'VM（画面とテストの確認用、「VM」の画面で作れます）'), f.vm), h('div', {}, h('label', {}, 'テストのコマンド'), f.testCmd)),
     h('label', {}, 'VM の説明'), f.vmNote,
@@ -345,7 +353,7 @@ async function renderSide() {
       return h('a', { href: `#/p/${enc(p.name)}`, class: p.name === current ? 'cur' : null, title: p.workdir },
         h('span', { class: `mark ${cls}` }, mark), h('span', { class: 'side-name' }, titleOf(p), h('span', { class: 'side-sub' }, text)));
     }) : h('p', { class: 'small muted' }, 'まだありません')),
-    h('div', { class: 'side-foot' }, h('a', { href: '#/' }, 'すべてのプロジェクト'), h('a', { href: '#/import' }, 'フォルダを取り込む'), h('a', { href: '#/vms' }, 'VM')));
+    h('div', { class: 'side-foot' }, h('a', { href: '#/' }, 'すべてのプロジェクト'), h('a', { href: '#/import' }, 'フォルダを取り込む'), h('a', { href: '#/ai' }, 'AI とモデル'), h('a', { href: '#/skills' }, 'スキル'), h('a', { href: '#/vms' }, 'VM')));
 }
 function initSide() {
   const saved = localStorage.getItem(SIDE_KEY);

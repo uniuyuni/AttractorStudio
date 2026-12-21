@@ -27,6 +27,9 @@ export interface SetupOptions {
   web?: boolean;
   /** Tool sets (toolkits.ts): the few extra places and hosts a build tool needs. None by default. */
   toolkits?: string[];
+  /** Test seams, see LaunchOptions. */
+  upstream?: string;
+  bin?: string;
 }
 
 export interface Prepared {
@@ -43,7 +46,6 @@ export function prepare(o: Pick<SetupOptions, 'workdir' | 'runsRoot' | 'runId'>)
   return { workdir, dir: openRunDir(runsRoot, o.runId ?? newRunId()) };
 }
 
-export const PREFLIGHT_MODEL = 'claude-haiku-5-5';
 export const PREFLIGHT_BUDGET_USD = 0.5;
 export const PREFLIGHT_TIMEOUT_MS = 300_000;
 /** A tool set's smoke build takes about a minute alone, several when the machine is busy. */
@@ -53,9 +55,9 @@ export async function preflightOnly(o: SetupOptions & { model?: string }): Promi
   const prepared = prepare(o);
   const result = await runPreflight({
     adapter: o.adapter, auth: o.auth, workdir: prepared.workdir, dir: layout.preflightDir(prepared.dir),
-    model: o.model ?? PREFLIGHT_MODEL, budgetUsd: PREFLIGHT_BUDGET_USD, timeoutMs: o.toolkits?.length && !o.web ? PREFLIGHT_TOOLKIT_TIMEOUT_MS : PREFLIGHT_TIMEOUT_MS,
+    model: o.model ?? o.adapter.preflightModel, budgetUsd: PREFLIGHT_BUDGET_USD, timeoutMs: o.toolkits?.length && !o.web ? PREFLIGHT_TOOLKIT_TIMEOUT_MS : PREFLIGHT_TIMEOUT_MS,
     exec: o.exec, keyReader: o.keyReader, extraReadable: o.extraReadable, requireCmds: o.requireCmds, ...(o.web ? { web: true } : {}),
-    ...(o.toolkits?.length && !o.web ? { toolkits: o.toolkits } : {}),
+    ...(o.toolkits?.length && !o.web ? { toolkits: o.toolkits } : {}), ...(o.upstream ? { upstream: o.upstream } : {}), ...(o.bin ? { bin: o.bin } : {}),
   });
   return { prepared, result };
 }
@@ -91,7 +93,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const run = await launchOnce({
     adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
     configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.web ? [] : o.extraReadable, ...(o.web ? { web: true } : {}),
-    ...(grant.names.length ? { toolkits: grant.names } : {}),
+    ...(grant.names.length ? { toolkits: grant.names } : {}), ...(o.upstream ? { upstream: o.upstream } : {}), ...(o.bin ? { bin: o.bin } : {}),
   });
   const recordPath = layout.roundRecord(dir, round, o.role);
   const record = recordFromLog({

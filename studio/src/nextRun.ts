@@ -11,9 +11,10 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { rolesArgs } from './roles.ts';
 import { execFileSync } from 'node:child_process';
 import { CATALOG_DIR, loadCatalog, playbook as activePlaybook, type Catalog, type Playbook } from './catalog.ts';
-import { inputsDir, readState, type Project } from './projects.ts';
+import { inputsDir, readState, skillArgs, type Project } from './projects.ts';
 import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
 
@@ -93,7 +94,7 @@ export function prepareNextRun(p: Project, n: NextRun, runId: string, c: Catalog
 export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c: Catalog = loadCatalog()): string[] {
   const pb = activePlaybook(c, n.playbook);
   const o = p.options;
-  const a = ['loop', '--playbook', pb.id, '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, '--auth', 'apiKey',
+  const a = ['loop', '--playbook', pb.id, '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
     '--request', f.request, '--max-cost', String(n.maxCostUsd)];
   if (f.spec) a.push('--spec', f.spec);
   if (f.criteria) a.push('--criteria', f.criteria);

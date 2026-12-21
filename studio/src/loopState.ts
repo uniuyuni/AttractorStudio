@@ -1,5 +1,6 @@
 /** The loop's persistent state (state.json in the run folder) and the pure rule "what happens next". */
 import type { Judgement, JudgeState, Limits } from './judge.ts';
+import type { Billing } from './models.ts';
 import type { AuthMode, TokenUsage } from './types.ts';
 
 export interface RoleConfig { model: string; auth: AuthMode; budgetUsd?: number }
@@ -17,8 +18,13 @@ export interface LoopConfig {
   audit: RoleConfig;
   /** When set, the build step is split: `build` is the lead who plans, this one writes the code and answers an independent review. */
   coder?: RoleConfig;
+  /** Reads the code before the audit (code review). Absent = the auditor's model. */
+  review?: RoleConfig;
+  /** How each vendor is paid, for models named without a role (council members). Absent = as the lead. */
+  billing?: Billing;
   /** The council: who sits on it, who decides, or off. Absent = the defaults in council.ts. */
   council?: { members?: string[]; chair?: string; off?: boolean };
+  /** 'auto' = each role's CLI follows from its model and billing; otherwise the one CLI all roles were forced to. */
   cli: string;
   /** Read-only folders outside the workdir that both roles may read (toolchain). */
   allowRead?: string[];

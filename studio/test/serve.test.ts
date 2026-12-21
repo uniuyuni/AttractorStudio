@@ -64,7 +64,7 @@ test('the GUI answers only its own host, needs the token for changes, and never 
     const a = calls[0]!.args;
     assert.deepEqual(a.slice(0, 2), ['loop', '--workdir']);
     assert.equal(a[a.indexOf('--max-cost') + 1], '2.5');
-    assert.equal(a[a.indexOf('--auth') + 1], 'apiKey');
+    assert.ok(!a.includes('--auth') && !a.includes('--roles')); // billing comes from config/roles.json until the person chooses
     assert.ok(a.includes('--code-review') && a.includes('--rules') && a.includes('--require-cmd'));
     assert.equal((await call('POST', '/api/start', { project: 'hello' })).code, 409); // one run at a time per work folder
 

@@ -15,6 +15,7 @@ import { judge, limitHit, type Judgement } from './judge.ts';
 import { planLens, stageLens } from './lens.ts';
 import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
+import { vendorOf, webCapable } from './models.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
 import { changesSince, guardNote, guardViolations, isInspection } from './nextRun.ts';
 import { auditorPrompt, BASE_DIR, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
@@ -284,7 +285,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const specReviewPath = path.join(loopDir(dir), 'spec-review.md');
   /** One lens run in its own scratch folder. Returns false when the loop must stop (preflight or safety). */
   const runLens = async (role: 'lens-spec-review' | 'lens-code-review', wd: string, prompt: string, cap: number, at: { round: number; attempt: number }, store: string, runs: RunSummary[]): Promise<boolean> => {
-    const res = await deps.runRole({ role, workdir: wd, prompt, cfg: cfg.audit, budgetUsd: Math.min(cap, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+    const res = await deps.runRole({ role, workdir: wd, prompt, cfg: (role === 'lens-code-review' ? cfg.review : undefined) ?? cfg.audit, budgetUsd: Math.min(cap, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
     if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return false; }
     const run = summarize(role, at, res.record, res.recordPath, dir);
     runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
@@ -469,7 +470,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, chair, at: deps.now() }; save();
         const one = async (role: 'council' | 'chair', model: string, wd: string, text: string): Promise<string | null> => {
           if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd); // each member works in its own copy
-          const res = await deps.runRole({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.build.auth }, budgetUsd: Math.min(perRun, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
+          const res = await deps.runRole({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth }, budgetUsd: Math.min(perRun, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
           if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
           const run = summarize(role, a, res.record, res.recordPath, dir);
           a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs; save();
@@ -516,7 +517,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
         const wd = path.join(cfg.snapshotsRoot, dir.id, `r${at.round}-a${at.attempt}-research-${Date.now()}`);
         fs.mkdirSync(wd, { recursive: true });
-        const res = await deps.runRole({ role: 'research', workdir: wd, prompt: renderTemplate(loadPart('researcher'), { questions }), cfg: cfg.build,
+        const res = await deps.runRole({ role: 'research', workdir: wd, prompt: renderTemplate(loadPart('researcher'), { questions }), cfg: webCapable(cfg.build, cfg.billing),
           budgetUsd: Math.min(RESEARCH_BUDGET_USD, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: [], requireCmds: [], web: true });
         if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
         const run = summarize('research', at, res.record, res.recordPath, dir);

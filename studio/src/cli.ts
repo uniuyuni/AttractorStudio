@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { getAdapter } from './adapters/index.ts';
+import { adapterFor, getAdapter } from './adapters/index.ts';
+import { claudeAdapter } from './adapters/claude.ts';
+import { VENDORS, vendorOf, webCapable } from './models.ts';
 import { recheckSafety } from './recheck.ts';
 import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, type EvalSet } from './evalRuns.ts';
 import { COMMON_INSTINCTS, projectInstinctsFile } from './instincts.ts';
@@ -16,7 +18,7 @@ import { realDeps } from './loopDeps.ts';
 import { createLoop, learn, loadState, runLoop, saveState } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
-import { loadRoles } from './roles.ts';
+import { clisOf, loadRoles } from './roles.ts';
 import { frame, loadFixedRules, loadSkill } from './context.ts';
 import { LENSES, planLens, stageLens, type LensName } from './lens.ts';
 import { checkAnswerKey } from './inspect.ts';
@@ -35,11 +37,14 @@ import { dispatchTeam } from './dispatchRun.ts';
 import { headOf } from './gitOps.ts';
 import { isInspection } from './nextRun.ts';
 import { answerChat } from './chat.ts';
+import { refreshGuidance } from './guidanceRefresh.ts';
+import { skillsForRun } from './skillLibrary.ts';
 import { digestHistory, draftDefinition, type Launch } from './drafts.ts';
 
 const USAGE = `usage:
   studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype/AttractorStudio/projects)
-  studio preflight --workdir DIR [--auth subscription|apiKey] [--runs-root DIR] [--id ID] [--model M]
+  studio preflight --workdir DIR [--auth subscription|apiKey] [--cli NAME] [--runs-root DIR] [--id ID] [--model M]
+              [--all-roles [--roles F]]  (check every CLI the roles use)
   studio run --role NAME --workdir DIR --prompt-file F --model M [--budget USD] [--timeout SEC]
              [--auth subscription|apiKey] [--criteria F] [--runs-root DIR] [--id ID]
   studio loop --workdir DIR --spec F --criteria F --model M [--build-model M] [--audit-model M]
@@ -58,6 +63,7 @@ const USAGE = `usage:
               [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
               [--compare-base]  (the auditor also gets the starting version as .base/: for fixing an existing project)
+              [--skills-root DIR --skill-build NAME... --skill-audit NAME...]  (approved skills of the library DIR/skills)
               [--test-cmd CMD]  (with --compare-base and --vm: the studio runs CMD once on the starting version in a VM
               and gives every role the result, so no role runs the old suite again)
               --playbook inspect --request F [--expect KEY.json]  (an inspector reads and runs a copy and reports findings with
@@ -91,6 +97,8 @@ const USAGE = `usage:
               (the same small task k times (1-5) in fresh folders, without learning or questions; success rate, cost and
                rounds go to ROOT/LABEL/eval.json. LABEL defaults to the prompts' hash: run it on each version to compare)
   studio eval-compare --a EVAL_JSON --b EVAL_JSON  (side by side; calls a difference only when k trials can show it)
+  studio guidance-refresh --vendor anthropic|openai|google [--root DIR]  (a web reader checks the vendor's official pages and
+              drafts an update of guidance/<vendor>.md for the person to approve in the GUI; at most $1)
   studio learn --run RUN_DIR     (the learning step for a finished run that skipped it, e.g. for lack of budget)
   studio recheck --run RUN_DIR   (a run stopped for safety: read its logs again with the current detector; when the stop
               was a detector error, clear it so the run can be resumed with the same --id. Launches nothing)
@@ -100,14 +108,14 @@ const USAGE = `usage:
   package registry hosts that build tool needs; the preflight builds a tiny project with it; see src/toolkits.ts),
   [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
   install) and [--require-cmd NAME]... (the preflight must see "NAME --version" work inside the confinement)
-  (all take --cli NAME, default "claude")`;
+  (--cli claude|codex|gemini|agy forces one CLI; by default it follows from the model and the billing in --roles)`;
 
 const OPTIONS = {
-  cli: { type: 'string', default: 'claude' }, auth: { type: 'string' },
+  cli: { type: 'string' }, auth: { type: 'string' },
   ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' },
   'spec-review': { type: 'boolean' }, 'code-review': { type: 'boolean' },
   root: { type: 'string' }, port: { type: 'string' }, name: { type: 'string' }, from: { type: 'string' },
-  lens: { type: 'string' }, target: { type: 'string' }, context: { type: 'string', multiple: true }, step: { type: 'string' }, run: { type: 'string', multiple: true },
+  'all-roles': { type: 'boolean' }, lens: { type: 'string' }, target: { type: 'string' }, context: { type: 'string', multiple: true }, step: { type: 'string' }, run: { type: 'string', multiple: true },
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
@@ -117,6 +125,7 @@ const OPTIONS = {
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
   playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'compare-base': { type: 'boolean' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  vendor: { type: 'string' }, 'skills-root': { type: 'string' }, 'skill-build': { type: 'string', multiple: true }, 'skill-audit': { type: 'string', multiple: true },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
 
@@ -166,8 +175,16 @@ async function main(): Promise<number> {
   const rest = dd >= 0 ? all.slice(0, dd) : all;
   const passOn = dd >= 0 ? all.slice(dd + 1) : [];
   const { values: v } = parseArgs({ args: rest, options: OPTIONS });
-  const adapter = getAdapter(v.cli);
-  const common = { adapter, auth: authOf(v.auth ?? 'subscription'), exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']), toolkits: toolkitNames(v.toolkit) };
+  // --cli forces one CLI; otherwise it follows from the model and the billing.
+  const pick = (model: string, auth: AuthMode) => (v.cli ? getAdapter(v.cli) : adapterFor(model, auth));
+  const auth = authOf(v.auth ?? 'subscription');
+  const common = { adapter: v.model ? pick(v.model, auth) : getAdapter(v.cli ?? 'claude'), auth, exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']), toolkits: toolkitNames(v.toolkit) };
+
+  /** The CLI and billing of one helper role: its own setting, or the vendor's when another model was named. */
+  const cliOf = (model: string, d: { model: string; auth: AuthMode }, roles = loadRoles(v.roles)) => {
+    const a = authOf(v.auth ?? (model === d.model ? d.auth : roles.billing[vendorOf(model)]));
+    return { adapter: pick(model, a), auth: a };
+  };
 
   if (cmd === 'serve') {
     const { url } = await serve({ root: projectsRoot(v.root), port: Number(v.port ?? 8787) });
@@ -196,10 +213,20 @@ async function main(): Promise<number> {
     return 0;
   }
   if (cmd === 'preflight') {
-    const { prepared, result } = await preflightOnly({ ...common, workdir: path.resolve(need(v.workdir, 'workdir')), model: v.model });
-    printProbes(result);
-    console.log(`${result.ok ? 'PREFLIGHT OK' : 'PREFLIGHT FAILED: ' + result.note}  run=${prepared.dir.root}`);
-    return result.ok ? 0 : 1;
+    const workdir = path.resolve(need(v.workdir, 'workdir'));
+    // --all-roles: every CLI that the roles of this project start, one after the other.
+    const targets = v['all-roles'] ? clisOf(loadRoles(v.roles)).map((t) => ({ adapter: getAdapter(t.cli), auth: t.auth })) : [{ adapter: common.adapter, auth }];
+    const id = v.id ?? newRunId();
+    const failed: string[] = [];
+    for (const t of targets) {
+      const { prepared, result } = await preflightOnly({ ...common, ...t, runId: targets.length > 1 ? `${id}-${t.adapter.id}` : id, workdir, ...(v['all-roles'] ? {} : { model: v.model }) });
+      if (targets.length > 1) console.log(`---- ${t.adapter.id} (${t.auth})`);
+      printProbes(result);
+      console.log(`${result.ok ? 'ok' : 'failed: ' + result.note}  cost=$${(result.costUsd ?? 0).toFixed(3)}  run=${prepared.dir.root}`);
+      if (!result.ok) failed.push(`${t.adapter.id}: ${result.note}`);
+    }
+    console.log(failed.length ? 'PREFLIGHT FAILED: ' + failed.join(' | ') : 'PREFLIGHT OK');
+    return failed.length ? 1 : 0;
   }
   if (cmd === 'run') {
     const out = await runRole({
@@ -233,7 +260,10 @@ async function main(): Promise<number> {
     const dir = openRunDir(runsRoot, v.id ?? newRunId());
     if (!loadState(dir)) {
       const roles = loadRoles(v.roles);
-      const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => ({ model: m ?? v.model ?? d.model, auth: authOf(a ?? v.auth ?? d.auth) });
+      const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => {
+        const model = m ?? v.model ?? d.model;
+        return { model, auth: authOf(a ?? v.auth ?? (model === d.model ? d.auth : roles.billing[vendorOf(model)])) };
+      };
       const cat = loadCatalog();
       const pb = playbook(cat, v.playbook ?? 'build');
       if (pb.settings.runner === 'draft') throw new Error(`the playbook "${pb.id}" makes a draft for the person; start it with: studio define --project RUNS_ROOT --request F`);
@@ -247,9 +277,17 @@ async function main(): Promise<number> {
         maxTotalMs: v['total-min'] ? Number(v['total-min']) * 60_000 : DEFAULT_LIMITS.maxTotalMs,
       };
       for (const [k, n] of Object.entries(limits)) if (!(n > 0)) throw new Error(`limit ${k} must be a positive number`);
+      // The person's own skills: approved ones only, checked again now; the run keeps its own copy.
+      const own = (names: string[] | undefined) => {
+        const r = skillsForRun(names?.length ? path.resolve(need(v['skills-root'], 'skills-root')) : '', names ?? [], dir.root);
+        if (r.skipped.length) throw new Error(`skills that are not approved (or changed since): ${r.skipped.join(', ')}`);
+        return r;
+      };
+      const forBuild = own(v['skill-build']); const forAudit = own(v['skill-audit']);
+      const skillDir = forBuild.readable ?? forAudit.readable;
       const context = {
         fixed: loadFixedRules(), projectRules: v.rules ? fs.readFileSync(path.resolve(v.rules), 'utf8') : null,
-        skills: { build: roles.skills.build.map((n) => loadSkill(n)), audit: roles.skills.audit.map((n) => loadSkill(n)) },
+        skills: { build: [...roles.skills.build.map((n) => loadSkill(n)), ...forBuild.skills], audit: [...roles.skills.audit.map((n) => loadSkill(n)), ...forAudit.skills] },
       };
       createLoop({
         context,
@@ -262,9 +300,10 @@ async function main(): Promise<number> {
           workdir, snapshotsRoot: snapshotsRootOf(runsRoot, workdir), limits,
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
           build: single && pb.settings.builderModel === 'coder' ? role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) : role(v['build-model'], v['build-auth'], roles.build),
-          audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli,
+          audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli ?? 'auto', billing: v.auth ? { anthropic: auth, openai: auth, google: auth } : roles.billing,
+          ...(roles.review && !v['audit-model'] ? { review: role(undefined, v['audit-auth'], roles.review) } : {}),
           ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
-          allowRead: common.extraReadable, requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
+          allowRead: [...common.extraReadable, ...(skillDir ? [fs.realpathSync(skillDir)] : [])], requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
@@ -293,7 +332,7 @@ async function main(): Promise<number> {
     const toolkits = loadState(dir)?.config.toolkits ?? [];
     for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
     const instincts = { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS };
-    const res = await runLoop(dir, realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
@@ -340,14 +379,14 @@ async function main(): Promise<number> {
     const s = loadState(dir);
     if (!s?.final) throw new Error('learn needs a finished run');
     if (s.learnedAt) { console.log(`already learned at ${s.learnedAt}:\n${(s.learnLog ?? []).join('\n')}`); return 0; }
-    const deps = realDeps({ adapter, exec: runProcess, runsRoot, runId: dir.id, instincts: { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS } });
+    const deps = realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, runsRoot, runId: dir.id, instincts: { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS } });
     await learn(dir, s, deps, () => saveState(dir, s));
     console.log((s.learnLog ?? ['nothing learned']).join('\n'));
     return 0;
   }
   if (cmd === 'recheck') {
     const root = path.resolve(need(v.run?.[0], 'run'));
-    const r = recheckSafety(openRunDir(path.dirname(path.dirname(root)), path.basename(root)), getAdapter(v.cli), new Date().toISOString());
+    const r = recheckSafety(openRunDir(path.dirname(path.dirname(root)), path.basename(root)), claudeAdapter, new Date().toISOString());
     console.log(`${r.cleared ? 'CLEARED' : 'KEPT'}: ${r.message}`);
     return r.cleared ? 0 : 3;
   }
@@ -356,7 +395,7 @@ async function main(): Promise<number> {
     const runsRoot = path.resolve(need(v.project, 'project'));
     const roles = loadRoles(v.roles);
     const r = roles.concierge ?? roles.dispatch ?? roles.build;
-    const launch = (o: Parameters<Launch>[0]) => runRole({ adapter, auth: authOf(v.auth ?? r.auth), exec: runProcess, ...o, timeoutMs: 20 * 60_000 });
+    const launch = (o: Parameters<Launch>[0]) => runRole({ ...cliOf(o.model, r), exec: runProcess, ...o, timeoutMs: 20 * 60_000 });
     if (cmd === 'chat') {
       const e = await answerChat({ runsRoot, model: v.model ?? r.model, launch });
       console.log(`${e.from}: ${e.text.slice(0, 200)}${e.proposal ? `\nproposal: ${e.proposal.playbook} "${e.proposal.title}" $${e.proposal.maxCostUsd}` : ''}`);
@@ -373,13 +412,22 @@ async function main(): Promise<number> {
     console.log(d.ok ? `definition draft written ($${d.costUsd.toFixed(2)})` : `draft has problems: ${d.problems.join('; ')}`);
     return d.ok ? 0 : 3;
   }
+  if (cmd === 'guidance-refresh') {
+    const vendor = VENDORS.find((x) => x === v.vendor);
+    if (!vendor) throw new Error(`--vendor must be one of: ${VENDORS.join(', ')}`);
+    const roles = loadRoles(v.roles);
+    const cfg = webCapable(roles.concierge ?? roles.build, roles.billing);
+    const r = await refreshGuidance(projectsRoot(v.root), vendor, cfg.model, (o) => runRole({ adapter: adapterFor(cfg.model, cfg.auth), auth: cfg.auth, exec: runProcess, ...o, timeoutMs: 20 * 60_000 }));
+    console.log(r.ok ? `guidance draft written ($${r.costUsd.toFixed(2)}); approve it in the GUI` : `no usable draft ($${r.costUsd.toFixed(2)}): ${r.problems.join('; ')}`);
+    return r.ok ? 0 : 3;
+  }
   if (cmd === 'dispatch') {
     const runsRoot = path.resolve(need(v.project, 'project'));
     const roles = loadRoles(v.roles);
     const r = await dispatchTeam({
       runsRoot, roles, requestFile: v.request ? path.resolve(v.request) : null, capUsd: v['max-cost'] ? Number(v['max-cost']) : null,
       model: v.model, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER),
-      launch: (o) => runRole({ adapter, auth: authOf(v.auth ?? roles.dispatch?.auth ?? roles.build.auth), exec: runProcess, ...o, timeoutMs: 15 * 60_000 }),
+      launch: (o) => runRole({ ...cliOf(o.model, roles.dispatch ?? roles.build, roles), exec: runProcess, ...o, timeoutMs: 15 * 60_000 }),
     });
     console.log(r.ok ? `team proposed: ${r.file}` : `no usable team: ${r.problems.join('; ')}`);
     return r.ok ? 0 : 3;
@@ -395,7 +443,7 @@ async function main(): Promise<number> {
     fs.mkdirSync(out, { recursive: true });
     const promptFile = path.join(out, plan.role + '.prompt.txt'); fs.writeFileSync(promptFile, plan.prompt);
     const res = await runRole({
-      adapter, auth: authOf(v.auth ?? roles.audit.auth), exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'lens', role: plan.role, promptFile,
+      ...cliOf(v.model ?? roles.audit.model, roles.audit, roles), exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'lens', role: plan.role, promptFile,
       model: v.model ?? roles.audit.model, budgetUsd: Number(v.budget ?? 3), timeoutMs: 45 * 60_000,
       extraReadable: [...common.extraReadable, ...plan.extraReadable], requireCmds: common.requireCmds,
     });
@@ -416,14 +464,14 @@ async function main(): Promise<number> {
     if (!runs.length) throw new Error('--run is required');
     const roles = loadRoles(v.roles);
     const model = v.model ?? roles.audit.model;
-    const auth = authOf(v.auth ?? roles.audit.auth);
+    const how = cliOf(model, roles.audit, roles);
     const budgetUsd = Number(v.budget ?? 3);
     const ledger = path.resolve(v.ledger ?? DEFAULT_LEDGER);
     const read = (name: string) => fs.readFileSync(path.join(PROMPTS_DIR, name), 'utf8');
     const promptDir = path.join(out, 'prompts-sent'); fs.mkdirSync(promptDir, { recursive: true });
     const launch = async (role: string, workdir: string, prompt: string) => {
       const promptFile = path.join(promptDir, role + '.txt'); fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), projectRules: null, skills: [] }));
-      return runRole({ adapter, auth, exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'improve', role, promptFile, model, budgetUsd, timeoutMs: 30 * 60_000 });
+      return runRole({ ...how, exec: runProcess, workdir, runsRoot: path.join(out, 'records'), runId: 'improve', role, promptFile, model, budgetUsd, timeoutMs: 30 * 60_000 });
     };
     const readJson = (f: string): unknown => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
@@ -468,7 +516,7 @@ async function main(): Promise<number> {
   if (cmd === 'record') {
     const outPath = path.resolve(need(v.out, 'out'));
     const r = recordFromLog({
-      adapter, logPath: path.resolve(need(v.log, 'log')), outPath, workdir: fs.realpathSync(path.resolve(need(v.workdir, 'workdir'))),
+      adapter: common.adapter, logPath: path.resolve(need(v.log, 'log')), outPath, workdir: fs.realpathSync(path.resolve(need(v.workdir, 'workdir'))),
       role: need(v.role, 'role'), runId: v.id ?? 'manual', round: Number(v.round), allowedRead: common.extraReadable,
     });
     console.log(`record: ${outPath} end=${r.endReason} turns=${r.turns} cost=$${r.costUsd} escapes=${r.escapes.length} secrets-clean=${r.secretScan.clean}`);

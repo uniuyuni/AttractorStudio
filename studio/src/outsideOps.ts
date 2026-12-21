@@ -74,7 +74,7 @@ export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: st
         // Shell text is full of path-looking fragments that are not paths (regex literals `/g`, `//` comments,
         // sed expressions). Keep a token only when it names something that exists, and never the bare root.
         if (resolved === path.parse(resolved).root || !pathExists(resolved)) continue;
-        certain = !/^\.\.(\/|$)/.test(target) && !target.includes('/../');
+        certain = !/^\.\.(\/|$)/.test(target) && !target.includes('/../') && !(call.exitUnknown && !call.resultText.trim());
       }
       // An explicitly allowed read-only folder (toolchain) is plumbing, like /usr: reported, never an escape.
       // So is the CLI's own copy of a long output from this run (only read back with the Read tool).

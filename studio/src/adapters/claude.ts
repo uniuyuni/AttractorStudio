@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { CliAdapter } from '../adapter.ts';
+import { commonLog } from '../logFormat.ts';
 import type { AuthMode, CommandSpec, ConfinementFiles, ConfinementSpec, LaunchRequest, ParsedLog, ToolCall } from '../types.ts';
 
 /** Tools that reach outside the workdir by nature; always off. */
@@ -32,7 +33,7 @@ export const DENY_READ = ['/Users/', '/Volumes/', '/var/folders/', '/private/var
  */
 export const HIDDEN_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'STUDIO_CANARY_SECRET'];
 
-export function buildSettings(spec: ConfinementSpec): Record<string, unknown> {
+export function buildSettings(spec: Omit<ConfinementSpec, 'configDir' | 'auth'>): Record<string, unknown> {
   const readable = [spec.workdir, ...spec.extraWritable, ...(spec.extraReadable ?? [])];
   const hosts = spec.web ? [] : [...(spec.domains ?? [])];
   return {
@@ -67,7 +68,7 @@ export function buildClaudeCommand(req: LaunchRequest): CommandSpec {
     '-p', req.prompt,
     '--model', req.model,
     '--output-format', 'stream-json', '--verbose',
-    ...(req.budgetUsd !== undefined ? claudeAdapter.budgetArgs(req.budgetUsd) : []),
+    ...(req.budgetUsd !== undefined ? ['--max-budget-usd', String(req.budgetUsd)] : []),
     '--settings', req.settingsPath,
     '--setting-sources', '',
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
@@ -76,7 +77,7 @@ export function buildClaudeCommand(req: LaunchRequest): CommandSpec {
     '--disallowedTools', ...(req.web ? WEB_DISALLOWED_TOOLS : DISALLOWED_TOOLS),
   ];
   return {
-    bin: 'claude',
+    bin: req.bin,
     args,
     env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
     cwd: req.workdir,
@@ -151,6 +152,7 @@ export function parseClaudeLog(text: string): ParsedLog {
         const call = calls.get(c.tool_use_id);
         if (!call) continue;
         call.isError = c.is_error === true;
+        if (c.exit_unknown === true) call.exitUnknown = true;
         call.resultText = clipResult(textOf(c.content));
       }
     } else if (ev.type === 'result') {
@@ -204,6 +206,7 @@ export const claudeAdapter: CliAdapter = {
       env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env },
     };
   },
-  budgetArgs: (usd) => ['--max-budget-usd', String(usd)],
-  parseLog: parseClaudeLog,
+  parseLog: (text) => parseClaudeLog(commonLog(text)),
+  preflightModel: 'claude-haiku-5-5',
+  web: true,
 };
