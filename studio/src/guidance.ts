@@ -17,7 +17,7 @@ const MAX_ROLE = 1500;
 export const OFFICIAL: Record<Vendor, string[]> = {
   anthropic: ['code.claude.com', 'claude.com', 'claude.dev', 'platform.claude.com', 'www.anthropic.com', 'anthropic.com'],
   openai: ['learn.chatgpt.com', 'developers.openai.com', 'platform.openai.com', 'help.openai.com', 'openai.com'],
-  google: ['antigravity.google', 'geminicli.com', 'ai.google.dev', 'cloud.google.com', 'firebase.google.com', 'blog.google', 'github.com/google-gemini'],
+  google: ['antigravity.google', 'ai.google.dev', 'cloud.google.com', 'firebase.google.com', 'blog.google'],
 };
 
 export interface Guidance { vendor: string; checked: string; sources: string[]; person: string; role: string }

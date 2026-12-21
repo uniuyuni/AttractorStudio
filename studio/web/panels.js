@@ -313,8 +313,10 @@ async function vmsView() {
 async function versionBanner() {
   const el = document.getElementById('banner');
   if (!el) return;
-  const v = await api('GET', '/api/version').catch(() => null);
-  el.replaceChildren(...(v && v.changed ? [h('div', { class: 'banner' }, '進行役のコードが更新されました（git pull のあと）。画面と動きを新しくするには、ターミナルで studio serve を止めて起動し直してください。実行中の回はそのまま続きます。')] : []));
+  const [v, n] = await Promise.all([api('GET', '/api/version').catch(() => null), api('GET', '/api/models-news').catch(() => null)]);
+  if (n && (!n.at || Date.now() - Date.parse(n.at) > 86400000)) api('POST', '/api/models-check', { auto: true }).catch(() => null);
+  const news = n && (n.draft ? '新しいモデルの一覧の下書きができています。' : n.fresh.length ? `新しいモデルが出ています: ${n.fresh.map((f) => f.id).join('、')}。` : '');
+  el.replaceChildren(...(news && !location.hash.startsWith('#/ai') ? [h('div', { class: 'banner' }, news, h('a', { href: '#/ai' }, '「AI とモデル」で確かめる'))] : []), ...(v && v.changed ? [h('div', { class: 'banner' }, '進行役のコードが更新されました（git pull のあと）。画面と動きを新しくするには、ターミナルで studio serve を止めて起動し直してください。実行中の回はそのまま続きます。')] : []));
 }
 
 // ---- the project sidebar (open or closed, remembered; on a narrow window it floats and closes after a choice) ----

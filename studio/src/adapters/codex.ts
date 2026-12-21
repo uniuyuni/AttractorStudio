@@ -8,18 +8,22 @@
  *   subscription  ~/.attractorstudio/codex, signed in once from the GUI (`codex login`)
  *   API key       an empty one in the run's records; model calls go through the metering gateway
  */
-import os from 'node:os';
+import fsys from 'node:fs';
 import path from 'node:path';
 import type { CliAdapter } from '../adapter.ts';
 import { commonLog } from '../logFormat.ts';
-import { modelInfo } from '../models.ts';
+import { modelInfo, studioHome } from '../models.ts';
 import type { AuthMode, CommandSpec, ConfinementFiles, ConfinementSpec, LaunchRequest } from '../types.ts';
 import { DENY_READ, parseClaudeLog, roleEnv } from './claude.ts';
 
-/** Where the studio's own CLI sign-ins live. */
-export const studioHome = () => process.env.STUDIO_HOME ?? path.join(os.homedir(), '.attractorstudio');
-
 export const codexHome = (configDir: string, auth: AuthMode) => (auth === 'subscription' ? path.join(studioHome(), 'codex') : path.join(configDir, 'codex-home'));
+
+/** The environment for asking Codex itself something (sign-in, its model list): the studio's own Codex home. */
+export function codexEnv(): Record<string, string> {
+  const home = codexHome('', 'subscription');
+  fsys.mkdirSync(home, { recursive: true, mode: 0o700 });
+  return { HOME: home, CODEX_HOME: home };
+}
 
 /** On Linux (tests) the homes are elsewhere. */
 const closedRoots = (platform = process.platform) => (platform === 'darwin' ? DENY_READ : ['/home', '/root']).map((d) => d.replace(/\/$/, ''));

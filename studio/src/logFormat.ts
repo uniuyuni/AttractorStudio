@@ -1,5 +1,5 @@
 /**
- * One log form for every CLI. Codex, Gemini CLI and Antigravity write their own JSON lines; this turns them into the
+ * One log form for every CLI. Codex and Antigravity write their own JSON lines; this turns them into the
  * stream-json lines Claude Code writes, with its tool names (Bash, Read, Write, Edit, ...). So the record, the
  * outside-folder check, the preflight and the live view each exist once. The files on disk keep the CLI's own lines.
  *
@@ -41,7 +41,7 @@ export function unwrapShell(cmd: string): string {
   return quote ? cmd : out;
 }
 
-/** Tool names of Gemini CLI and Antigravity, and where each keeps its path or command. */
+/** Tool names of Antigravity (its docs and logs use more than one set), and where each keeps its path or command. */
 const TOOL_NAMES: Record<string, string> = {
   run_shell_command: 'Bash', run_command: 'Bash', command: 'Bash',
   read_file: 'Read', view_file: 'Read', read_many_files: 'Read',
@@ -65,7 +65,7 @@ function commonTool(name: string, p: Json): { name: string; input: Json } {
 
 /** Turns a log of any CLI into Claude Code's lines. A Claude log comes back unchanged. Tolerates a cut start or end. */
 export function commonLog(text: string): string {
-  if (!/^\s*\{"(type":"(studio\.header|thread\.|turn\.|item\.|init"|message"|tool_use"|tool_result"|studio\.meter)|event":)/m.test(text)) return text;
+  if (!/^\s*\{"(type":"(studio\.header|thread\.|turn\.|item\.|studio\.meter)|event":)/m.test(text)) return text;
   const out: Json[] = [];
   let header: LogHeader | null = null; let meter: LogMeter | null = null;
   let final: Json | null = null; let bad = '';
@@ -74,7 +74,7 @@ export function commonLog(text: string): string {
   const flush = () => { if (streamed.trim()) { lastText = streamed; out.push(say(streamed)); } streamed = ''; };
   const use = (id: string, name: string, input: Json) => { if (open.has(id)) return; flush(); open.add(id); calls++; out.push(toolUse(id, name, input)); };
   const result = (id: string, body: string, isError: boolean) => { out.push(toolResult(id, body, isError)); };
-  /** Gemini and Antigravity log a shell command's text but not its exit code: a last line that is an error message tells. */
+  /** Antigravity logs a shell command's text but not its exit code: a last line that is an error message tells. */
   const shellIds = new Set<string>();
   const textResult = (id: string, body: string, isError: boolean) => {
     if (!shellIds.has(id) || isError) return result(id, body, isError);
@@ -123,15 +123,6 @@ export function commonLog(text: string): string {
     else if (e.type === 'thread.started' || e.type === 'turn.started') continue;
     else if (e.type === 'error' && typeof e.message === 'string') lastError = e.message;
 
-    // ---- Gemini CLI ----
-    else if (e.type === 'message') { if (e.role === 'assistant') streamed += str(e.content); }
-    else if (e.type === 'tool_use' && e.tool_name) { const t = commonTool(e.tool_name, e.parameters ?? {}); if (t.name === 'Bash') shellIds.add(`g${e.tool_id}`); use(`g${e.tool_id}`, t.name, t.input); }
-    else if (e.type === 'tool_result' && e.tool_id) textResult(`g${e.tool_id}`, str(e.output) || str(e.error?.message ?? e.error), e.status !== 'success');
-    else if (e.type === 'result' && e.stats) {
-      const s = e.stats; const cached = num(s.cached);
-      end({ ok: e.status === 'success', reason: e.status === 'success' ? 'completed' : str(e.error?.message ?? e.status), ms: s.duration_ms ?? null, usage: { input: num(s.input_tokens) - cached, cached, output: num(s.output_tokens) } });
-    } else if (e.type === 'init' && e.session_id) continue;
-
     // ---- Antigravity ----
     else if (e.event === 'step_update') {
       const s = e.step_update ?? {}; const t = s.tool_info;
@@ -145,8 +136,10 @@ export function commonLog(text: string): string {
         if (ended && open.has(id)) textResult(id, [str(t?.output), str(t?.error?.message ?? t?.error)].filter(Boolean).join('\n'), failed || /error|fail|cancel|den(y|ied)|reject/i.test(str(s.state)));
       }
     } else if (e.event === 'result') {
-      const r = e.result ?? {}; const u = r.usage ?? {}; const ok = /success/i.test(str(r.status)); const cached = num(u.cached_input_tokens ?? u.cache_read_tokens ?? u.cached_tokens);
-      end({ ok, reason: ok ? 'completed' : str(r.error?.message ?? r.error ?? r.status), text: str(r.response), ms: num(r.duration_seconds) * 1000 || null, usage: { input: Math.max(0, num(u.input_tokens) - cached), cached, output: num(u.output_tokens) } });
+      const r = e.result ?? {}; const u = r.usage ?? {}; const ok = /success/i.test(str(r.status)); const cached = num(u.cache_read_tokens); const input = num(u.input_tokens);
+      // Thinking is billed as output; the total tells whether output_tokens already holds it.
+      const output = Math.max(num(u.output_tokens), num(u.total_tokens) - input);
+      end({ ok, reason: ok ? 'completed' : str(r.error?.message ?? r.error ?? r.status), text: str(r.response), ms: num(r.duration_seconds) * 1000 || null, usage: { input: Math.max(0, input - cached), cached, output } });
     } else if (e.event) continue;
     else out.push(e); // already in the common form
   }

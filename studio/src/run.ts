@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { CliAdapter } from './adapter.ts';
 import type { Executor } from './exec.ts';
+import { cliTooOld } from './bins.ts';
 import { launchOnce } from './launch.ts';
 import { runPreflight, type PreflightResult } from './preflight.ts';
 import type { RunRecord } from './record.ts';
@@ -79,6 +80,11 @@ export type RunOutcome =
 /** Preflight with the production settings; launch only if every probe passed. */
 export async function runRole(o: RunOptions): Promise<RunOutcome> {
   if (o.auth === 'apiKey' && o.budgetUsd === undefined) throw new Error('apiKey runs require a budget (--budget)');
+  const old = cliTooOld(o.adapter.id, o.model, o.bin);
+  if (old) {
+    const probe = { id: 'cli-version', label: 'the CLI can run this model', expect: 'allow' as const, outcome: 'error' as const, verdict: 'fail' as const, note: old };
+    return { status: 'preflight-failed', dir: prepare(o).dir, preflight: { ok: false, probes: [probe], costUsd: 0, logPath: '', note: old } };
+  }
   const raw = fs.readFileSync(o.promptFile, 'utf8');
   const { prepared, result: preflight } = await preflightOnly({ ...o, model: o.preflightModel });
   const { workdir, dir } = prepared;

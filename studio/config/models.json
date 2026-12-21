@@ -8,22 +8,51 @@
     "https://learn.chatgpt.com/docs/models?surface=cli",
     "https://benchlm.ai/google/api-pricing",
     "https://firebase.google.com/docs/ai-logic/models.md.txt",
-    "https://benchlm.ai/benchmarks/terminal-bench"
+    "https://benchlm.ai/benchmarks/terminal-bench",
+    "https://platform.claude.com/docs/en/about-claude/models/overview",
+    "https://code.claude.com/docs/en/model-config.md"
   ],
   "models": [
-    { "id": "claude-fable-5-2", "vendor": "anthropic", "label": "Claude Fable 5.2", "price": [8, 0.2, 40], "bench": 65.76, "use": "難しい設計や大きな作り直し" },
-    { "id": "claude-opus-5-6", "vendor": "anthropic", "label": "Claude Opus 5.6", "price": [4, 0.2, 20], "use": "設計と監査（新しい版。独立した比較はまだない）" },
-    { "id": "claude-opus-5-5", "vendor": "anthropic", "label": "Claude Opus 5.5", "price": [4, 0.2, 20], "bench": 65.76, "use": "設計と監査" },
-    { "id": "claude-sonnet-5-6", "vendor": "anthropic", "label": "Claude Sonnet 5.6", "price": [2, 0.1, 10], "use": "仕様の決まった実装（新しい版。独立した比較はまだない）" },
-    { "id": "claude-sonnet-5-5", "vendor": "anthropic", "label": "Claude Sonnet 5.5", "price": [2, 0.1, 10], "bench": 63.94, "use": "仕様の決まった実装、チャット" },
-    { "id": "claude-haiku-5-5", "vendor": "anthropic", "label": "Claude Haiku 5.5", "price": [0.1, 0.01, 0.5], "bench": 40.0, "use": "分類や事前確認などの単純作業" },
-    { "id": "gpt-6.3-astra", "vendor": "openai", "label": "GPT-6.3 Astra", "price": [8, 0.4, 40], "bench": 68.18, "use": "いちばん難しい通しの作業、監査" },
-    { "id": "gpt-6.2-astra", "vendor": "openai", "label": "GPT-6.2 Astra", "price": [8, 0.4, 40], "bench": 62.12, "use": "難しい作業（ひとつ前の版）" },
-    { "id": "gpt-6.2-sol", "vendor": "openai", "label": "GPT-6.2 Sol", "price": [2, 0.1, 10], "bench": 61.52, "use": "ふだんの実装とレビュー" },
-    { "id": "gpt-6-luna", "vendor": "openai", "label": "GPT-6 Luna", "price": [0.1, 0.01, 0.5], "bench": 15.15, "use": "要約や事前確認などの単純作業" },
-    { "id": "gemini-4-carbon", "vendor": "google", "label": "Gemini 4 Carbon", "price": [4, 0.2, 20], "bench": 64.55, "use": "複雑な開発、評議会" },
-    { "id": "gemini-4-neon", "vendor": "google", "label": "Gemini 4 Neon", "price": [3, 0.15, 15], "bench": 61.21, "use": "ふだんの実装" },
-    { "id": "gemini-4-hydrogen", "vendor": "google", "label": "Gemini 4 Hydrogen", "price": [1.5, 0.075, 7.5], "bench": 56.36, "use": "軽めの実装" },
-    { "id": "gemini-3.8-flash", "vendor": "google", "label": "Gemini 3.8 Flash", "price": [0.75, 0.075, 3.75], "use": "事前確認などの単純作業（2027-01-01 に値上げ予定）" }
+    {"id": "claude-fable-5-2", "vendor": "anthropic", "label": "Claude Fable 5.2", "price": [8, 0.2, 40], "bench": 65.76, "use": "難しい設計や大きな作り直し"},
+    {"id": "claude-opus-5-6", "vendor": "anthropic", "label": "Claude Opus 5.6", "price": [4, 0.2, 20], "use": "設計と監査（Terminal-Bench は Anthropic の測定で 73.0。独立した測定はまだない）", "minCli": "2.1.354"},
+    {"id": "claude-opus-5-5", "vendor": "anthropic", "label": "Claude Opus 5.5", "price": [4, 0.2, 20], "bench": 65.76, "use": "設計と監査（ひとつ前の版）"},
+    {"id": "claude-sonnet-5-6", "vendor": "anthropic", "label": "Claude Sonnet 5.6", "price": [2, 0.1, 10], "use": "仕様の決まった実装、チャット（独立した測定はまだない）", "minCli": "2.1.354"},
+    {"id": "claude-sonnet-5-5", "vendor": "anthropic", "label": "Claude Sonnet 5.5", "price": [2, 0.1, 10], "bench": 63.94, "use": "仕様の決まった実装（ひとつ前の版）"},
+    {"id": "claude-haiku-5-5", "vendor": "anthropic", "label": "Claude Haiku 5.5", "price": [0.1, 0.01, 0.5], "bench": 40.0, "use": "分類や事前確認などの単純作業"},
+    {"id": "gpt-6.3-astra", "vendor": "openai", "label": "GPT-6.3 Astra", "price": [8, 0.4, 40], "bench": 68.18, "use": "いちばん難しい通しの作業、監査"},
+    {"id": "gpt-6.2-astra", "vendor": "openai", "label": "GPT-6.2 Astra", "price": [8, 0.4, 40], "bench": 62.12, "use": "難しい作業（ひとつ前の版）"},
+    {"id": "gpt-6.2-sol", "vendor": "openai", "label": "GPT-6.2 Sol", "price": [2, 0.1, 10], "bench": 61.52, "use": "ふだんの実装とレビュー"},
+    {"id": "gpt-6.1-terra", "vendor": "openai", "label": "GPT-6.1 Terra", "price": [1, 0.05, 5], "use": "軽めの実装（Sol の半額）"},
+    {"id": "gpt-6-luna", "vendor": "openai", "label": "GPT-6 Luna", "price": [0.1, 0.01, 0.5], "bench": 15.15, "use": "要約や事前確認などの単純作業"},
+    {"id": "gemini-4-carbon", "vendor": "google", "label": "Gemini 4 Carbon", "price": [4, 0.2, 20], "bench": 64.55, "use": "複雑な開発、評議会"},
+    {"id": "gemini-4-neon", "vendor": "google", "label": "Gemini 4 Neon", "price": [3, 0.15, 15], "bench": 61.21, "use": "ふだんの実装"},
+    {"id": "gemini-4-hydrogen", "vendor": "google", "label": "Gemini 4 Hydrogen", "price": [1.5, 0.075, 7.5], "bench": 56.36, "use": "軽めの実装"},
+    {"id": "gemini-3.8-flash", "vendor": "google", "label": "Gemini 3.8 Flash", "price": [0.75, 0.075, 3.75], "use": "事前確認などの単純作業（2027-01-01 に値上げ予定）"}
+  ],
+  "presets": [
+    {
+      "id": "claude", "label": "Claude だけ",
+      "summary": "いまの標準です。実行の実績はひとつ前の 5.5 のもので、5.6 は同じ価格の新しい版です。",
+      "roles": {
+        "build": "claude-opus-5-6", "coder": "claude-sonnet-5-6", "review": "claude-opus-5-6", "audit": "claude-opus-5-6", "dispatch": "claude-opus-5-6", "concierge": "claude-sonnet-5-6",
+        "council": {"members": ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6"], "chair": "claude-opus-5-6"}
+      }
+    },
+    {
+      "id": "three", "label": "3社の組み合わせ（仮のおすすめ）",
+      "summary": "設計と実装は Claude、レビューと監査は GPT、評議会は3社。作った会社と違う会社のモデルが確かめるので、同じ見落としが重なりにくくなります。Codex と Antigravity の動作確認が通ってから使ってください。",
+      "roles": {
+        "build": "claude-opus-5-6", "coder": "claude-sonnet-5-6", "review": "gpt-6.2-sol", "audit": "gpt-6.3-astra", "dispatch": "claude-opus-5-6", "concierge": "claude-sonnet-5-6",
+        "council": {"members": ["claude-opus-5-6", "gpt-6.3-astra", "gemini-4-carbon"], "chair": "claude-opus-5-6"}
+      }
+    },
+    {
+      "id": "claude-gpt", "label": "Claude と GPT",
+      "summary": "3社の組み合わせから Gemini を外したものです。",
+      "roles": {
+        "build": "claude-opus-5-6", "coder": "claude-sonnet-5-6", "review": "gpt-6.2-sol", "audit": "gpt-6.3-astra", "dispatch": "claude-opus-5-6", "concierge": "claude-sonnet-5-6",
+        "council": {"members": ["claude-opus-5-6", "gpt-6.3-astra", "claude-fable-5-2"], "chair": "claude-opus-5-6"}
+      }
+    }
   ]
 }

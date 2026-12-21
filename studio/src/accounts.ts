@@ -3,9 +3,8 @@
  * It only asks the CLIs and the keychain "is it there?": an account name, a token or a key is never read here.
  */
 import { execFile } from 'node:child_process';
-import fs from 'node:fs';
 import { ADAPTERS } from './adapters/index.ts';
-import { codexHome } from './adapters/codex.ts';
+import { codexEnv } from './adapters/codex.ts';
 import { findBin, pathWithNode } from './bins.ts';
 import { CLI_IDS, type CliId, type Vendor } from './models.ts';
 
@@ -17,7 +16,7 @@ export interface CliStatus {
   version: string | null;
   /** Subscription sign-in; null = this CLI is not used with one, or it could not be asked. */
   signedIn: boolean | null;
-  /** An API key is in the keychain; null = not used with one, or no keychain (not a Mac). */
+  /** An API key is in the keychain; null = no keychain (not a Mac). */
   hasKey: boolean | null;
 }
 
@@ -28,15 +27,9 @@ export const runQuick: Run = (bin, args, env = {}, stdin) => new Promise((resolv
   child.stdin?.end(stdin ?? '');
 });
 
-/** The studio's Codex sign-in is its own, apart from the person's everyday Codex (see adapters/codex.ts). */
-function codexEnv(): Record<string, string> {
-  const home = codexHome('', 'subscription');
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  return { HOME: home, CODEX_HOME: home };
-}
 const CODEX_STORE = ['-c', 'cli_auth_credentials_store="file"'];
 
-const VENDOR: Record<CliId, Vendor> = { claude: 'anthropic', codex: 'openai', gemini: 'google', agy: 'google' };
+const VENDOR: Record<CliId, Vendor> = { claude: 'anthropic', codex: 'openai', agy: 'google' };
 
 async function signedIn(cli: CliId, bin: string, run: Run): Promise<boolean | null> {
   if (cli === 'claude') {
@@ -56,7 +49,7 @@ export async function cliStatus(cli: CliId, run: Run = runQuick, find = findBin)
   const [version, signed, key] = await Promise.all([
     bin ? run(bin, ['--version']).then((r) => /\d+\.\d+\.\d+/.exec(r.out)?.[0] ?? null) : null,
     bin ? signedIn(cli, bin, run) : null,
-    cli === 'agy' ? null : hasKey(cli, run),
+    hasKey(cli, run),
   ]);
   return { cli, vendor: VENDOR[cli], bin, version, signedIn: signed, hasKey: key };
 }
@@ -76,8 +69,8 @@ export function loginCommand(cli: string, find = findBin): { bin: string; args: 
  * process list, a log or a file.
  */
 export async function storeKey(cli: string, key: unknown, run: Run = runQuick): Promise<void> {
-  const a = ['claude', 'codex', 'gemini'].includes(cli) ? ADAPTERS[cli] : undefined;
-  if (!a) throw new Error('この CLI は API キーを使いません');
+  const a = ADAPTERS[cli];
+  if (!a) throw new Error('その CLI は知りません');
   // Letters, digits and - _ . only: nothing that could end the quoted word in the command below.
   if (typeof key !== 'string' || !/^[A-Za-z0-9._-]{20,400}$/.test(key.trim())) throw new Error('API キーの形ではありません');
   const r = await run('security', ['-i'], {}, `add-generic-password -U -a studio -s "${a.keychainService}" -w "${key.trim()}"\n`);

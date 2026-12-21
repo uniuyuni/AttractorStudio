@@ -1,8 +1,9 @@
 /**
  * The models the studio knows (config/models.json): which vendor makes each, its list price, and which CLI runs it.
- * The CLI is never chosen by hand: it follows from the model's vendor and from how that vendor is paid.
+ * The CLI is never chosen by hand: it follows from the model's vendor.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AuthMode } from './types.ts';
@@ -21,13 +22,32 @@ export interface ModelInfo {
   bench?: number;
   /** What it suits, shown to the person. */
   use: string;
+  /** The oldest version of its CLI that can run it. */
+  minCli?: string;
+  /** The vendor's page the price came from (models added by a refresh). */
+  priceSource?: string;
 }
-export interface ModelCatalog { checkedAt: string; sources: string[]; models: ModelInfo[] }
+export interface Preset { id: string; label: string; summary: string; roles: Record<string, unknown> }
+export interface ModelCatalog { checkedAt: string; sources: string[]; models: ModelInfo[]; presets: Preset[] }
 
 const MODELS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'config', 'models.json');
-let cached: ModelCatalog | null = null;
+/** Where the studio keeps what belongs to this Mac and not to one project: CLI sign-ins, the approved model list. */
+export const studioHome = () => process.env.STUDIO_HOME ?? path.join(os.homedir(), '.attractorstudio');
+/** The list the person approved after a refresh (modelCheck.ts). */
+export const ownCatalogFile = () => path.join(studioHome(), 'models.json');
+
+let cached: { key: string; catalog: ModelCatalog } | null = null;
+/** The list in use: the built-in one and the approved one together; where both have an entry, the later check wins. */
 export function modelCatalog(): ModelCatalog {
-  return (cached ??= JSON.parse(fs.readFileSync(MODELS_FILE, 'utf8')) as ModelCatalog);
+  const own = ownCatalogFile();
+  const key = `${own}:${fs.statSync(own, { throwIfNoEntry: false })?.mtimeMs ?? 0}`;
+  if (cached?.key === key) return cached.catalog;
+  let [old, now] = [MODELS_FILE, own].map((f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) as ModelCatalog; } catch { return null; } });
+  if (!now) now = old;
+  else if (old!.checkedAt > now.checkedAt) [old, now] = [now, old];
+  const catalog = { ...now!, models: [...now!.models, ...old!.models.filter((m) => !now!.models.some((n) => n.id === m.id))] };
+  cached = { key, catalog };
+  return catalog;
 }
 export const modelInfo = (id: string): ModelInfo | undefined => modelCatalog().models.find((m) => m.id === id);
 
@@ -38,19 +58,13 @@ export function vendorOf(model: string): Vendor {
   return 'anthropic';
 }
 
-export const CLI_IDS = ['claude', 'codex', 'gemini', 'agy'] as const;
+export const CLI_IDS = ['claude', 'codex', 'agy'] as const;
 export type CliId = (typeof CLI_IDS)[number];
-/** Google serves its subscription only through the Antigravity CLI and its API key through the Gemini CLI. */
-export function cliFor(model: string, auth: AuthMode): CliId {
-  const v = vendorOf(model);
-  if (v === 'openai') return 'codex';
-  if (v === 'google') return auth === 'apiKey' ? 'gemini' : 'agy';
-  return 'claude';
-}
+export const cliFor = (model: string): CliId => ({ anthropic: 'claude', openai: 'codex', google: 'agy' } as const)[vendorOf(model)];
 
 /** The web researcher needs web tools without a shell, which only Claude Code offers: another vendor's lead hands over to Claude. */
 export function webCapable<T extends { model: string; auth: AuthMode }>(cfg: T, billing?: Billing): { model: string; auth: AuthMode } {
-  return vendorOf(cfg.model) === 'anthropic' ? cfg : { model: 'claude-sonnet-5-5', auth: billing?.anthropic ?? 'apiKey' };
+  return vendorOf(cfg.model) === 'anthropic' ? cfg : { model: 'claude-sonnet-5-6', auth: billing?.anthropic ?? 'apiKey' };
 }
 
 /** The price of a model, or a clear refusal: a run whose cost cannot be counted has no cap. */

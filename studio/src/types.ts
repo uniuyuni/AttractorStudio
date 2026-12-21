@@ -12,7 +12,7 @@ export interface ToolCall {
   /** undefined while no result was seen (e.g. the run was killed). */
   isError?: boolean;
   resultText: string;
-  /** The CLI's log does not say how the command ended (Gemini, Antigravity): an empty answer proves nothing. */
+  /** The CLI's log does not say how the command ended (Antigravity): an empty answer proves nothing. */
   exitUnknown?: boolean;
   /** True when the CLI reported an explicit permission denial for this call. */
   permissionDenied: boolean;

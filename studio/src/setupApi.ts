@@ -6,9 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { allStatus, cliStatus, loginCommand, storeKey, type CliStatus } from './accounts.ts';
 import { PROBE_JA } from './explain.ts';
+import { olderThan } from './bins.ts';
 import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
-import { CLI_IDS, cliFor, modelCatalog, VENDORS, type Vendor } from './models.ts';
-import { clisOf, loadPresets, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, saveRoles, type RolesChoice } from './roles.ts';
+import { catalogDraft, decideCatalog, ignoreModels, modelNews, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
+import { CLI_IDS, cliFor, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
+import { clisOf, loadPresets, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, saveRoles, usePreset, type RolesChoice } from './roles.ts';
 import type { ScriptSpawner } from './serve.ts';
 import { approveSkill, fetchSkills, importFound, importSkill, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
 import { listProjects, tail, type GuiRun } from './projects.ts';
@@ -46,24 +48,30 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
   };
   const loginLog = (cli: string) => path.join(aiDir(cli), 'login.log');
   const loginGui = (cli: string) => path.join(aiDir(cli), 'login.gui.json');
+  const modelsGui = path.join(root, '.models', 'check.gui.json'); const modelsLog = path.join(root, '.models', 'check.log');
+  const refreshGui = path.join(root, '.models', 'refresh.gui.json'); const refreshLog = path.join(root, '.models', 'refresh.log');
+  const startedAt = (gui: string): number => { try { return Date.parse((JSON.parse(fs.readFileSync(gui, 'utf8')) as GuiRun).startedAt); } catch { return 0; } };
   const fetchedFile = path.join(root, '.skill-fetch.json');
 
   return {
     // ---- the CLIs, their billing and the roles' models ----
     'GET /api/ai': async () => {
       const roles = rolesFor(root);
+      const used = [...ROLE_KEYS.map((k) => roles[k]?.model), ...(roles.council ? [...roles.council.members, roles.council.chair] : [])].filter((m): m is string => !!m);
       const clis = (await (c.status ?? allStatus)()).map((s) => {
-        const auths = s.cli === 'agy' ? ['subscription'] : s.cli === 'gemini' ? ['apiKey'] : ['subscription', 'apiKey'];
+        const auths = ['subscription', 'apiKey'];
+        const waiting = [...new Set(used)].map(modelInfo).filter((m) => m?.minCli && cliFor(m.id) === s.cli && s.version && olderThan(s.version, m.minCli));
+        const outdated = waiting.length ? { need: waiting.map((m) => m!.minCli!).sort((a, b) => (olderThan(a, b) ? 1 : -1))[0], models: waiting.map((m) => m!.label) } : null;
         let login: string | null = null;
         // The same sign-in as a line for the terminal, in case the browser page does not open.
-        if (s.bin && s.cli !== 'gemini') try { const l = loginCommand(s.cli); login = [...Object.entries(l.env).filter(([k]) => k !== 'PATH').map(([k, v]) => `${k}=${shellWord(v)}`), shellWord(l.bin), ...l.args.map(shellWord)].join(' '); } catch { /* not installed */ }
-        return { ...s, checks: Object.fromEntries(auths.map((a) => [a, check(s.cli, a)])), login, signingIn: c.alive(loginGui(s.cli)), loginLog: fs.existsSync(loginLog(s.cli)) ? tail(loginLog(s.cli), 12) : null };
+        if (s.bin) try { const l = loginCommand(s.cli); login = [...Object.entries(l.env).filter(([k]) => k !== 'PATH').map(([k, v]) => `${k}=${shellWord(v)}`), shellWord(l.bin), ...l.args.map(shellWord)].join(' '); } catch { /* not installed */ }
+        return { ...s, outdated, checks: Object.fromEntries(auths.map((a) => [a, check(s.cli, a)])), login, signingIn: c.alive(loginGui(s.cli)), loginLog: fs.existsSync(loginLog(s.cli)) ? tail(loginLog(s.cli), 12) : null };
       });
       return {
         clis, chosen: fs.existsSync(rolesFile(root)), preset: roles.preset ?? null, billing: roles.billing, council: roles.council ?? null,
         models: Object.fromEntries(ROLE_KEYS.map((k) => [k, roles[k]?.model ?? ''])), needs: clisOf(roles),
         catalog: modelCatalog(), presets: loadPresets(),
-        cliOf: Object.fromEntries(VENDORS.map((v) => { const m = modelCatalog().models.find((x) => x.vendor === v)!.id; return [v, { subscription: cliFor(m, 'subscription'), apiKey: cliFor(m, 'apiKey') }]; })),
+        cliOf: Object.fromEntries(VENDORS.map((v) => { const m = modelCatalog().models.find((x) => x.vendor === v)!.id; return [v, cliFor(m)]; })),
       };
     },
     'POST /api/ai-roles': (_q, b: RolesChoice) => told(() => { saveRoles(root, b); return { ok: true }; }),
@@ -88,6 +96,25 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       fs.mkdirSync(work, { recursive: true });
       return c.spawnTracked(path.join(aiDir(cli), `${auth}.gui.json`), ['preflight', '--cli', cli, '--auth', auth, '--workdir', work, '--runs-root', path.join(aiDir(cli), 'records'), '--id', `check-${Date.now().toString(36)}`], path.join(aiDir(cli), `${auth}.log`), true);
     },
+    // ---- newer models ----
+    'GET /api/models-news': () => ({
+      ...modelNews(), checking: c.alive(modelsGui), refreshing: c.alive(refreshGui), budgetUsd: MODELS_BUDGET_USD,
+      refreshLog: fs.existsSync(refreshLog) ? tail(refreshLog, 20) : null, draft: catalogDraft(),
+    }),
+    // Free. The page asks for it by itself once a day (`auto`); a check that fails is not tried again within the hour.
+    'POST /api/models-check': (_q, b) => {
+      if (c.alive(modelsGui) || (b?.auto === true && Date.now() - startedAt(modelsGui) < 3_600_000)) return { started: false };
+      c.spawnTracked(modelsGui, ['models-check'], modelsLog, true);
+      return { started: true };
+    },
+    'POST /api/models-refresh': () => c.spawnTracked(refreshGui, ['models-refresh', '--root', root, ...rolesArgs(root)], refreshLog, true),
+    'POST /api/models-decide': (_q, b) => told(() => {
+      const preset = rolesFor(root).preset;
+      decideCatalog(b?.accept === true);
+      if (b?.accept === true && b?.follow === true && preset) usePreset(root, preset);
+      return { ok: true };
+    }),
+    'POST /api/models-ignore': (_q, b) => { ignoreModels((Array.isArray(b?.ids) ? b.ids : []).filter((x: unknown) => typeof x === 'string')); return { ok: true }; },
     // ---- the vendors' working notes ----
     'GET /api/guidance': () => ({
       budgetUsd: REFRESH_BUDGET_USD,

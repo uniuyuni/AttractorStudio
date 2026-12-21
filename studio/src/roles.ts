@@ -3,12 +3,12 @@
  *   config/roles.json                 the studio's defaults
  *   <projects root>/studio-roles.json the person's choice in the GUI (a preset, or their own mix)
  *   flags on the command line         one run
- * The CLI is not a setting: it follows from the model and the billing (models.ts).
+ * The CLI is not a setting: it follows from the model (models.ts).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cliFor, modelInfo, VENDORS, vendorOf, type Billing, type CliId } from './models.ts';
+import { cliFor, modelCatalog, modelInfo, VENDORS, vendorOf, type Billing, type CliId, type Preset } from './models.ts';
 import type { AuthMode } from './types.ts';
 
 export interface RoleDefault { model: string; auth: AuthMode }
@@ -83,7 +83,7 @@ export function loadRoles(file?: string): Roles {
 export function clisOf(r: Roles): { cli: CliId; auth: AuthMode }[] {
   const all = [r.build, r.coder, r.review, r.audit, ...[...(r.council?.members ?? []), r.council?.chair].map((m) => m && { model: m, auth: r.billing[vendorOf(m)] })];
   const found = new Map<string, { cli: CliId; auth: AuthMode }>();
-  for (const x of all) if (x) { const cli = cliFor(x.model, x.auth); found.set(`${cli}:${x.auth}`, { cli, auth: x.auth }); }
+  for (const x of all) if (x) { const cli = cliFor(x.model); found.set(`${cli}:${x.auth}`, { cli, auth: x.auth }); }
   return [...found.values()];
 }
 
@@ -94,8 +94,14 @@ export const rolesFor = (root: string): Roles => loadRoles(fs.existsSync(rolesFi
 /** `--roles FILE` for a run of a project under this root; nothing while the person has not chosen. */
 export const rolesArgs = (root: string): string[] => (fs.existsSync(rolesFile(root)) ? ['--roles', rolesFile(root)] : []);
 
-export interface Preset { id: string; label: string; summary: string; roles: Record<string, unknown> }
-export const loadPresets = (): Preset[] => (JSON.parse(fs.readFileSync(path.join(CONFIG, 'presets.json'), 'utf8')) as { presets: Preset[] }).presets;
+export const loadPresets = (): Preset[] => modelCatalog().presets;
+/** Follow a preset as it is now (after an approved change of the model list). */
+export function usePreset(root: string, id: string): void {
+  const p = loadPresets().find((x) => x.id === id);
+  if (!p) throw new Error('その組み合わせはありません');
+  const { council, ...models } = p.roles;
+  saveRoles(root, { preset: id, billing: rolesFor(root).billing, models, council: council as RolesChoice['council'] });
+}
 
 export interface RolesChoice { preset?: string; billing: unknown; models: Record<string, unknown>; council?: { members: unknown; chair: unknown } }
 /** Saves the person's choice. Only models the studio knows the price of: a cap needs one. */

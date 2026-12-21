@@ -38,6 +38,7 @@ import { headOf } from './gitOps.ts';
 import { isInspection } from './nextRun.ts';
 import { answerChat } from './chat.ts';
 import { refreshGuidance } from './guidanceRefresh.ts';
+import { checkModels, modelNews, refreshModels, saveCheck } from './modelCheck.ts';
 import { skillsForRun } from './skillLibrary.ts';
 import { digestHistory, draftDefinition, type Launch } from './drafts.ts';
 
@@ -99,6 +100,9 @@ const USAGE = `usage:
   studio eval-compare --a EVAL_JSON --b EVAL_JSON  (side by side; calls a difference only when k trials can show it)
   studio guidance-refresh --vendor anthropic|openai|google [--root DIR]  (a web reader checks the vendor's official pages and
               drafts an update of guidance/<vendor>.md for the person to approve in the GUI; at most $1)
+  studio models-check            (which models the vendors have now, compared with the studio's list; no model runs, no cost)
+  studio models-refresh [--root DIR]  (a web reader looks up prices and benchmarks of new models and drafts the next list
+              and presets for the person to approve in the GUI; at most $1)
   studio learn --run RUN_DIR     (the learning step for a finished run that skipped it, e.g. for lack of budget)
   studio recheck --run RUN_DIR   (a run stopped for safety: read its logs again with the current detector; when the stop
               was a detector error, clear it so the run can be resumed with the same --id. Launches nothing)
@@ -108,7 +112,7 @@ const USAGE = `usage:
   package registry hosts that build tool needs; the preflight builds a tiny project with it; see src/toolkits.ts),
   [--allow-read DIR]... (read-only folder outside the workdir, e.g. the node
   install) and [--require-cmd NAME]... (the preflight must see "NAME --version" work inside the confinement)
-  (--cli claude|codex|gemini|agy forces one CLI; by default it follows from the model and the billing in --roles)`;
+  (--cli claude|codex|agy forces one CLI; by default it follows from the model)`;
 
 const OPTIONS = {
   cli: { type: 'string' }, auth: { type: 'string' },
@@ -175,15 +179,15 @@ async function main(): Promise<number> {
   const rest = dd >= 0 ? all.slice(0, dd) : all;
   const passOn = dd >= 0 ? all.slice(dd + 1) : [];
   const { values: v } = parseArgs({ args: rest, options: OPTIONS });
-  // --cli forces one CLI; otherwise it follows from the model and the billing.
-  const pick = (model: string, auth: AuthMode) => (v.cli ? getAdapter(v.cli) : adapterFor(model, auth));
+  // --cli forces one CLI; otherwise it follows from the model.
+  const pick = (model: string) => (v.cli ? getAdapter(v.cli) : adapterFor(model));
   const auth = authOf(v.auth ?? 'subscription');
-  const common = { adapter: v.model ? pick(v.model, auth) : getAdapter(v.cli ?? 'claude'), auth, exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']), toolkits: toolkitNames(v.toolkit) };
+  const common = { adapter: v.model ? pick(v.model) : getAdapter(v.cli ?? 'claude'), auth, exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']), toolkits: toolkitNames(v.toolkit) };
 
   /** The CLI and billing of one helper role: its own setting, or the vendor's when another model was named. */
   const cliOf = (model: string, d: { model: string; auth: AuthMode }, roles = loadRoles(v.roles)) => {
     const a = authOf(v.auth ?? (model === d.model ? d.auth : roles.billing[vendorOf(model)]));
-    return { adapter: pick(model, a), auth: a };
+    return { adapter: pick(model), auth: a };
   };
 
   if (cmd === 'serve') {
@@ -412,12 +416,26 @@ async function main(): Promise<number> {
     console.log(d.ok ? `definition draft written ($${d.costUsd.toFixed(2)})` : `draft has problems: ${d.problems.join('; ')}`);
     return d.ok ? 0 : 3;
   }
+  if (cmd === 'models-check') {
+    saveCheck(await checkModels());
+    const n = modelNews();
+    for (const x of n.vendors) console.log(`${x.vendor}: ${x.ok ? `${x.ids.length} models` : 'no list'} (${x.note})`);
+    console.log(n.fresh.length ? `NEW: ${n.fresh.map((f) => f.id).join(', ')}` : 'nothing new');
+    return 0;
+  }
+  if (cmd === 'models-refresh') {
+    const roles = loadRoles(v.roles);
+    const cfg = webCapable(roles.concierge ?? roles.build, roles.billing);
+    const r = await refreshModels(projectsRoot(v.root), cfg.model, (o) => runRole({ adapter: adapterFor(cfg.model), auth: cfg.auth, exec: runProcess, ...o, timeoutMs: 20 * 60_000 }));
+    console.log(r.ok ? `models draft written ($${r.costUsd.toFixed(2)}); approve it in the GUI` : `no usable draft ($${r.costUsd.toFixed(2)}): ${r.problems.join('; ')}`);
+    return r.ok ? 0 : 3;
+  }
   if (cmd === 'guidance-refresh') {
     const vendor = VENDORS.find((x) => x === v.vendor);
     if (!vendor) throw new Error(`--vendor must be one of: ${VENDORS.join(', ')}`);
     const roles = loadRoles(v.roles);
     const cfg = webCapable(roles.concierge ?? roles.build, roles.billing);
-    const r = await refreshGuidance(projectsRoot(v.root), vendor, cfg.model, (o) => runRole({ adapter: adapterFor(cfg.model, cfg.auth), auth: cfg.auth, exec: runProcess, ...o, timeoutMs: 20 * 60_000 }));
+    const r = await refreshGuidance(projectsRoot(v.root), vendor, cfg.model, (o) => runRole({ adapter: adapterFor(cfg.model), auth: cfg.auth, exec: runProcess, ...o, timeoutMs: 20 * 60_000 }));
     console.log(r.ok ? `guidance draft written ($${r.costUsd.toFixed(2)}); approve it in the GUI` : `no usable draft ($${r.costUsd.toFixed(2)}): ${r.problems.join('; ')}`);
     return r.ok ? 0 : 3;
   }

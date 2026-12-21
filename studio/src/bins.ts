@@ -1,6 +1,8 @@
 /** Where the AI CLIs are installed on this machine. */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { modelInfo } from './models.ts';
 
 /** CLIs installed as node scripts need `node`: the one running the studio is added last, so it changes nothing else. */
 export function pathWithNode(envPath = process.env.PATH ?? ''): string {
@@ -15,6 +17,21 @@ export function findBin(id: string, env: NodeJS.ProcessEnv = process.env): strin
   if (own) return runs(own) ? own : null;
   return pathWithNode(env.PATH).split(path.delimiter).filter((d) => path.isAbsolute(d)).map((d) => path.join(d, id)).find(runs) ?? null;
 }
+
+/** Why the installed CLI cannot run this model, or null. Asked before a start: the check itself runs on another model. */
+export function cliTooOld(id: string, model: string, bin = findBin(id)): string | null {
+  const need = modelInfo(model)?.minCli;
+  if (!need || !bin) return null;
+  let out = '';
+  try { out = execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, PATH: pathWithNode() }, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; }
+  const have = /\d+\.\d+\.\d+/.exec(out)?.[0];
+  return have && olderThan(have, need) ? `${model} needs ${id} ${need} or later; ${have} is installed` : null;
+}
+export const olderThan = (have: string, need: string): boolean => {
+  const [a, b] = [have, need].map((v) => v.split('.').map(Number)) as [number[], number[]];
+  const i = b.findIndex((n, k) => n !== (a[k] ?? 0));
+  return i >= 0 && (a[i] ?? 0) < b[i]!;
+};
 
 /** The folders a confined CLI must be able to read to start at all: its own package and node's. */
 export function installDirs(bin: string): string[] {

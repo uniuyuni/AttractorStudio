@@ -324,7 +324,7 @@ test('council: a flat round calls it before the next build; members answer, crit
   const roles = f.calls.map((c) => c.role);
   assert.deepEqual(roles, ['build', 'audit', 'build', 'audit', 'council', 'council', 'council', 'council', 'council', 'council', 'chair', 'build', 'audit']);
   const council = f.calls.filter((c) => c.role === 'council');
-  assert.deepEqual(council.slice(0, 3).map((c) => c.cfg.model), ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5']);
+  assert.deepEqual(council.slice(0, 3).map((c) => c.cfg.model), ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6']);
   assert.match(council[0]!.prompt, /flat: the pass count stayed at 1/);
   // the critique of member 1 shows its own answer and the two others, without model names
   assert.match(council[3]!.prompt, /ANSWER 1/); assert.match(council[3]!.prompt, /Member A\n.*ANSWER 2/); assert.match(council[3]!.prompt, /Member B\n.*ANSWER 3/);

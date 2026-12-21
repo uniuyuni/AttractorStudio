@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { cliStatus, loginCommand, storeKey, type CliStatus } from '../src/accounts.ts';
 import { decideDraft, draftFileOf, guidanceProblems, guidanceText, guidanceViews, parseGuidance, roleGuidance, saveDraft } from '../src/guidance.ts';
 import { refreshGuidance } from '../src/guidanceRefresh.ts';
@@ -30,7 +31,7 @@ test('CLI status asks only yes-or-no questions; a key goes to the keychain on st
   process.env.STUDIO_HOME = tmp('home-');
   try {
     assert.deepEqual(await cliStatus('codex', run, () => '/x/codex'), { cli: 'codex', vendor: 'openai', bin: '/x/codex', version: '0.179.0', signedIn: false, hasKey: true });
-    assert.equal((await cliStatus('gemini', run, () => null)).bin, null);
+    assert.equal((await cliStatus('agy', run, () => null)).bin, null);
     calls.length = 0;
     const key = 'sk-test_0123456789abcdef';
     await storeKey('codex', key, run);
@@ -38,7 +39,7 @@ test('CLI status asks only yes-or-no questions; a key goes to the keychain on st
     assert.match(calls[0]!.stdin!, /add-generic-password -U -a studio -s "openai-api-key" -w "sk-test_/);
     await assert.rejects(storeKey('codex', 'short', run), /形ではありません/);
     await assert.rejects(storeKey('codex', 'aaaaaaaaaaaaaaaaaaaaaaaa"\ndelete', run), /形ではありません/);
-    await assert.rejects(storeKey('agy', key, run), /使いません/);
+    await assert.rejects(storeKey('gemini', key, run), /知りません/);
     const l = loginCommand('codex', () => '/x/codex');
     assert.equal(l.env.CODEX_HOME, path.join(process.env.STUDIO_HOME, 'codex'), 'not the person\'s everyday Codex home');
     assert.throws(() => loginCommand('gemini', () => '/x/gemini'), /サインインがありません/);
@@ -170,4 +171,11 @@ test('the settings pages\' API: choose models, check a CLI, and a run refuses a 
     assert.ok(calls.at(-1)!.includes('--skill-build') && calls.at(-1)!.includes('--roles'));
     assert.deepEqual((await call('GET', '/api/skills')).data.skills[0].usedBy, ['demo']);
   } finally { server.close(); }
+});
+
+test('the page\'s scripts share one scope without declaring a name twice', () => {
+  const web = path.join(import.meta.dirname, '../web');
+  const order = [...fs.readFileSync(path.join(web, 'index.html'), 'utf8').matchAll(/src="\/?([\w-]+\.js)"/g)].map((m) => m[1]!);
+  assert.equal(order.length, 3);
+  assert.doesNotThrow(() => new vm.Script(order.map((f) => fs.readFileSync(path.join(web, f), 'utf8')).join('\n')));
 });

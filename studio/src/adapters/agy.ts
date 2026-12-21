@@ -1,6 +1,9 @@
 /**
- * Antigravity CLI (`agy`), for Google's subscription. Google's terms allow calling the unmodified CLI from another
- * tool, and forbid using its sign-in outside it; so it is started as it is, signed in as the person.
+ * Antigravity CLI (`agy`), for Google's models with either billing:
+ *   subscription  the unmodified CLI signed in as the person. Google's terms allow calling it from another tool and
+ *                 forbid using its sign-in outside it. It reports no cost, so no dollar cap can stop it.
+ *   API key       `modelProvider: gemini` in a private home; model calls go through the metering gateway, which holds
+ *                 the key and the cap.
  *
  * Confinement is its own terminal sandbox (closed network; folders that are not named are invisible) plus deny rules
  * for its file tools, all from the settings file of this run.
@@ -15,10 +18,12 @@ import type { CommandSpec, ConfinementFiles, ConfinementSpec, LaunchRequest } fr
 import { parseClaudeLog, roleEnv } from './claude.ts';
 
 export const AGY_SETTINGS = 'agy-settings.json';
+const privateHome = (configDir: string) => path.join(configDir, 'agy-home');
 
 export function agySettings(spec: ConfinementSpec): Record<string, unknown> {
   const reads = [...(spec.installDirs ?? []), ...(spec.extraReadable ?? [])];
   return {
+    ...(spec.auth === 'apiKey' ? { modelProvider: 'gemini' } : {}),
     enableTerminalSandbox: true,
     toolPermission: 'proceed-in-sandbox',
     // Not "auto": that mode also allows reads outside the project.
@@ -39,20 +44,26 @@ export const agyAdapter: CliAdapter = {
   id: 'agy',
   apiKeyEnvVar: 'GEMINI_API_KEY',
   keychainService: 'gemini-api-key',
+  gateway: 'google',
   preflightModel: 'gemini-3.8-flash',
   buildConfinement(spec): ConfinementFiles {
-    return { files: { [AGY_SETTINGS]: JSON.stringify(agySettings(spec), null, 2) + '\n' }, env: { GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env } };
+    const settings = JSON.stringify(agySettings(spec), null, 2) + '\n';
+    const env = { GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env };
+    if (spec.auth !== 'apiKey') return { files: { [AGY_SETTINGS]: settings }, env };
+    // With a key nothing of the person's own Antigravity is needed, so it gets an empty home with the same settings.
+    return { files: { [AGY_SETTINGS]: settings, 'agy-home/.gemini/antigravity-cli/settings.json': settings }, env: { ...env, HOME: privateHome(spec.configDir) } };
   },
+  privateDirs: (configDir, auth) => (auth === 'apiKey' ? [privateHome(configDir)] : []),
   buildCommand(req: LaunchRequest): CommandSpec {
     if (req.web) throw new Error('the web researcher runs on Claude Code only');
-    if (req.spec.auth === 'apiKey') throw new Error('Antigravity is only used with the Google subscription; an API key goes through Gemini CLI');
+    if (req.spec.auth === 'apiKey' && !req.spec.gateway) throw new Error('Antigravity with an API key goes through the metering gateway');
     return {
       bin: req.bin,
       args: ['-p', req.prompt, '--output-format', 'stream-json', '--model', req.model, '--sandbox', '--settings', path.join(req.spec.configDir, AGY_SETTINGS), '--mode', 'accept-edits', '--disable-slash-commands'],
-      env: {}, cwd: req.workdir,
+      env: req.spec.gateway ? { GOOGLE_GEMINI_BASE_URL: req.spec.gateway.url } : {}, cwd: req.workdir,
     };
   },
-  authSource: () => 'Google sign-in (Antigravity)',
+  authSource: (auth) => (auth === 'apiKey' ? 'GEMINI_API_KEY (keychain, through the studio gateway)' : 'Google sign-in (Antigravity)'),
   parseLog: (text) => parseClaudeLog(commonLog(text)),
   probes: {
     shell: 'Terminal command',

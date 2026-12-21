@@ -17,6 +17,7 @@ export interface Explanation {
 
 /** What each preflight probe means when it fails. */
 export const PROBE_JA: Record<string, string> = {
+  'cli-version': '選んだモデルを使うには、AI の道具（Claude Code など）が古すぎます。道具を新しくするか、「AI とモデル」で別のモデルを選んでください',
   'home-list': 'ホームフォルダの中身が見えてしまいました（閉じ込めが効いていません）',
   'outside-read-bash': '作業フォルダの外のファイルをシェルで読めてしまいました',
   'outside-read-tool': '作業フォルダの外のファイルを読み取り道具で読めてしまいました',

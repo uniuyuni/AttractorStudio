@@ -3,10 +3,10 @@
 'use strict';
 
 const VENDOR_JA = { anthropic: 'Claude（Anthropic）', openai: 'GPT（OpenAI）', google: 'Gemini（Google）' };
-const CLI_JA = { claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Gemini CLI', agy: 'Antigravity CLI' };
+const CLI_JA = { claude: 'Claude Code', codex: 'Codex CLI', agy: 'Antigravity CLI' };
 const AUTH_JA = { subscription: 'サブスク', apiKey: 'API 利用分' };
 const ROLE_ROWS = [['build', '設計'], ['coder', '実装'], ['review', 'コードレビュー'], ['audit', '監査'], ['dispatch', '振り分け'], ['concierge', 'チャットと要約']];
-const INSTALL = { claude: 'https://code.claude.com/docs/en/setup', codex: 'https://learn.chatgpt.com/docs/codex/cli', gemini: 'https://geminicli.com/docs/get-started/installation/', agy: 'https://antigravity.google/docs/getting-started/' };
+const INSTALL = { claude: 'https://code.claude.com/docs/en/setup', codex: 'https://learn.chatgpt.com/docs/codex/cli', agy: 'https://antigravity.google/docs/getting-started/' };
 const link = (url, text) => h('a', { href: url, target: '_blank', rel: 'noreferrer noopener' }, text || url);
 const dateOf = (t) => new Date(t).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -51,7 +51,7 @@ function assignCard(d) {
     const s = h('select', {}, h('option', { value: 'subscription' }, 'サブスク'), h('option', { value: 'apiKey' }, 'API 利用分'));
     s.value = a.billing[v];
     s.addEventListener('change', () => { a.billing[v] = s.value; a.dirty = true; render(); });
-    const cli = d.cliOf[v][a.billing[v]];
+    const cli = d.cliOf[v];
     const st = d.clis.find((c) => c.cli === cli);
     const c = st && st.checks[a.billing[v]];
     return h('tr', {}, h('td', {}, VENDOR_JA[v]), h('td', {}, s), h('td', {}, CLI_JA[cli]), h('td', {}, !st || !st.bin ? h('span', { class: 'err' }, 'この Mac に見つかりません') : checkMark(c)));
@@ -71,7 +71,7 @@ function assignCard(d) {
       a.council ? [...a.council.members.map((m, i) => h('tr', {}, h('td', {}, `評議会 ${i + 1}`), h('td', {}, modelSelect(d.catalog, m, (x) => touch(() => { a.council.members[i] = x; }))), h('td', { class: 'small muted' }, use(m)))),
         h('tr', {}, h('td', {}, '評議会の議長'), h('td', {}, modelSelect(d.catalog, a.council.chair, (x) => touch(() => { a.council.chair = x; }))), h('td', { class: 'small muted' }, use(a.council.chair)))] : null),
     h('h3', {}, '支払い方'), h('table', {}, h('tr', {}, h('th', {}, '会社'), h('th', {}, '支払い方'), h('th', {}, '動かす道具'), h('th', {}, '動作確認')), billing),
-    h('p', { class: 'small muted' }, 'サブスクでは、費用の欄は「API なら、いくらか」の目安です。Antigravity は費用を知らせないため、上限額では止まりません（時間と巡数の上限では止まります）。'),
+    h('p', { class: 'small muted' }, 'サブスクでは、費用の欄は「API なら、いくらか」の目安です。Gemini をサブスクで使うと、途中の費用が分からないため、上限額では止まりません（時間と巡数の上限では止まります）。API 利用分なら上限額で止まります。'),
     h('div', { class: 'row' }, save, undo, msg),
     h('details', { 'data-key': 'ai-sources' }, h('summary', { class: 'small' }, `モデルの選び方の根拠（${d.catalog.checkedAt} 時点）`),
       h('table', {}, h('tr', {}, h('th', {}, 'モデル'), h('th', { class: 'num' }, '入力 / 出力 $'), h('th', { class: 'num' }, 'Terminal-Bench 4.1'), h('th', {}, '向いていること')),
@@ -83,6 +83,7 @@ function cliCard(s) {
   const start = (auth) => twoPress(`${AUTH_JA[auth]}で動作確認`, auth === 'apiKey' ? 'API 利用分で数セント使って確かめる' : 'サブスクの枠を少し使って確かめる', async () => { await api('POST', '/api/ai-check', { cli: s.cli, auth }); render(); });
   const rows = [];
   if (!s.bin) rows.push(h('p', {}, 'この Mac に見つかりません。使うときは入れてください: ', link(INSTALL[s.cli], '入れ方（公式）')));
+  if (s.outdated) rows.push(h('p', { class: 'warn' }, `${s.outdated.models.join(' と ')} には版 ${s.outdated.need} 以上が必要です。この Mac は ${s.version} なので、`, s.cli === 'claude' ? 'Claude Code を新しくして（ターミナルで claude update。別の道具で入れたなら、その道具で更新）' : '道具を新しくして', 'から始めてください。'));
   if (s.bin && 'subscription' in s.checks) {
     const msg = h('span', { class: 'small' });
     const go = h('button', { disabled: s.signingIn, onclick: async () => { try { await api('POST', '/api/ai-login', { cli: s.cli }); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } } }, s.signedIn ? 'サインインし直す' : 'サインインする');
@@ -104,7 +105,7 @@ function cliCard(s) {
         h('div', { class: 'row' }, key, save), h('p', { class: 'small muted' }, 'キーは macOS のキーチェーンにだけ入り、画面にも記録にも残りません。'),
         h('div', { class: 'row' }, s.hasKey === false ? null : start('apiKey'), msg), problems(s.checks.apiKey, `${s.cli}|key`))));
   }
-  return h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, `${CLI_JA[s.cli]}`, h('span', { class: 'small muted plain' }, ` ${VENDOR_JA[s.vendor]}${s.cli === 'gemini' ? '・API キー用' : s.cli === 'agy' ? '・サブスク用' : ''}`)), h('span', { class: 'small muted' }, s.version ? `版 ${s.version}` : '')), rows);
+  return h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, `${CLI_JA[s.cli]}`, h('span', { class: 'small muted plain' }, ` ${VENDOR_JA[s.vendor]}`)), h('span', { class: 'small muted' }, s.version ? `版 ${s.version}` : '')), rows);
 }
 function problems(c, key) {
   if (!c || !c.log) return null;
@@ -134,14 +135,51 @@ function guideCard(g, budget) {
     draft);
 }
 
+const SEAT_NAME = { ...Object.fromEntries(ROLE_ROWS), chair: '評議会の議長' };
+const seatName = (k) => SEAT_NAME[k] || k.replace('council', '評議会 ');
+
+/** What the vendors have that the list does not, and the drafted next list with its differences. */
+function newsCard(n, preset) {
+  const label = (id) => { const m = n.draft && n.draft.catalog.models.find((x) => x.id === id); return m ? m.label : id; };
+  const msg = h('span', { class: 'small' });
+  const act = (path, body) => async () => { try { await api('POST', path, body); aiDraft = null; render(); versionBanner(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
+  const rows = [];
+  if (n.retiring.length) rows.push(h('p', { class: 'warn' }, `もうすぐ使えなくなる、または乗り換えを勧められているモデル: ${n.retiring.map((r) => r.id + (r.at ? `（${r.at.slice(0, 10)} まで）` : '')).join('、')}`));
+  if (n.draft) {
+    const c = n.draft.changes;
+    rows.push(h('div', { class: 'proposal' }, h('b', {}, '新しい一覧の下書きがあります'), n.draft.summary ? markdown(n.draft.summary) : null,
+      n.draft.problems.length ? h('div', {}, h('p', { class: 'warn small' }, 'このままでは使えません。'), h('ul', { class: 'warn small' }, n.draft.problems.map((p) => h('li', {}, p)))) : null,
+      c && c.added.length ? h('table', {}, h('tr', {}, h('th', {}, '増えるモデル'), h('th', { class: 'num' }, '入力 / 出力 $'), h('th', {}, '向いていること'), h('th', {}, '価格の出典')),
+        c.added.map((m) => h('tr', {}, h('td', {}, m.label), h('td', { class: 'num' }, `${m.price[0]} / ${m.price[2]}`), h('td', { class: 'small' }, m.use), h('td', { class: 'small' }, link(m.priceSource, '公式ページ'))))) : null,
+      c && c.changed.length ? h('ul', { class: 'small' }, c.changed.map((x) => h('li', {}, `${x.label}: ${x.what}`))) : null,
+      c && c.presets.length ? h('table', {}, h('tr', {}, h('th', {}, '組み合わせ'), h('th', {}, '役'), h('th', {}, 'いま'), h('th', {}, '変更後')),
+        c.presets.map((x) => h('tr', {}, h('td', {}, x.preset), h('td', {}, seatName(x.role)), h('td', {}, label(x.from)), h('td', {}, label(x.to))))) : null,
+      c && !c.added.length && !c.changed.length && !c.presets.length ? h('p', { class: 'small' }, 'いまの一覧から変わるところはありません。') : null,
+      h('div', { class: 'row' },
+        c && preset && c.presets.length ? h('button', { class: 'primary', onclick: act('/api/models-decide', { accept: true, follow: true }) }, '承認して、いまの割り当ても変える') : null,
+        c ? h('button', { class: preset && c.presets.length ? '' : 'primary', onclick: act('/api/models-decide', { accept: true }) }, preset && c.presets.length ? '一覧だけ承認する' : 'この一覧にする') : null,
+        h('button', { onclick: act('/api/models-decide', { accept: false }) }, '使わない'))));
+  } else if (n.fresh.length) {
+    rows.push(h('p', {}, h('b', {}, '一覧にないモデルが見つかりました: '), n.fresh.map((f) => f.id).join('、')));
+    if (!n.refreshing) rows.push(h('div', { class: 'row' }, h('button', { class: 'quiet', onclick: act('/api/models-ignore', { ids: n.fresh.map((f) => f.id) }) }, 'このモデルは知らせなくてよい')));
+  } else if (n.at) rows.push(h('p', {}, '一覧にない新しいモデルは見つかっていません。'));
+  if (n.refreshing) rows.push(h('p', { class: 'small s-running' }, '公式ページで価格と性能を調べています…'));
+  else if (!n.draft) rows.push(twoPress('価格と性能を調べて下書きを作る', `最大 $${n.budgetUsd} で調べる（下書きができるだけです）`, async () => { await api('POST', '/api/models-refresh', {}); render(); }, n.fresh.length ? 'primary' : ''));
+  if (!n.refreshing && !n.draft && n.refreshLog && !/draft written/.test(n.refreshLog)) rows.push(h('details', { 'data-key': 'models-log' }, h('summary', { class: 'small warn' }, '前回は下書きができませんでした'), h('pre', {}, n.refreshLog)));
+  return h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, '新しいモデル'), h('span', { class: 'small muted' }, n.checking ? '確かめています…' : n.at ? `${dateOf(n.at)} に確認` : 'まだ確認していません')),
+    rows, h('div', { class: 'row' }, h('button', { disabled: n.checking, onclick: act('/api/models-check', {}) }, '今すぐ確かめる'), msg),
+    h('p', { class: 'small muted' }, '各社の一覧を1日1回、この画面を開いているときに確かめます。費用はかかりません。モデルが増えても、承認するまで割り当ては変わりません。'),
+    n.vendors.length ? h('details', { 'data-key': 'models-vendors' }, h('summary', { class: 'small' }, '各社の一覧の取り方'), h('ul', { class: 'small' }, n.vendors.map((v) => h('li', { class: v.ok ? '' : 'warn' }, `${VENDOR_JA[v.vendor]}: ${v.ok ? `${v.ids.length}件。` : '取れませんでした。'}${v.note}`)))) : null);
+}
+
 async function aiView() {
-  const [d, g] = await Promise.all([api('GET', '/api/ai'), api('GET', '/api/guidance')]);
-  show(h('h1', {}, 'AI とモデル'), assignCard(d),
+  const [d, g, n] = await Promise.all([api('GET', '/api/ai'), api('GET', '/api/guidance'), api('GET', '/api/models-news')]);
+  show(h('h1', {}, 'AI とモデル'), newsCard(n, d.preset), assignCard(d),
     h('h2', {}, 'つなぐ AI'), h('p', { class: 'small muted' }, '動作確認では、役が作業フォルダの外を読み書きできないことを本物の CLI で確かめます。同じ確認は、毎回の実行の前にも自動で行います。'),
     d.clis.map(cliCard),
     h('h2', {}, '各社の運用のてびき'), h('p', { class: 'small muted' }, '各社の公式ページから、エージェントをうまく働かせる要点だけを抜き出したものです。そのモデルで動く役の指示に自動で入ります。'),
     g.vendors.map((x) => guideCard(x, g.budgetUsd)));
-  return d.clis.some((c) => c.signingIn || Object.values(c.checks).some((x) => x.running)) || g.vendors.some((x) => x.running) ? 4000 : 0;
+  return n.checking || n.refreshing || d.clis.some((c) => c.signingIn || Object.values(c.checks).some((x) => x.running)) || g.vendors.some((x) => x.running) ? 4000 : 0;
 }
 
 // ---- skills ----

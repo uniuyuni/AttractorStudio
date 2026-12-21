@@ -1,5 +1,5 @@
 /**
- * The metering gateway: how Codex and Gemini CLI use an API key.
+ * The metering gateway: how Codex and Antigravity use an API key.
  *
  * Neither CLI can cap its own spending in dollars, and a key in a CLI's environment is one `printenv` away from the
  * model. So the CLI is pointed at this small server on 127.0.0.1 with a placeholder key. The gateway
@@ -36,6 +36,7 @@ function allowed(vendor: GatewayVendor, method: string, path: string, model: str
     if (method === 'GET' && p === '/v1/models') return 'free';
     return method === 'POST' && (p === '/v1/responses' || p === '/v1/responses/compact') ? 'model' : null;
   }
+  if (method === 'GET' && /^\/v1(?:beta|alpha)?\/models(\/[\w.-]+)?$/.test(p)) return 'free';
   const m = /^\/v1(?:beta|alpha)?\/models\/([\w.-]+):(\w+)$/.exec(p);
   if (method !== 'POST' || !m || m[1] !== model) return null;
   return m[2] === 'countTokens' ? 'free' : m[2] === 'generateContent' || m[2] === 'streamGenerateContent' ? 'model' : null;

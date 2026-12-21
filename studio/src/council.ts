@@ -20,8 +20,8 @@ import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 
 export const MAX_COUNCILS = 2;
 export const COUNCIL_BUDGET_USD = 3;
-export const DEFAULT_MEMBERS = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5'];
-export const DEFAULT_CHAIR = 'claude-opus-5-5';
+export const DEFAULT_MEMBERS = ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6'];
+export const DEFAULT_CHAIR = 'claude-opus-5-6';
 
 export type TriggerKind = 'flat' | 'persistent' | 'regression' | 'lead';
 export interface Trigger { kind: TriggerKind; detail: string }

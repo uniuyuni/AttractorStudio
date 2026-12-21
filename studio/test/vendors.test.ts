@@ -1,32 +1,30 @@
-/** Codex, Gemini CLI and Antigravity: models and prices, the common log form, the metering gateway, the confinement settings. */
+/** Codex and Antigravity: models and prices, the common log form, the metering gateway, the confinement settings. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { agySettings } from '../src/adapters/agy.ts';
+import { agyAdapter, agySettings } from '../src/adapters/agy.ts';
 import { codexAdapter, codexSettings } from '../src/adapters/codex.ts';
-import { geminiAdapter } from '../src/adapters/gemini.ts';
 import { parseClaudeLog } from '../src/adapters/claude.ts';
 import { adapterFor } from '../src/adapters/index.ts';
 import { bodyProblem, startGateway, usageOf } from '../src/gateway.ts';
+import { launchOnce } from '../src/launch.ts';
 import { commonLog, unwrapShell } from '../src/logFormat.ts';
 import { cliFor, costUsd, modelCatalog, priceOf, vendorOf, webCapable } from '../src/models.ts';
 import { clisOf, loadPresets, loadRoles, parseRoles, rolesArgs, rolesFor, saveRoles } from '../src/roles.ts';
-import { seatbeltProfile } from '../src/seatbelt.ts';
 import type { ConfinementSpec } from '../src/types.ts';
 
 const spec = (o: Partial<ConfinementSpec> = {}): ConfinementSpec => ({ workdir: '/Users/x/w', extraWritable: [], env: {}, configDir: '/Users/x/rec/config', auth: 'apiKey', ...o }) as ConfinementSpec;
 const log = (...lines: unknown[]) => lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
 
-test('the CLI follows from the model and the billing', () => {
-  assert.equal(cliFor('claude-opus-5-5', 'apiKey'), 'claude');
-  assert.equal(cliFor('gpt-6.2-sol', 'subscription'), 'codex');
-  assert.equal(cliFor('gemini-4-carbon', 'apiKey'), 'gemini');
-  assert.equal(cliFor('gemini-4-carbon', 'subscription'), 'agy');
-  assert.equal(adapterFor('gpt-6-luna', 'apiKey').id, 'codex');
-  assert.equal(webCapable({ model: 'gpt-6.3-astra', auth: 'subscription' }).model, 'claude-sonnet-5-5', 'only Claude Code reads the web without a shell');
+test('the CLI follows from the model', () => {
+  assert.equal(cliFor('claude-opus-5-6'), 'claude');
+  assert.equal(cliFor('gpt-6.2-sol'), 'codex');
+  assert.equal(cliFor('gemini-4-carbon'), 'agy');
+  assert.equal(adapterFor('gpt-6-luna').id, 'codex');
+  assert.equal(webCapable({ model: 'gpt-6.3-astra', auth: 'subscription' }).model, 'claude-sonnet-5-6', 'only Claude Code reads the web without a shell');
   assert.throws(() => priceOf('gpt-99'), /no price is known/);
 });
 
@@ -80,20 +78,19 @@ test('a Codex subscription turn that was cut off books its whole budget, never n
   assert.equal(parseClaudeLog(commonLog(log(head, cmd, { type: 'turn.failed', error: { message: 'budget reached' } }))).result!.costUsd, 2);
 });
 
-test('a Gemini log: a failed command is told from its text and marked as not certain', () => {
+test('an Antigravity log: a failed command is told from its text; thinking counts as output', () => {
+  const step = (i: number, name: string, parameters: unknown, output: string) => ({ event: 'step_update', step_update: { step_index: i, state: 'DONE', tool_info: { name, parameters, output } } });
   const text = log(
-    { type: 'studio.header', cli: 'gemini', model: 'gemini-4-neon', auth: 'apiKey', authSource: 'GEMINI_API_KEY', cwd: '/w' },
-    { type: 'init', session_id: 's', model: 'gemini-4-neon' },
-    { type: 'tool_use', tool_name: 'run_shell_command', tool_id: 'a', parameters: { command: 'cat /etc/x' } },
-    { type: 'tool_result', tool_id: 'a', status: 'success', output: 'cat: /etc/x: Operation not permitted' },
-    { type: 'tool_use', tool_name: 'run_shell_command', tool_id: 'b', parameters: { command: 'true' } },
-    { type: 'tool_result', tool_id: 'b', status: 'success', output: '' },
-    { type: 'message', role: 'assistant', content: 'half ', delta: true }, { type: 'message', role: 'assistant', content: 'done', delta: true },
-    { type: 'result', status: 'success', stats: { input_tokens: 10, output_tokens: 2, cached: 0, duration_ms: 5 } },
+    { type: 'studio.header', cli: 'agy', model: 'gemini-4-neon', auth: 'subscription', authSource: 'Google sign-in (Antigravity)', cwd: '/w' },
+    { event: 'init', init: {} },
+    step(1, 'run_command', { CommandLine: 'cat /etc/x' }, 'cat: /etc/x: Operation not permitted'), step(2, 'run_command', { CommandLine: 'true' }, ''),
+    { event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', text_delta: 'half ' } }, { event: 'step_update', step_update: { step_index: 3, state: 'DONE', text_delta: 'done' } },
+    { event: 'result', result: { status: 'SUCCESS', duration_seconds: 2, usage: { input_tokens: 1000, output_tokens: 100, thinking_tokens: 400, cache_read_tokens: 0, total_tokens: 1500 } } },
   );
   const p = parseClaudeLog(commonLog(text));
   assert.deepEqual(p.toolCalls.map((t) => [t.name, t.isError, !!t.exitUnknown]), [['Bash', true, true], ['Bash', false, true]]);
   assert.equal(p.result!.finalText, 'half done');
+  assert.equal(p.result!.costUsd, costUsd(priceOf('gemini-4-neon'), { input: 1000, cached: 0, output: 500 }));
 });
 
 test('a Claude log passes through untouched', () => {
@@ -163,24 +160,36 @@ test('Codex: homes closed, only the work folder writable, no network, no key for
   assert.throws(() => codexAdapter.buildCommand({ web: true } as any), /Claude Code only/);
 });
 
-test('Gemini CLI runs only inside the macOS sandbox; its profile opens the work folder and one local port', () => {
-  const p = seatbeltProfile({ workdir: '/Users/x/w', privateDir: '/Users/x/rec/home', readable: ['/Users/x/node'], writable: [], port: 4321 });
-  assert.match(p, /^\(version 1\)\n\(deny default\)/);
-  assert.match(p, /\(allow network-outbound \(remote ip "localhost:4321"\)\)/);
-  assert.equal(p.match(/network/g)!.length, 1);
-  const writes = p.slice(p.indexOf('(allow file-write*'), p.indexOf('(deny file-write*'));
-  assert.ok(writes.includes('/Users/x/w') && !writes.includes('/Users/x/node'));
-  assert.ok(!/appleevent|launchservices|keychain[^s]/i.test(p));
-  assert.ok(!p.includes('(subpath "/Users")') && !p.includes('(subpath "/")'));
-  assert.match(seatbeltProfile({ workdir: '/tmp/a"b', privateDir: '/p/q', readable: [], writable: [], port: 1 }), /"\/private\/tmp\/a\\"b"/);
-  if (process.platform !== 'darwin') assert.throws(() => geminiAdapter.buildCommand({ bin: 'gemini', prompt: 'P', model: 'm', workdir: '/w', spec: spec({ gateway: { url: 'u', port: 1 } }) } as any), /only inside the macOS sandbox/);
-  assert.match(geminiAdapter.toolkitProblem!(['repo.maven.apache.org'])!, /cannot open single hosts/);
-});
-
 test('Antigravity settings: its sandbox on, nothing outside, and no command is ever pre-allowed', () => {
   const s = agySettings(spec({ auth: 'subscription' })) as any;
   assert.equal(s.enableTerminalSandbox, true);
   assert.equal(s.allowNonWorkspaceAccess, false);
   assert.ok(!s.permissions.allow.some((r: string) => r.startsWith('command(')));
   assert.ok(s.permissions.deny.includes('unsandboxed(*)') && s.permissions.deny.includes('read_url(*)'));
+});
+
+test('Antigravity with an API key: an empty home, model calls through the gateway, and never the real key', async () => {
+  assert.equal((agySettings(spec()) as any).modelProvider, 'gemini');
+  assert.equal((agySettings(spec({ auth: 'subscription' })) as any).modelProvider, undefined);
+  assert.throws(() => agyAdapter.buildCommand({ bin: 'agy', prompt: 'P', model: 'm', workdir: '/w', spec: spec() } as any), /gateway/);
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-')); const w = path.join(d, 'w'); fs.mkdirSync(w);
+  const v = await vendor(JSON.stringify({ usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 10 } }));
+  let env: Record<string, string> = {};
+  try {
+    const r = await launchOnce({
+      adapter: agyAdapter, auth: 'apiKey', workdir: w, prompt: 'P', model: 'gemini-4-neon', budgetUsd: 1, timeoutMs: 1000, configDir: path.join(d, 'conf'), logPath: path.join(d, 'log'), errPath: path.join(d, 'err'),
+      keyReader: () => 'REAL-KEY', upstream: v.url, bin: '/x/agy',
+      exec: async (c) => {
+        env = c.env;
+        assert.equal((await post(`${c.env.GOOGLE_GEMINI_BASE_URL}/v1beta/models/gemini-4-neon:generateContent`, {})).status, 200);
+        fs.writeFileSync(c.stdoutPath, `${(c as any).header}\n`);
+        return { exitCode: 0, signal: null, timedOut: false, durationMs: 1 } as any;
+      },
+    });
+    assert.ok(!JSON.stringify(env).includes('REAL-KEY'));
+    assert.equal(v.seen[0]!.auth, 'REAL-KEY');
+    assert.equal(env.HOME, path.join(d, 'conf/agy-home'));
+    assert.ok(fs.existsSync(path.join(env.HOME!, '.gemini/antigravity-cli/settings.json')));
+    assert.ok(r.log.result!.costUsd! > 0, 'counted by the gateway');
+  } finally { await v.close(); }
 });

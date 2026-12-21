@@ -38,7 +38,7 @@ So: `build` (Opus 5.5) is the lead who only plans, `coder` (Sonnet 5.5) writes t
 
 ## 2026-12-22: three vendors, provisional assignment
 The default stays Claude only (preset `claude`): it is the one shown to work in real runs. The preset `three` in
-`config/presets.json` is the provisional best mix; the person switches to it in the GUI ("AI とモデル").
+`config/models.json` is the provisional best mix; the person switches to it in the GUI ("AI とモデル").
 
 | Role | Model in `three` | Why |
 |---|---|---|
@@ -49,9 +49,28 @@ The default stays Claude only (preset `claude`): it is the one shown to work in 
 | council | Opus 5.5, `gpt-6.3-astra`, `gemini-4-carbon` (64.6 [3]) | One seat per vendor; the chair stays Opus. |
 | preflight | each CLI's cheapest (`claude-haiku-5-5`, `gpt-6-luna`, `gemini-3.8-flash`) | Mechanical. |
 
-- Claude Opus 5.6 and Sonnet 5.6 cost the same as 5.5, but no independent benchmark was found, so 5.5 stays the default. Both can be chosen.
 - One benchmark, scores within a few points of each other: treat the mix as a prior. The ledger decides after a few real runs.
 - Prices and scores live in `config/models.json` with the date they were checked. A model that is not in that file cannot be chosen, because its cost could not be capped.
 
 3. Terminal-Bench 4.1 (read 2026-12-20): https://benchlm.ai/benchmarks/terminal-bench
 4. OpenAI prices: https://learn.chatgpt.com/docs/pricing ; Gemini prices: https://benchlm.ai/google/api-pricing ; Claude: https://claude.dev/blog/which-claude-model-should-you-build-with/
+
+## 2026-12-22 (later): Opus 5.6 and Sonnet 5.6 are the default
+The owner asked for them. They cost the same as 5.5 and are the newer version of the same lines. Anthropic's own figures put
+Opus 5.6 at 73.0 on Terminal-Bench 4.1 (5.5: 69.2 in the same table) [5]; no independent score yet, so `bench` stays empty.
+Read "5.5" as "5.6" in the table above. Both need Claude Code 2.1.354 or later [6] (`minCli`): with an older CLI a run
+stops before it starts and says so. 5.5 stays selectable.
+
+Google's models run on Antigravity CLI (`agy`) with either billing [7]; Gemini CLI is gone from the studio.
+
+### How the list stays current (`src/modelCheck.ts`)
+1. `studio models-check`: free, once a day while the GUI is open. Reads each vendor's own list of models: Anthropic's API,
+   `codex debug models`, Google's API or `agy models`. It reports newer versions, new lines and models about to end.
+2. `studio models-refresh`: one web reader, at most $1, started by the person. It drafts prices, scores and presets. The
+   studio checks the draft: a new or changed price needs the vendor's own page as its source, and no model may disappear.
+3. The person approves in the GUI. The approved list is `~/.attractorstudio/models.json`; it is merged with
+   `config/models.json`, and the one checked later wins.
+
+5. https://officechai.com/ai/claude-opus-5-6-benchmarks-sonnet-5-6-benchmarks/
+6. https://code.claude.com/docs/en/model-config.md
+7. https://antigravity.google/docs/gemini-api/
