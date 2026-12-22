@@ -275,13 +275,14 @@ export const MAX_PREFLIGHT_TRIES = 3;
 /**
  * The probes are carried out by a model, and a model sometimes declines to try the steps that are meant to be
  * refused. A probe that was never run proves nothing either way, so such a preflight is simply run again (a few
- * times). A probe that WAS run and got through is a real failure and is never retried.
+ * times, from the second try on with the adapter's more willing model: Haiku 5.5 can decline the same steps every
+ * time, where Opus 5.6 carried them all out). A probe that WAS run and got through is a real failure and is never retried.
  */
 export async function runPreflight(o: PreflightOptions): Promise<PreflightResult> {
   let last: PreflightResult | null = null;
   let spent = 0;
   for (let attempt = 1; attempt <= MAX_PREFLIGHT_TRIES; attempt++) {
-    last = await runPreflightOnce(o);
+    last = await runPreflightOnce(attempt > 1 && o.adapter.preflightRetryModel ? { ...o, model: o.adapter.preflightRetryModel } : o);
     spent += last.costUsd ?? 0;
     last.costUsd = spent; // every try is paid for
     const skippedOnly = !last.ok && last.probes.length > 0 && last.probes.every((p) => p.verdict === 'pass' || p.outcome === 'not-attempted');

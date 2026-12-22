@@ -208,5 +208,6 @@ export const claudeAdapter: CliAdapter = {
   },
   parseLog: (text) => parseClaudeLog(commonLog(text)),
   preflightModel: 'claude-haiku-5-5',
+  preflightRetryModel: 'claude-opus-5-6',
   web: true,
 };

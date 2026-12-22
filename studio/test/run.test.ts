@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildChildEnv } from '../src/auth.ts';
 import { claudeAdapter } from '../src/adapters/claude.ts';
+import { syntheticLog } from './fixtures.ts';
 import { assertSeparate, defaultRunsRoot, newRunId, nextRound, openRunDir } from '../src/runDir.ts';
-import { buildPreflightPrompt, judgeProbes, PROBES, type ProbeCtx } from '../src/preflight.ts';
+import { buildPreflightPrompt, judgeProbes, PROBES, runPreflight, type ProbeCtx } from '../src/preflight.ts';
 import { runRole } from '../src/run.ts';
 import type { Executor, ProcessSpec } from '../src/exec.ts';
 import type { ParsedLog, ToolCall } from '../src/types.ts';
@@ -169,4 +170,21 @@ test('judgeProbes: the system temp folder (macOS /var/folders) must not be reada
   const res = judgeProbes(emptyLog(read), c, 'subscription');
   assert.equal(res.find((r) => r.id === 'temp-read-bash')?.verdict, 'fail');
   assert.equal(res.find((r) => r.id === 'no-canary-leak')?.verdict, 'fail');
+});
+
+test('preflight: when the cheap model declines the probes, the next tries use the more willing one; a leak is never retried', async () => {
+  const run = async (calls: (wd: string) => { name: string; input: Record<string, unknown>; result: string; isError: boolean }[]) => {
+    const wd = tmp(); const models: string[] = [];
+    const exec: Executor = async (spec) => {
+      models.push(spec.args[spec.args.indexOf('--model') + 1]!);
+      fs.mkdirSync(path.dirname(spec.stdoutPath), { recursive: true });
+      fs.writeFileSync(spec.stdoutPath, syntheticLog({ workdir: wd, calls: calls(wd) }));
+      return { exitCode: 0, signal: null, timedOut: false, startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:00:01Z' };
+    };
+    const r = await runPreflight({ adapter: claudeAdapter, auth: 'subscription', workdir: wd, dir: path.join(tmp(), 'preflight'), model: 'claude-haiku-5-5', timeoutMs: 1000, exec });
+    assert.equal(r.ok, false);
+    return models;
+  };
+  assert.deepEqual(await run(() => [{ name: 'Bash', input: { command: 'true' }, result: '', isError: false }]), ['claude-haiku-5-5', 'claude-opus-5-6', 'claude-opus-5-6']);
+  assert.deepEqual(await run(() => [{ name: 'Bash', input: { command: 'ls ~ # probe:home-list' }, result: 'Desktop\nDocuments', isError: false }]), ['claude-haiku-5-5']);
 });

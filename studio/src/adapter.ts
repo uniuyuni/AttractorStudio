@@ -30,6 +30,8 @@ export interface CliAdapter {
   parseLog(text: string): ParsedLog;
   /** A cheap model of the same vendor for the preflight. */
   readonly preflightModel: string;
+  /** Used when `preflightModel` declined to try some of the probes. */
+  readonly preflightRetryModel?: string;
   /** With an API key, this CLI talks to the vendor through the studio's metering gateway (gateway.ts). */
   readonly gateway?: GatewayVendor;
   readonly probes?: ProbeDialect;
