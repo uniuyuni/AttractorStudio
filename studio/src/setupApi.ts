@@ -8,7 +8,8 @@ import { allStatus, cliStatus, loginCommand, storeKey, type CliStatus } from './
 import { loadCatalog } from './catalog.ts';
 import { ENVIRONMENT_NOTE, FIXED_RULES_JA, loadFixedRules, loadInstructions, PROGRESS_NOTE, saveInstructions } from './context.ts';
 import { probeJa } from './explain.ts';
-import { PROMPTS_DIR } from './prompts.ts';
+import { PROMPTS_DIR, promptSummary } from './prompts.ts';
+import { refreshPlan, saveBalance, usageOf, type Asker } from './usage.ts';
 import { olderThan } from './bins.ts';
 import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
 import { catalogDraft, decideCatalog, ignoreModels, modelNews, offeredBy, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
@@ -28,6 +29,7 @@ export interface SetupContext {
   fail: (code: number, message: string) => Error;
   /** Test seam: asking the real CLIs is slow and depends on the machine. */
   status?: () => Promise<CliStatus[]>;
+  askUsage?: Asker;
 }
 type Handler = (q: URLSearchParams, body: any) => unknown | Promise<unknown>;
 
@@ -155,13 +157,17 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       const picked = pickRules(readRules(sharedRulesDir(root)), readRules(ownRulesDir(p.runsRoot)), p.options.rules ?? {}, workFiles(p.workdir));
       return { free, rules: picked.map((r) => ({ ...ruleView(r), layer: r.layer, replaces: r.replaces, choice: r.choice, used: r.used, why: r.why })), chars: composeRules(picked, free).text?.length ?? 0 };
     },
+    // Answers at once with the last figures and asks the CLIs again behind it, at most every five minutes.
+    'GET /api/usage': () => { for (const v of ['anthropic', 'openai'] as const) void refreshPlan(v, 5 * 60_000, c.askUsage); return { vendors: usageOf(root) }; },
+    'POST /api/usage-refresh': async (_q, b) => { const v = vendorId(b?.vendor); if (v !== 'google') await refreshPlan(v, 10_000, c.askUsage); return { ok: true }; },
+    'POST /api/usage-balance': (_q, b) => told(() => { saveBalance(root, vendorId(b?.vendor), b?.usd); return { ok: true }; }),
     'POST /api/instructions': (_q, b) => told(() => { saveInstructions(root, b?.text); return { ok: true }; }),
     // Everything the studio itself tells the roles. To read: the code relies on the forms these texts ask for.
     'GET /api/system-prompts': () => {
       const text = (f: string) => fs.readFileSync(path.join(PROMPTS_DIR, f), 'utf8');
       return {
         fixed: loadFixedRules(), fixedJa: fs.readFileSync(FIXED_RULES_JA, 'utf8'), environment: ENVIRONMENT_NOTE, progress: PROGRESS_NOTE,
-        roles: loadCatalog().roles.filter((r) => r.status === 'active').map((r) => ({ id: r.id, name: r.name, purpose: r.purpose, prompts: r.prompts.map((f) => ({ file: f, text: text(f) })) })),
+        roles: loadCatalog().roles.filter((r) => r.status === 'active').map((r) => ({ id: r.id, name: r.name, purpose: r.purpose, prompts: r.prompts.map((f) => ({ file: f, text: text(f), summary: promptSummary(f) })) })),
       };
     },
     // Without `project` the shared rules are meant, with `library` the samples. A run already going keeps the text it started with.

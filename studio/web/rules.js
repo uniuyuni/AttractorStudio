@@ -37,24 +37,28 @@ function instructionsCard(saved) {
   const text = h('textarea', { rows: '8', 'data-keep': `${K}text`, 'aria-label': '全体の指示', placeholder: '例:\n- 報告と画面の文言は日本語で書く。\n- 新しいライブラリを足す前に、標準の機能でできないかを確かめる。' }); text.value = saved;
   const msg = h('span', { class: 'small', role: 'status' });
   const save = h('button', { onclick: async () => { const t = text.value; try { await api('POST', '/api/instructions', { text: t }); dropKept(K); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } } }, '全体の指示を保存');
-  return h('div', { class: 'card' }, h('h2', {}, '全体の指示'),
+  return h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h2', {}, '全体の指示'), h('a', { href: '#/instructions' }, 'studio が役に渡している指示を読む →')),
     h('p', { class: 'small muted' }, 'AGENTS.md にあたるものです。言語やファイルに関係なく、全プロジェクトの役に渡します。点検や監査にも効きます。毎回の指示に入るので、短いほど確実です（上限 8000文字）。'), text,
-    h('div', { class: 'row' }, save, h('span', { class: 'small warn', 'data-unsaved': K, hidden: true }, '保存していない変更があります'), msg),
-    h('p', { class: 'small' }, h('a', { href: '#/instructions' }, 'studio が役に渡している指示をすべて読む')));
+    h('div', { class: 'row' }, save, h('span', { class: 'small warn', 'data-unsaved': K, hidden: true }, '保存していない変更があります'), msg));
 }
 
 /** To read only: everything the studio itself tells the roles, in the order they get it. */
 async function instructionsView(show) {
   const d = await api('GET', '/api/system-prompts');
+  const NAMES = { 'verifier.md': '点検の指摘を確かめるとき', 'auditor.md': '監査するとき', 'builder-first.md': '1巡目', 'builder-next.md': '2巡目から', 'coder.md': 'コードを書くとき', 'coder-fix.md': 'レビューの指摘を直すとき', 'council-member.md': '1回目の回答', 'council-critique.md': '他の答えを読んだあと' };
+  const list = (points) => h('ul', {}, points.map((x) => h('li', {}, x)));
+  const original = (key, ...body) => h('details', { 'data-key': `sys|${key}|en` }, h('summary', { class: 'small' }, '実際に渡す原文（英語）'), body);
+  const prompt = (p, many) => h('div', {}, many ? h('h4', {}, NAMES[p.file] || p.file) : null,
+    p.summary ? [p.summary.current ? null : h('p', { class: 'warn small' }, 'この要点を書いたあとに原文が変わりました。違うところは原文が正しいです。'), list(p.summary.points)] : null, original(p.file, h('pre', {}, p.text)));
   const box = (key, title, ...body) => h('details', { class: 'card', 'data-key': `sys|${key}` }, h('summary', {}, title), body);
   show(h('p', { class: 'small' }, h('a', { href: '#/rules' }, '← ルール')), h('h1', {}, 'studio が役に渡している指示'),
     h('p', { class: 'muted small' }, 'この画面は読むだけです。作業フォルダの外に出られないことや通信の制限は、この文章ではなく別の仕組みで守っています。一方、判定の正直さと、結果をプログラムが読み取るための書式は、この文章に頼っています。変えたいことは、ルールの画面の「全体の指示」に書いてください。'),
     h('div', { class: 'card' }, h('h3', { class: 'flat' }, '役が受け取る順番'), h('ol', { class: 'small' }, ['固定のルール', '全体の指示（自分で書いたもの）', 'ルール（共通とプロジェクト）', 'スキル', '学び', '環境の説明と、途中経過の書き方', '役への指示', '最後の念押し'].map((x) => h('li', {}, x))),
       h('p', { class: 'small muted' }, '役によっては、ルール、スキル、学びが入りません。公式ページを調べる役と学びをまとめる役には、役への指示だけを渡します。')),
-    box('fixed', '固定のルール（すべてに優先）', h('p', { class: 'small muted' }, '読むための日本語訳です。役には英語の原文を渡します。'), markdown(d.fixedJa), h('details', { 'data-key': 'sys|fixed-en' }, h('summary', { class: 'small' }, '原文（英語）'), markdown(d.fixed))),
-    box('env', '環境の説明と、途中経過の書き方（英語）', markdown(d.environment), markdown(d.progress)),
-    h('h2', {}, '役への指示（英語）'),
-    d.roles.filter((r) => r.prompts.length).map((r) => box(r.id, h('span', {}, h('b', {}, r.name), h('span', { class: 'small muted' }, ` ${r.purpose}`)), r.prompts.map((p) => h('div', {}, h('h4', {}, p.file), h('pre', {}, p.text))))));
+    box('fixed', '固定のルール（すべてに優先）', h('p', { class: 'small muted' }, '日本語訳です。'), markdown(d.fixedJa), original('fixed', markdown(d.fixed))),
+    box('env', '環境の説明と、途中経過の書き方', list(['通信はできない。作業フォルダの外には、一時フォルダも含めて書けない。', '下書きや実験は作業フォルダの中の .studio-tmp/ に置き、あとで片付ける。', '通信しようとして止まるコマンドは、中身のコマンドを直接動かし、報告に書く。', 'ファイルは編集の道具で変える。短いコマンドを1つずつ動かし、出力も短くする。', 'プロジェクトのルールにある道具だけを使い、この Mac にたまたま入っているものに頼らない。', '仕事の区切りごとに「いま:」で始まる日本語1文を書く。実行中の画面に出る。']), original('env', markdown(d.environment), markdown(d.progress))),
+    h('h2', {}, '役への指示'), h('p', { class: 'small muted' }, '役には英語で渡しています。ここには日本語の要点を出し、全文は「実際に渡す原文」で読めます。'),
+    d.roles.filter((r) => r.prompts.length).map((r) => box(r.id, h('span', {}, h('b', {}, r.name), h('span', { class: 'small muted' }, ` ${r.purpose}`)), r.prompts.map((p) => prompt(p, r.prompts.length > 1)))));
   return 0;
 }
 

@@ -200,7 +200,9 @@ test('the rules page: samples can be changed and brought back, instructions save
     await call('POST', '/api/instructions', { text: '短く書く' });
     assert.equal((await call('GET', '/api/rules')).data.instructions, '短く書く');
     const sys = (await call('GET', '/api/system-prompts')).data;
-    assert.ok(sys.fixed && sys.fixedJa && sys.environment && sys.roles.some((r: any) => r.prompts.some((p: any) => p.text)));
+    assert.ok(sys.fixed && sys.fixedJa && sys.environment);
+    const prompts = sys.roles.flatMap((r: any) => r.prompts);
+    assert.deepEqual(prompts.filter((p: any) => !p.text || !p.summary?.current).map((p: any) => p.file), [], 'every role\'s prompt has a Japanese summary written for its present text (prompts/summary.ja.json)');
   } finally { server.close(); }
 });
 

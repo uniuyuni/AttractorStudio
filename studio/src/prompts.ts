@@ -1,4 +1,5 @@
 /** Prompt templates live in prompts/*.md; `{{name}}` is replaced in one pass (inserted text is never re-expanded). */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,4 +113,11 @@ export function auditorPrompt(i: RoundPromptInput): string {
     round: String(i.round), spec: i.spec, criteria: renderCriteria(i.criteria), report: i.report?.trim() || '(the builder wrote no report)',
     previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: AUDIT_SCHEMA_TEXT,
   });
+}
+
+/** What each role's prompt says, in Japanese, for the person to read. `current` is false once the prompt changed after its summary was written. */
+export function promptSummary(file: string): { points: string[]; current: boolean } | null {
+  const all = JSON.parse(fs.readFileSync(path.join(PROMPTS_DIR, 'summary.ja.json'), 'utf8')) as Record<string, { sha: string; points: string[] }>;
+  const s = all[file];
+  return s ? { points: s.points, current: s.sha === createHash('sha256').update(fs.readFileSync(path.join(PROMPTS_DIR, file))).digest('hex').slice(0, 12) } : null;
 }

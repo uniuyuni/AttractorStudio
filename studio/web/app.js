@@ -16,7 +16,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'checked') el.checked = !!v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of kids.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return el;
 }
 /** Folded sections the person opened, by key, so the page's automatic refresh does not close them. */
@@ -557,6 +557,7 @@ async function render(auto = false) {
     else if (parts[0] === 'vms') again = await vmsView(shown);
     else if (parts[0] === 'ai') again = await aiView(shown);
     else if (parts[0] === 'instructions') again = await instructionsView(shown);
+    else if (parts[0] === 'usage' && parts[1]) again = await usageView(shown, parts[1]);
     else if (parts[0] === 'rules') again = await rulesView(shown);
     else if (parts[0] === 'skills') again = await skillsView(shown);
     else if (parts[0] === 'p' && parts[1]) again = await projectView(shown, parts[1], parts[2]);

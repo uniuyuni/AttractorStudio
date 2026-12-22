@@ -43,6 +43,7 @@ import { describeSource, importFolder } from './importFolder.ts';
 import { setupApi } from './setupApi.ts';
 import { listSkills } from './skillLibrary.ts';
 import type { CliStatus } from './accounts.ts';
+import type { Asker } from './usage.ts';
 import { deleteLeftover, listVms, prepareCommand, RECIPES, vmLogFile } from './vmAdmin.ts';
 
 /** A non-JSON answer (a screenshot). */
@@ -67,7 +68,7 @@ export const realSpawner: Spawner = (args, logFile) => {
   return child.pid;
 };
 
-export interface ServeOptions { root: string; port: number; token?: string; spawner?: Spawner; scriptSpawner?: ScriptSpawner; host?: string; /** Test seam. */ cliStatus?: () => Promise<CliStatus[]> }
+export interface ServeOptions { root: string; port: number; token?: string; spawner?: Spawner; scriptSpawner?: ScriptSpawner; host?: string; /** Test seam. */ cliStatus?: () => Promise<CliStatus[]>; /** Test seam. */ askUsage?: Asker }
 
 /** Starts a script (not the studio CLI) detached, output appended to `logFile`; returns the process id. */
 export type ScriptSpawner = (cmd: string, args: string[], env: Record<string, string>, logFile: string) => number;
@@ -199,7 +200,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   };
 
   const api: Record<string, (q: URLSearchParams, body: any) => unknown | Promise<unknown>> = {
-    ...setupApi({ root, alive, spawnTracked, scriptSpawner, runsRootOf, fail: (code, m) => new HttpError(code, m), ...(o.cliStatus ? { status: o.cliStatus } : {}) }),
+    ...setupApi({ root, alive, spawnTracked, scriptSpawner, runsRootOf, fail: (code, m) => new HttpError(code, m), ...(o.cliStatus ? { status: o.cliStatus } : {}), ...(o.askUsage ? { askUsage: o.askUsage } : {}) }),
     // Everything the sidebar and the overview show: how each project looks, what is running (role, model, what it is
     // doing), and what waits for the person.
     'GET /api/projects': () => {
@@ -609,7 +610,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project)\.js$|^\/style\.css$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project|usage)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];

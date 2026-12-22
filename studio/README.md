@@ -96,7 +96,9 @@ Every role prompt is framed with: (1) `rules/fixed.md`, the same for every role 
 
 **The person's standing instructions** (`<projects root>/studio-instructions.md`, page "ルール"): the studio's counterpart of a global AGENTS.md.
 Every framed role of every project gets them right after the fixed rules, which win over them. The studio's own texts (fixed rules, notes, role prompts) can be read at `#/instructions` but not changed there: the code parses the forms they ask for.
-Samples the person changed or added are in `<projects root>/rule-library/`; the repository's `rules/library/` stays as it came. `rules/fixed.ja.md` is a reading copy: change it together with `rules/fixed.md`.
+Samples the person changed or added are in `<projects root>/rule-library/`; the repository's `rules/library/` stays as it came. `rules/fixed.ja.md` is a reading copy: change it together with `rules/fixed.md`. `prompts/summary.ja.json` holds a Japanese summary of each role's prompt with the prompt's hash; a test fails when a prompt changed and its summary was not looked at.
+
+**What is left** (`src/usage.ts`, the bar at the bottom, `#/usage/<vendor>`): Claude and Codex are asked for their five-hour and weekly windows every five minutes while a page is open, without running a model; Gemini is not asked. No vendor tells an API key its balance, so the person may note it and the studio takes off what its own run records say it spent (`<projects root>/studio-balance.json`).
 
 ## Hand-over (STATUS.md)
 
