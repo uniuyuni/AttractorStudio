@@ -57,7 +57,7 @@ export function writeConfinement(adapter: CliAdapter, workdir: string, configDir
   const blocked = adapter.toolkitProblem?.(g.domains);
   if (blocked) throw new Error(blocked);
   const spec: ConfinementSpec = {
-    workdir, extraWritable: g.writable, extraReadable: [...extraReadable, ...g.readable], env: g.env, configDir, auth, installDirs: o.installDirs ?? [],
+    workdir, extraWritable: g.writable, extraReadable, env: g.env, configDir, auth, installDirs: o.installDirs ?? [],
     ...(web ? { web } : {}), ...(g.domains.length ? { domains: g.domains } : {}), ...(o.gateway ? { gateway: o.gateway } : {}),
   };
   const c = adapter.buildConfinement(spec);

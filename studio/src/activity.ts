@@ -118,7 +118,7 @@ function describeTool(name: string, input: Record<string, any>, workdir: string 
       const cmd = oneLine(String(input.command ?? ''));
       const vm = /(^|\s|\/)\.studio-vm\/vm\s+(\w+)(.*)$/.exec(cmd);
       if (vm) {
-        const VERB: Record<string, string> = { sync: 'VM に写す', run: 'VM で実行', log: 'VM のアプリのログを見る', kill: 'VM のアプリを止める', shot: 'VM の画面を撮影', ui: 'VM の窓と部品を調べる', click: 'VM でクリック', move: 'VM でポインタを動かす', drag: 'VM でドラッグ', type: 'VM で文字入力', key: 'VM でキー入力', reset: 'VM を作り直す', ping: 'VM の確認' };
+        const VERB: Record<string, string> = { sync: 'VM に写す', get: 'VM からファイルを取り出す', run: 'VM で実行', log: 'VM のアプリのログを見る', kill: 'VM のアプリを止める', shot: 'VM の画面を撮影', ui: 'VM の窓と部品を調べる', click: 'VM でクリック', move: 'VM でポインタを動かす', drag: 'VM でドラッグ', type: 'VM で文字入力', key: 'VM でキー入力', reset: 'VM を作り直す', ping: 'VM の確認' };
         return { kind: 'vm', text: `${VERB[vm[2]!] ?? 'VM: ' + vm[2]}${vm[3]!.trim() ? ' ' + cut(vm[3]!.trim(), 120) : ''}`, group: 'screen', target: VERB[vm[2]!] ?? vm[2]! };
       }
       const phone = /(^|\s|\/)\.studio-android\/device\s+(\w+)(.*)$/.exec(cmd);

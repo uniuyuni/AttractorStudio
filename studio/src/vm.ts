@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Broker, int, name, q, type GuestHost, type HostResult } from './broker.ts';
+import { writePlain } from './safeFs.ts';
 
 export const VM_DIR = '.studio-vm';
 const STUDIO_VM_HOME = path.join(os.homedir(), '.studio-vm');
@@ -16,6 +17,8 @@ export const TART_BIN = path.join(STUDIO_VM_HOME, 'tart-2.43.0/tart.app/Contents
 const SSH_KEY = path.join(STUDIO_VM_HOME, 'id_ed25519');
 
 const KEY_NAME = /^[a-z0-9-]{1,24}$/;
+/** Never `..`, an option, or anything a shell reads. */
+const PATH_PART = /^[A-Za-z0-9_@+][A-Za-z0-9._@+-]{0,120}$/;
 const MODS = new Set(['cmd', 'alt', 'ctrl', 'shift', 'fn']);
 const AS_USER = "echo admin | sudo -S -p '' launchctl asuser $(id -u) sudo -u $(whoami)";
 const FIND_CC = 'CC=$(ls /opt/homebrew/Cellar/cliclick/*/bin/cliclick 2>/dev/null | head -1); [ -x "$CC" ] || CC=$(command -v cliclick);';
@@ -26,6 +29,7 @@ const cc = (args: string, done: string) => `${AS_USER} bash -lc ${q(`${FIND_CC} 
 export type Plan =
   | { kind: 'ping' } | { kind: 'sync' } | { kind: 'reset' }
   | { kind: 'ssh'; cmd: string; timeoutMs: number }
+  | { kind: 'get'; from: string }
   | { kind: 'shot'; name: string; full: boolean };
 
 export function planRequest(argv: string[]): Plan {
@@ -34,6 +38,11 @@ export function planRequest(argv: string[]): Plan {
     case 'ping': return { kind: 'ping' };
     case 'sync': return { kind: 'sync' };
     case 'reset': return { kind: 'reset' };
+    case 'get': {
+      const p = a[0] ?? '';
+      if (p.length > 300 || !p.split('/').every((s) => PATH_PART.test(s))) throw new Error('get needs the path of one file under ~/work, such as app/build/outputs/app.apk');
+      return { kind: 'get', from: p };
+    }
     case 'run': {
       let timeout = 120; let bg: string | null = null;
       while (a[0]?.startsWith('--')) {
@@ -140,7 +149,7 @@ export function planRequest(argv: string[]): Plan {
       return { kind: 'ssh', timeoutMs: 15_000, cmd: cc(`${down} ${press}${up}`.trim(), `pressed ${mods.length ? mods.join('+') + '+' : ''}${k}`) };
     }
     default:
-      throw new Error(`unknown action ${JSON.stringify(verb)}; use one of: sync, run, log, wait, kill, shot, ui, click, move, drag, type, key, reset, ping`);
+      throw new Error(`unknown action ${JSON.stringify(verb)}; use one of: sync, get, run, log, wait, kill, shot, ui, click, move, drag, type, key, reset, ping`);
   }
 }
 
@@ -149,6 +158,7 @@ export function vmNote(runtime?: string): string {
     '# GUI checks in a macOS virtual machine',
     'A throwaway macOS 15 virtual machine is available to run the app and look at it. It has no network, and it does not see this folder until you copy it in. Use the helper `.studio-vm/vm`; each call waits for its answer.',
     '- `.studio-vm/vm sync` copies this folder (without .git) to `~/work` in the VM. Run it again after each change you want to try there.',
+    '- `.studio-vm/vm get PATH` brings one file built in the VM (PATH under `~/work`) back here, as `.studio-vm/out/NAME`.',
     "- `.studio-vm/vm run 'COMMAND'` runs COMMAND in `~/work` in the VM and prints its output (limit 120 s; put `--timeout SECONDS`, at most 600, before the command for longer).",
     "- `.studio-vm/vm run --bg NAME 'COMMAND'` starts a program that keeps running, such as the app's window, and returns; `.studio-vm/vm log NAME` shows its output and `.studio-vm/vm kill NAME` stops it.",
     "- A command that can take longer than 10 minutes (a whole test suite, a first build) must use `--bg NAME`: a call that waits longer is cut off. End it with a marker, for example `.studio-vm/vm run --bg tests 'swift test; echo EXIT=$?'`, then `.studio-vm/vm wait tests` waits for it in one call (up to 600 s; call it again if it says still running) and prints the end of its output. Do not poll the log in a loop.",
@@ -174,6 +184,9 @@ export interface BrokerOptions {
   /** Host folder that keeps the VM's build output between throwaway VMs (copied in after boot, back before delete). */
   cacheDir?: string;
 }
+
+/** Gradle's output: made in the VM, absent here, so a `sync` must neither copy nor delete it. */
+const GRADLE_OUTPUT = ['/build/', '/*/build/', '/.gradle/', '/.kotlin/'];
 
 /** Build output kept between VMs (SwiftPM). Never copied from the host's own work folder, which has host paths. */
 export const CACHE_DIRS = ['.build'];
@@ -289,10 +302,16 @@ export class VmBroker extends Broker {
     switch (plan.kind) {
       case 'ping': return { code: 0, out: 'ok' };
       case 'sync': {
-        const r = await this.host.run('rsync', ['-a', '--delete', '--exclude', '.git', '--exclude', VM_DIR, '--exclude', '.studio-tmp', ...CACHE_DIRS.flatMap((d) => ['--exclude', d]), '-e', ['ssh', ...this.sshArgs()].join(' '), this.workdir + '/', `admin@${this.ip}:work/`], 300_000);
+        const r = await this.host.run('rsync', ['-a', '--delete', '--exclude', '.git', '--exclude', VM_DIR, '--exclude', '.studio-tmp', '--exclude', '.studio-android', ...[...CACHE_DIRS, ...(fs.existsSync(path.join(this.workdir, 'gradlew')) ? GRADLE_OUTPUT : [])].flatMap((d) => ['--exclude', d]), '-e', ['ssh', ...this.sshArgs()].join(' '), this.workdir + '/', `admin@${this.ip}:work/`], 300_000);
         return r.code === 0 ? { code: 0, out: 'copied this folder to ~/work in the VM' } : r;
       }
       case 'ssh': return this.ssh(plan.cmd, plan.timeoutMs);
+      case 'get': {
+        const local = path.join(path.dirname(this.logFile), `get-${this.token}`); const to = path.basename(plan.from);
+        const cp = await this.host.run('scp', [...this.sshArgs(), `admin@${this.ip}:work/${plan.from}`, local], 300_000);
+        if (cp.code !== 0) return cp;
+        try { writePlain(this.folder('out'), to, fs.readFileSync(local)); return { code: 0, out: `saved ${VM_DIR}/out/${to}` }; } catch { return { code: 1, out: `the file could not be saved: ${VM_DIR}/out must be a plain folder` }; } finally { fs.rmSync(local, { force: true }); }
+      }
       case 'shot': {
         const remote = `shots/${plan.name}.png`;
         // Screen size in points from AppKit (JavaScript for Automation, no Apple Events, so no permission prompt).

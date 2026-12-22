@@ -529,7 +529,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'GET /api/vms': () => {
       const r = (() => { try { return listVms(projectVms()); } catch (e) { return { available: true, vms: [], error: (e as Error).message }; } })();
       const jobs = Object.fromEntries(fs.existsSync(vmJobsDir()) ? fs.readdirSync(vmJobsDir()).filter((f) => f.endsWith('.json')).map((f) => [f.slice(0, -5), alive(path.join(vmJobsDir(), f))]) : []);
-      return { ...r, recipes: RECIPES, jobs, anyRunGoing: anyRunGoing() };
+      return { ...r, recipes: RECIPES, projects: listProjects(root).filter((p) => p.project).map((p) => p.name), jobs, anyRunGoing: anyRunGoing() };
     },
     'GET /api/vm-log': (q) => {
       const name = q.get('name') ?? '';
@@ -538,7 +538,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'POST /api/vm-prepare': (_q, b) => {
       let c;
-      try { c = prepareCommand(STUDIO_DIR, b?.name, b?.recipe, b?.reuse === true); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      const forProject = b?.project ? readProject(runsRootOf(b.project))?.workdir : undefined;
+      try { c = prepareCommand(STUDIO_DIR, b?.name, b?.recipe, b?.reuse === true, forProject ? { projectDir: forProject } : {}); } catch (e) { throw new HttpError(400, (e as Error).message); }
       const gui = path.join(vmJobsDir(), `${b.name}.json`);
       if (alive(gui)) throw new HttpError(409, 'その VM は準備中です');
       fs.mkdirSync(vmJobsDir(), { recursive: true });

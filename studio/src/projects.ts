@@ -144,6 +144,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (!Array.isArray(d.toolkits) || !d.toolkits.every((t) => typeof t === 'string' && t in TOOLKITS)) errs.push(`道具の組は次から選んでください: ${Object.keys(TOOLKITS).join(', ')}`);
   if (d.playbook !== undefined && d.playbook !== 'inspect') errs.push('プロジェクトの種類が正しくありません');
   if (typeof d.vm !== 'string' || !/^[A-Za-z0-9._-]{0,64}$/.test(d.vm)) errs.push('VM の名前には、英数字と . - _ だけが使えます');
+  if (Array.isArray(d.toolkits) && d.toolkits.includes('android') && !d.vm) errs.push('Android のビルドは VM の中で行います。VM の名前も入れてください（「VM」の画面で作れます）');
   if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('VM の説明は1000文字までにしてください');
   if (d.testCmd !== undefined && (typeof d.testCmd !== 'string' || d.testCmd.length > 300 || /[\n\r]/.test(d.testCmd))) errs.push('テストのコマンドは1行で300文字までにしてください');
   if (d.testCmd === '') delete d.testCmd;

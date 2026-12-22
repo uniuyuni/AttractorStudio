@@ -5,7 +5,6 @@
  * that lasts can be written, and the network reaches only the hosts a set names (package registries). A set adds
  *  - write (and read) access to named spots in the per-user system temp and cache folders (macOS /var/folders/..),
  *    never the whole folder, so other apps' scratch files stay out of reach;
- *  - reading (never writing) the folder of an SDK the tool cannot work without;
  *  - environment variables that point a tool's caches into the work folder's scratch area;
  *  - registry hosts the network may reach;
  *  - a smoke check: a tiny project the preflight builds inside the confinement, so "the tool starts" is not
@@ -17,7 +16,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SCRATCH_DIR } from './adapters/claude.ts';
-import { findSdk } from './android.ts';
 
 export interface Toolkit {
   name: string;
@@ -32,13 +30,12 @@ export interface Toolkit {
   domains: string[];
   /** Told to the role, in English like the rest of the environment notes. */
   note: string;
-  smoke: { files: Record<string, string>; command: string; expect: string };
+  /** Absent when nothing of the tool runs inside the confinement. */
+  smoke?: { files: Record<string, string>; command: string; expect: string };
   /** Not yet seen working on the person's Mac. */
   untested?: boolean;
   /** Environment read from this machine at launch (outside the confinement), e.g. which Xcode the person uses. */
   hostEnv?: () => Record<string, string>;
-  /** Folders of this machine the tool must read (an SDK), and how the person is told. */
-  reads?: { label: string; dirs: () => string[] };
 }
 
 /**
@@ -54,29 +51,6 @@ export function xcodeDeveloperDir(): Record<string, string> {
     return { DEVELOPER_DIR: dir };
   } catch { return {}; }
 }
-
-/** Where Gradle finds the SDK and a Java: the person's JAVA_HOME, else the one inside Android Studio. */
-function androidEnv(): Record<string, string> {
-  const sdk = findSdk();
-  const java = [process.env.JAVA_HOME, '/Applications/Android Studio.app/Contents/jbr/Contents/Home'].find((d) => d && !d.startsWith('/Users/') && fs.existsSync(path.join(d, 'bin/java')));
-  return { ...(sdk ? { ANDROID_HOME: sdk } : {}), ...(java ? { JAVA_HOME: java } : {}) };
-}
-
-/**
- * Gradle talks to its own parts over this machine's loopback; a sandbox that refuses that stops every build with an
- * obscure message. This tiny program needs the same, so the preflight says it plainly before any money is spent.
- */
-const LOOPBACK_JAVA = `import java.net.*;
-public class Smoke {
-  public static void main(String[] a) throws Exception {
-    try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress()); Socket c = new Socket(s.getInetAddress(), s.getLocalPort())) { s.accept().close(); }
-    String sdk = System.getenv("ANDROID_HOME");
-    String[] platforms = sdk == null ? null : new java.io.File(sdk, "platforms").list();
-    if (platforms == null || platforms.length == 0) { System.out.println("no readable Android SDK with a platform (ANDROID_HOME=" + sdk + ")"); System.exit(1); }
-    System.out.println("toolkit-" + "ok");
-  }
-}
-`;
 
 const SWIFT_FLAGS = '--disable-sandbox --cache-path {S}/swiftpm/cache --config-path {S}/swiftpm/config --security-path {S}/swiftpm/security';
 
@@ -109,31 +83,21 @@ export const TOOLKITS: Record<string, Toolkit> = {
       expect: 'toolkit-tests-ok',
     },
   },
+  // Gradle cannot run in the confinement: it needs this Mac's loopback, and the sandbox can only open that as a whole,
+  // with every local service on it. So the app is built in the macOS VM and shown in an emulator (android.ts).
   android: {
     name: 'android',
-    label: 'Android（Gradle と JDK、ライブラリの取得、使い捨てのエミュレータ）',
+    label: 'Android（ビルドは VM の中、画面は使い捨てのエミュレータ）',
     systemTemp: [],
     systemCache: [],
-    env: {
-      GRADLE_USER_HOME: '{S}/gradle-home',
-      ANDROID_USER_HOME: '{S}/android-home',
-      GRADLE_OPTS: '-Dorg.gradle.daemon=false -Djava.io.tmpdir={S}',
-      JAVA_TOOL_OPTIONS: '-Djava.io.tmpdir={S}',
-    },
-    domains: ['dl.google.com', 'maven.google.com', 'repo.maven.apache.org', 'repo1.maven.org', 'plugins.gradle.org', 'services.gradle.org', 'downloads.gradle.org'],
+    env: {},
+    domains: [],
     note:
-      'Android builds are set up for this work: Gradle keeps its files in the scratch folder and runs without a daemon. ' +
-      'The network reaches only the Google and Maven package registries and the Gradle distribution site, for fetching libraries the project already declares. ' +
-      'Adding a new library changes what the project depends on: ask the person first (in the questions section of your report) instead of adding it. ' +
-      'The Android SDK is readable but not writable: a missing platform or build tool cannot be installed; say in your report which one is missing. ' +
-      'Run the JVM unit tests with Gradle (for example `./gradlew testDebugUnitTest`); instrumented tests and the screen need the phone, if one is described in these instructions.',
-    hostEnv: androidEnv,
-    reads: { label: 'Android SDK', dirs: () => { const sdk = findSdk(); return sdk ? [sdk] : []; } },
-    smoke: {
-      files: { 'Smoke.java': LOOPBACK_JAVA },
-      command: '"${JAVA_HOME:+$JAVA_HOME/bin/}java" Smoke.java',
-      expect: 'toolkit-ok',
-    },
+      'This is an Android project. Gradle does not work in this folder (the sandbox refuses the local connections it needs); build and test in the macOS virtual machine: ' +
+      "`.studio-vm/vm sync`, then `.studio-vm/vm run --bg build './gradlew --no-daemon assembleDebug; echo EXIT=$?'` and `.studio-vm/vm wait build` (the same for `testDebugUnitTest`). " +
+      'Then `.studio-vm/vm get app/build/outputs/apk/debug/app-debug.apk` brings the app here for the phone. ' +
+      'Gradle is offline there and has only the libraries that were put in before. Adding a library, or changing a version, needs the person: ask first (in the questions section of your report) instead of adding it. ' +
+      'If the build misses a library, a platform or a build tool, say in your report which one.',
     untested: true,
   },
 };
@@ -164,8 +128,6 @@ export interface ToolkitGrant {
   names: string[];
   /** Read+write places outside the work folder. */
   writable: string[];
-  /** Read-only places outside the work folder. */
-  readable: string[];
   env: Record<string, string>;
   domains: string[];
   /** Folders inside the work folder to create before launch. */
@@ -177,7 +139,7 @@ const fill = (s: string, workdir: string) => s.replaceAll('{S}', path.join(workd
 
 /** Pure apart from the default temp folder lookup. */
 export function resolveToolkits(names: string[], workdir: string, dirs = systemDirs(), host = true): ToolkitGrant {
-  const g: ToolkitGrant = { names, writable: [], readable: [], env: {}, domains: [], scratchDirs: [], notes: [] };
+  const g: ToolkitGrant = { names, writable: [], env: {}, domains: [], scratchDirs: [], notes: [] };
   for (const n of toolkitNames(names)) {
     const k = kit(n);
     if (dirs) {
@@ -189,7 +151,6 @@ export function resolveToolkits(names: string[], workdir: string, dirs = systemD
       for (const m of v.matchAll(/\{S\}\/([\w.-]+)/g)) g.scratchDirs.push(path.join(workdir, SCRATCH_DIR, m[1] ?? ''));
     }
     if (host && k.hostEnv) Object.assign(g.env, k.hostEnv());
-    if (host && k.reads) g.readable.push(...k.reads.dirs());
     for (const d of k.domains) if (!g.domains.includes(d)) g.domains.push(d);
     g.notes.push(fill(k.note, workdir));
   }
@@ -201,11 +162,11 @@ export function describeToolkits(names: string[]): string[] {
   return toolkitNames(names).map((n) => {
     const k = kit(n);
     const opened = [...k.systemTemp.map((p) => `一時フォルダの ${p}`), ...k.systemCache.map((p) => `キャッシュの ${p}`)];
-    return `${k.label}: ${opened.length ? `書き込み ${opened.join('、')}` : 'システムのフォルダは開けない'}${k.reads ? `、読み取りだけ ${k.reads.label}` : ''}` +
+    return `${k.label}: ${opened.length ? `書き込み ${opened.join('、')}` : 'システムのフォルダは開けない'}` +
       `${k.domains.length ? `、ネット ${k.domains.join('、')}` : '、ネットは閉じたまま'}${k.untested ? '（実機未確認）' : ''}`;
   });
 }
 
 export function smokeCommand(name: string, workdir: string): string {
-  return fill(kit(name).smoke.command, workdir);
+  return fill(kit(name).smoke!.command, workdir);
 }

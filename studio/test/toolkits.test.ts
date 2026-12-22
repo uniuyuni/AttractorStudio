@@ -34,25 +34,20 @@ test('swift: named spots only (never the whole temp or cache folder), caches poi
   assert.match(g.notes[0] ?? '', /--cache-path \/w\/\.studio-tmp\/swiftpm\/cache/);
 });
 
-test('android: only package registries, never a general host; adding a library is asked first', () => {
+/** A set that opens package registries, as a build tool that fetches libraries would. */
+TOOLKITS.fetching = { name: 'fetching', label: 'x', systemTemp: [], systemCache: [], env: { FETCH_HOME: '{S}/fetch-home' }, domains: ['repo.example.org'], note: 'n' };
+
+test('android: nothing is opened (the build is in the VM, which it therefore needs); adding a library is asked first', () => {
   const g = resolveToolkits(['android'], '/w', dirs);
-  assert.ok(g.domains.length > 0);
-  for (const d of g.domains) assert.doesNotMatch(d, /github|githubusercontent|^\*$|gist|pastebin/);
-  assert.equal(g.env.GRADLE_USER_HOME, '/w/.studio-tmp/gradle-home');
-  assert.match(g.notes[0] ?? '', /ask the person first/);
-  assert.match(describeToolkits(['android'])[0] ?? '', /読み取りだけ Android SDK.*実機未確認/);
-  // The SDK is readable, and only that: never writable, never the whole home folder.
-  const sdk = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-')); fs.mkdirSync(path.join(sdk, 'platform-tools')); fs.writeFileSync(path.join(sdk, 'platform-tools/adb'), '');
-  const before = process.env.ANDROID_HOME; process.env.ANDROID_HOME = sdk;
-  try {
-    const h = resolveToolkits(['android'], '/w', dirs);
-    assert.deepEqual([h.readable, h.writable, h.env.ANDROID_HOME], [[fs.realpathSync(sdk)], [], fs.realpathSync(sdk)]);
-    assert.deepEqual(resolveToolkits(['swift'], '/w', dirs).readable, []);
-  } finally { if (before === undefined) delete process.env.ANDROID_HOME; else process.env.ANDROID_HOME = before; }
+  assert.deepEqual([g.domains, g.writable, g.env], [[], [], {}]);
+  assert.match(g.notes[0] ?? '', /vm run --bg build '\.\/gradlew/); assert.match(g.notes[0] ?? '', /ask first/);
+  assert.match(describeToolkits(['android'])[0] ?? '', /ネットは閉じたまま（実機未確認）/);
+  assert.throws(() => checkOptions({ toolkits: ['android'] }), /VM の名前も/);
+  assert.deepEqual(checkOptions({ toolkits: ['android'], vm: 'studio-dev' }).toolkits, ['android']);
 });
 
 test('settings: the three walls stay; a tool set adds its spots and hosts; secrets are hidden from shell commands', () => {
-  const g = resolveToolkits(['swift', 'android'], '/w', dirs);
+  const g = resolveToolkits(['swift', 'fetching'], '/w', dirs);
   const s = buildSettings({ workdir: '/w', extraWritable: g.writable, env: g.env, domains: g.domains }) as any;
   assert.deepEqual(s.sandbox.filesystem.denyRead, DENY_READ);
   assert.deepEqual(s.sandbox.filesystem.allowWrite, g.writable);
@@ -77,11 +72,11 @@ test('settings: the three walls stay; a tool set adds its spots and hosts; secre
 test('writeConfinement: the chosen set reaches the settings file and the role environment; scratch folders exist', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-kit-'));
   const wd = path.join(root, 'w'); fs.mkdirSync(wd);
-  const conf = writeConfinement(claudeAdapter, wd, path.join(root, 'cfg'), { toolkits: ['android'] });
+  const conf = writeConfinement(claudeAdapter, wd, path.join(root, 'cfg'), { toolkits: ['fetching'] });
   const s = JSON.parse(fs.readFileSync(conf.settingsPath, 'utf8'));
-  assert.ok(s.sandbox.network.allowedDomains.includes('repo1.maven.org'));
-  assert.equal(conf.env.GRADLE_USER_HOME, path.join(wd, '.studio-tmp', 'gradle-home'));
-  assert.ok(fs.existsSync(path.join(wd, '.studio-tmp', 'gradle-home')));
+  assert.ok(s.sandbox.network.allowedDomains.includes('repo.example.org'));
+  assert.equal(conf.env.FETCH_HOME, path.join(wd, '.studio-tmp', 'fetch-home'));
+  assert.ok(fs.existsSync(path.join(wd, '.studio-tmp', 'fetch-home')));
   const none = JSON.parse(fs.readFileSync(writeConfinement(claudeAdapter, wd, path.join(root, 'cfg2')).settingsPath, 'utf8'));
   assert.deepEqual(none.sandbox.network.allowedDomains, []);
 });

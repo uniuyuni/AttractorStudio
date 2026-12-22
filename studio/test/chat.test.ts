@@ -160,14 +160,22 @@ test('VMs: leftovers are told apart from the base and project VMs; only a stoppe
   assert.deepEqual(rows.map((r) => `${r.name}:${r.kind}`), ['studio-gui-base:golden', 'studio-swift:project', 'tmp-studio-mxsupcqi-0:leftover', 'tmp-studio-mxsuq000-1:temp']);
   assert.throws(() => deleteLeftover('studio-swift', false, {}, '/nonexistent/tart'), /使い捨ての写し/);
   assert.throws(() => deleteLeftover('tmp-studio-mxsupcqi-0', true, {}, '/nonexistent/tart'), /実行中の回/);
-  const c = prepareCommand('/s', 'studio-swift', 'swift-xcode', true, () => '/Applications/Xcode.app/Contents/Developer');
+  const c = prepareCommand('/s', 'studio-swift', 'swift-xcode', true, { xcodePath: () => '/Applications/Xcode.app/Contents/Developer' });
   assert.deepEqual(c.env, { REUSE: '1', SHARE: '/Applications/Xcode.app' });
   assert.equal(c.args[1], 'studio-swift');
-  assert.equal(prepareCommand('/s', 'studio-dev', 'dev', false, () => '/Applications/Xcode.app/Contents/Developer').args[2],
+  assert.equal(prepareCommand('/s', 'studio-dev', 'dev', false, { xcodePath: () => '/Applications/Xcode.app/Contents/Developer', sdk: null }).args[2],
     '/s/trials/quadfinder/vm-prepare-xcode.sh,/s/trials/color-enhancer/vm-prepare.sh,/s/scripts/vm-node.sh');
   for (const r of RECIPES) for (const f of r.scripts) assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8'), /^# Holds: |swift-clt|Command Line Tools/m);
+  const an = prepareCommand('/s', 'studio-dev', 'android', true, { sdk: '/sdk' });
+  assert.deepEqual([an.env, an.args[2]], [{ REUSE: '1', SHARE_ANDROID: '/sdk' }, '/s/scripts/vm-android.sh']);
+  assert.throws(() => prepareCommand('/s', 'studio-dev', 'android', true, { sdk: null }), /Android SDK がありません/);
+  const app = fs.mkdtempSync(path.join(os.tmpdir(), 'app-'));
+  assert.throws(() => prepareCommand('/s', 'studio-dev', 'gradle-libs', false), /プロジェクトを選んで/);
+  assert.throws(() => prepareCommand('/s', 'studio-dev', 'gradle-libs', false, { projectDir: app }), /gradlew がありません/);
+  fs.writeFileSync(path.join(app, 'gradlew'), '');
+  assert.deepEqual(prepareCommand('/s', 'studio-dev', 'gradle-libs', false, { projectDir: app }).env, { REUSE: '1', SHARE_PROJECT: app });
   assert.throws(() => prepareCommand('/s', 'studio-gui-base', 'swift-clt', false), /元の VM/);
-  assert.throws(() => prepareCommand('/s', 'x', 'swift-xcode', false, () => '/Library/Developer/CommandLineTools'), /Xcode が選ばれていません/);
+  assert.throws(() => prepareCommand('/s', 'x', 'swift-xcode', false, { xcodePath: () => '/Library/Developer/CommandLineTools' }), /Xcode が選ばれていません/);
   const w = planRequest(['wait', 'tests', '300']);
   assert.equal(w.kind, 'ssh');
   assert.match((w as { cmd: string }).cmd, /kill -0[\s\S]*300[\s\S]*tail -n 40 ~\/logs\/tests\.log/);

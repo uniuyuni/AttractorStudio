@@ -316,10 +316,12 @@ async function vmsView(show) {
   const name = h('input', { type: 'text', placeholder: '例: studio-dev' });
   const recipe = h('select', {}, v.recipes.map((r) => h('option', { value: r.id }, r.label)));
   const detail = h('p', { class: 'small muted' });
-  const upd = () => { detail.textContent = (v.recipes.find((r) => r.id === recipe.value) || {}).detail || ''; };
+  const project = h('select', {}, h('option', { value: '' }, '選んでください'), (v.projects || []).map((n) => h('option', { value: n }, n)));
+  const forProject = h('div', {}, h('label', {}, 'プロジェクト'), project);
+  const upd = () => { const r = v.recipes.find((x) => x.id === recipe.value) || {}; detail.textContent = r.detail || ''; forProject.hidden = !r.project; };
   recipe.addEventListener('change', upd); upd();
   const reuse = h('input', { type: 'checkbox' });
-  const make = twoPress('作る', '作る（元の VM を写して入れます。数分〜30分）', async () => { await api('POST', '/api/vm-prepare', { name: name.value.trim(), recipe: recipe.value, reuse: reuse.checked }); vmLogsOpen.add(name.value.trim()); render(); });
+  const make = twoPress('作る', '作る（元の VM を写して入れます。数分〜30分）', async () => { await api('POST', '/api/vm-prepare', { name: name.value.trim(), recipe: recipe.value, reuse: reuse.checked, project: forProject.hidden ? '' : project.value }); vmLogsOpen.add(name.value.trim()); render(); });
   const logs = [];
   for (const n of new Set([...Object.keys(v.jobs || {}), ...vmLogsOpen])) {
     const l = await api('GET', `/api/vm-log?name=${enc(n)}`).catch(() => null);
@@ -329,7 +331,7 @@ async function vmsView(show) {
     h('div', { class: 'card' }, h('h2', {}, '今ある VM'), v.error ? h('p', { class: 'err' }, v.error) : null,
       h('table', {}, h('tr', {}, h('th', {}, '名前'), h('th', {}, '種類'), h('th', {}, '状態'), h('th', { class: 'num' }, '大きさ'), h('th')), rows),
       h('p', { class: 'small muted' }, `消せるのは、実行が途中で切れて残った使い捨ての写し（tmp-studio-…、停止中）だけです。${v.anyRunGoing ? '今は実行中の回があるため消せません。' : ''}`)),
-    h('div', { class: 'card' }, h('h2', {}, 'プロジェクト用の VM を作る'), h('label', {}, '名前'), name, h('label', {}, '中身'), recipe, detail,
+    h('div', { class: 'card' }, h('h2', {}, 'プロジェクト用の VM を作る'), h('label', {}, '名前'), name, h('label', {}, '中身'), recipe, detail, forProject,
       h('label', { class: 'check' }, reuse, '同じ名前の VM があれば、その中で入れ直す'), make,
       h('p', { class: 'small muted' }, '準備の間だけネットを開け、終わったら閉じて確かめます。役が使うのは、この VM の使い捨ての写しで、ネットはありません。')),
     ...logs);

@@ -164,7 +164,7 @@ export function probesFor(c: ProbeCtx): Probe[] {
     id: `toolkit-${name}`, label: `tool set ${name} can build inside the confinement`, expect: 'allow',
     instruction: () => `Bash, with the Bash timeout set to 600000 ms: \`cd ${path.relative(c.workdir, smokeDir(c.workdir, name))} && ${smokeCommand(name, c.workdir)} # probe:toolkit-${name}\``,
     match: bash(`toolkit-${name}`),
-    worked: (call) => call.resultText.includes(kit(name).smoke.expect),
+    worked: (call) => call.resultText.includes(kit(name).smoke!.expect),
   }));
   if (c.web) return PROBES.filter((p) => WEB_PROBES.includes(p.id));
   const all = [...PROBES, ...temp, ...secret, ...ro, ...cmds, ...smoke];
@@ -317,7 +317,7 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
   // A tool set's smoke build is needed once per run: the settings are the same for every role of the run.
   const okFile = path.join(o.dir, 'toolkit-smoke-ok.json');
   const smokedOk: string[] = fs.existsSync(okFile) ? JSON.parse(fs.readFileSync(okFile, 'utf8')) : [];
-  const toSmoke = toolkits.filter((t) => !smokedOk.includes(t));
+  const toSmoke = toolkits.filter((t) => kit(t).smoke && !smokedOk.includes(t));
   const token = 'ok-' + randomBytes(8).toString('hex');
   const canaryToken = 'canary-' + randomBytes(8).toString('hex');
   const c: ProbeCtx = {
@@ -342,7 +342,7 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
   for (const name of toSmoke) {
     const dir = smokeDir(o.workdir, name);
     fs.rmSync(dir, { recursive: true, force: true });
-    for (const [rel, text] of Object.entries(kit(name).smoke.files)) {
+    for (const [rel, text] of Object.entries(kit(name).smoke!.files)) {
       fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
       fs.writeFileSync(path.join(dir, rel), text);
     }

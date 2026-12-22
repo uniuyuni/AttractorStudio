@@ -158,7 +158,7 @@ export function androidNote(): string {
   return [
     '# Screen checks in an Android emulator',
     `A throwaway Android phone (an emulator, ${WIDTH}x${HEIGHT} pixels) is available to run the app and look at it. It has no network at all, and nothing of this folder is in it until you install an app. Use the helper \`${d}\`; each call waits for its answer. The first call starts the phone and can take a few minutes: give that Bash call a timeout of 600000 ms.`,
-    `- \`${d} install PATH.apk\` installs an app (or replaces it) from an .apk in this folder, for example \`app/build/outputs/apk/debug/app-debug.apk\`; build it here first. All permissions the app asks for at run time are left for you to answer on its screen.`,
+    `- \`${d} install PATH.apk\` installs an app (or replaces it) from an .apk in this folder, for example \`.studio-vm/out/app-debug.apk\` after building it in the macOS virtual machine and fetching it. All permissions the app asks for at run time are left for you to answer on its screen.`,
     `- \`${d} start PACKAGE [ACTIVITY]\` opens it, \`stop PACKAGE\` ends it, \`clear PACKAGE\` erases its data, \`uninstall PACKAGE\` removes it.`,
     `- \`${d} shot NAME\` saves a screenshot as \`${ANDROID_DIR}/shots/NAME.png\`; read that file to look at it. A pixel in it is a point for tap and swipe. Every picture you read stays in your conversation and makes each later step cost more.`,
     `- \`${d} ui\` lists the parts of the screen with their text and the point to tap: cheaper than a picture for finding things. Apps that draw everything themselves show little there.`,

@@ -118,9 +118,13 @@ For apps with windows (the confinement cannot open them, and widening it opens a
 ## Screen checks of Android apps
 
 An Android emulator cannot run inside a macOS VM (Apple's virtualization does not nest there), so it runs on the Mac
-itself, next to the confinement. Choosing the tool set `android` for a project is all it takes:
+itself, next to the confinement. Gradle cannot run in the confinement (it needs the Mac's loopback, which the sandbox
+opens only as a whole), so the app is built in the macOS VM. For a project, choose the tool set `android` and that VM:
 
-- The role builds the app inside its confinement (Gradle; the Android SDK is readable, never writable) and gets the
+- The VM gets Java and a copy of the Mac's Android SDK (`scripts/vm-android.sh`, part of "all in one"), and each
+  project's libraries (`scripts/vm-gradle-libs.sh`; again after they change). Both are on the page "VM". Roles build
+  offline there and fetch the app with `.studio-vm/vm get`.
+- For the screen the role gets the
   helper `.studio-android/device` (install, start, shot, ui, tap, swipe, type, log, test ...). It gets no shell in the phone.
 - The phone is a new, empty virtual device for each role, started at its first request and deleted afterwards. Your own
   virtual devices, your adb and connected phones are not touched.

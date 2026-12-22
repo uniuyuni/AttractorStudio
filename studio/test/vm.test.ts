@@ -22,7 +22,7 @@ test('planRequest: only the fixed actions, with checked arguments', () => {
   assert.deepEqual(planRequest(['shot', 'after-open']), { kind: 'shot', name: 'after-open', full: false });
   assert.deepEqual(planRequest(['shot', 'detail', 'full']), { kind: 'shot', name: 'detail', full: true });
   for (const bad of [['shot', '../x'], ['shot', 'x', 'big'], ['click', '1'], ['click', '1', '2', 'triple'], ['key', 'return', 'meta'], ['run', '--timeout', '9999', 'x'],
-    ['run', '--bg', 'a/b', 'x'], ['log', '../../etc/passwd'], ['ui', 'x"; do shell script "rm'], ['rm', '-rf', '/'], ['run']]) {
+    ['get'], ['get', '../x'], ['get', 'a/../../x'], ['get', '/etc/passwd'], ['get', 'a b'], ['get', 'a/$(id)'], ['get', '-r'], ['run', '--bg', 'a/b', 'x'], ['log', '../../etc/passwd'], ['ui', 'x"; do shell script "rm'], ['rm', '-rf', '/'], ['run']]) {
     assert.throws(() => planRequest(bad), Error, JSON.stringify(bad));
   }
 });
@@ -73,6 +73,8 @@ test('VmBroker: the helper in the workdir gets answers; screenshots land in the 
   assert.match(shot.out, /\.studio-vm\/shots\/first\.png \(2048x1536 pixels; screen 1024x768 points\)/);
   assert.ok(fs.existsSync(path.join(wd, VM_DIR, 'shots', 'first.png')));
   assert.ok(calls.some((c) => c.join(' ').includes('screencapture') && c.join(' ').includes('sips -z')), 'a default screenshot is scaled to points');
+  assert.deepEqual(await sh('get', 'app/build/a.apk'), { code: 0, out: 'saved .studio-vm/out/a.apk\n' });
+  assert.equal(fs.readFileSync(path.join(wd, VM_DIR, 'out', 'a.apk'), 'utf8'), 'png');
   const refused = await sh('rm', '-rf', '/');
   assert.equal(refused.code, 2);
   assert.match(refused.out, /refused: unknown action/);
