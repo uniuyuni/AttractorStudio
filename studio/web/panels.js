@@ -151,7 +151,7 @@ async function settingsCard(name, p, running) {
     build: ownModelSelect(def, o.buildModel, def.roles.build), coder: ownModelSelect(def, o.coderModel, def.roles.coder ?? def.roles.build), audit: ownModelSelect(def, o.auditModel, def.roles.audit),
     cap: h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(o.maxCostUsd) }),
     rounds: h('input', { type: 'number', class: 'narrow', min: '1', max: '10', step: '1', value: String(o.maxRounds) }),
-    single: h('input', { type: 'checkbox', checked: o.singleBuilder }), council: h('input', { type: 'checkbox', checked: o.council !== false }),
+    single: h('input', { type: 'checkbox', checked: o.singleBuilder }), council: h('input', { type: 'checkbox', checked: o.council !== false }), learn: h('input', { type: 'checkbox', checked: o.learn !== false }),
     specReview: h('input', { type: 'checkbox', checked: o.specReview }), codeReview: h('input', { type: 'checkbox', checked: o.codeReview }),
     allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
     vm: h('input', { type: 'text', value: o.vm, placeholder: '例: studio-swift（空なら VM なし）' }), vmNote: h('textarea', { class: 'short', placeholder: 'VM に入っているもの（役に伝えます）' }),
@@ -174,7 +174,7 @@ async function settingsCard(name, p, running) {
     try {
       await api('POST', '/api/project-options', { project: name, options: {
         buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
-        singleBuilder: f.single.checked, council: f.council.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
+        singleBuilder: f.single.checked, council: f.council.checked, learn: f.learn.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
         toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, testCmd: f.testCmd.value.trim(),
         skills: { build: skills.filter((s) => s.build.checked).map((s) => s.name), audit: skills.filter((s) => s.audit.checked).map((s) => s.name) },
@@ -197,7 +197,8 @@ async function settingsCard(name, p, running) {
     h('div', { class: 'two' }, h('div', {}, h('label', {}, inspect ? '点検役のモデル' : '設計（作る役）のモデル'), f.build), h('div', {}, h('label', {}, 'コーディングのモデル'), f.coder)),
     h('label', {}, inspect ? '確認役・監査のモデル' : '監査のモデル'), f.audit,
     inspect ? null : h('label', { class: 'check' }, f.council, '行き詰まったら評議会を開く'),
-    inspect ? null : h('label', { class: 'check' }, f.specReview, '開始前に仕様レビュー'), inspect ? null : h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー'),
+    inspect ? null : h('label', { class: 'check' }, f.specReview, '開始前に仕様レビュー'), inspect ? null : h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー（1人で作るときは監査の前）'),
+    h('label', { class: 'check' }, f.learn, '実行のあとで学びをまとめる（ほかのプロジェクトの実行にも使われます。試しの実行ではオフに）'),
     h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds),
     h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)),
     h('label', {}, 'スキル'), skills.length
@@ -355,7 +356,7 @@ function titleBox(name, p) {
   if (!p.managed) { box.append(h('h1', {}, name)); return box; }
   const edit = () => { titleDrafts[name] = shown; render(); };
   if (titleDrafts[name] === undefined) {
-    box.append(h('h1', {}, shown), shown !== name ? h('span', { class: 'small muted' }, `（${name}）`) : null, h('button', { class: 'quiet', onclick: edit }, '名前を変える'));
+    box.append(h('h1', {}, shown), ...(shown !== name ? [h('span', { class: 'small muted' }, `（${name}）`)] : []), h('button', { class: 'quiet', onclick: edit }, '名前を変える'));
     return box;
   }
   const input = h('input', { type: 'text', maxlength: '60', value: titleDrafts[name] });

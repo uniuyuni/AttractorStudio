@@ -251,3 +251,25 @@ test('a council that was stopped does not get its budget twice', async () => {
   const second = f.calls.filter((c) => c.role === 'council')[1]!;
   assert.equal(+second.budgetUsd!.toFixed(2), +((COUNCIL_BUDGET_USD - 1.5) / 6).toFixed(2));
 });
+
+test('one builder with a review: what must be fixed is fixed before the audit, and a stop in between does not build again', async () => {
+  const f = setup({ lenses: { codeReview: true } }, (c, n) => {
+    if (c.role === 'build') { fs.writeFileSync(path.join(f.workdir, 'a.txt'), 'x'); return { text: 'BUILT' }; }
+    if (c.role === 'lens-code-review' && n === 1) { f.flag.stopping = true; return { rec: { isError: true, endReason: 'no-result' } }; }
+    return c.role === 'lens-code-review' ? { text: '## Must fix\n- the work grows without a limit' } : c.role === 'fix' ? { text: 'FIXED' } : undefined;
+  });
+  await runLoop(f.dir, f.deps); f.flag.stopping = false;
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.deepEqual(f.roles(), ['build', 'lens-code-review', 'lens-code-review', 'fix', 'audit']);
+  assert.match(f.calls[3]!.prompt, /grows without a limit/);
+  assert.match(f.calls[4]!.prompt, /FIXED/);
+});
+
+test('no empty commits: a run adds only the commits that hold a change', async () => {
+  const f = setup({}, (c) => { if (c.role === 'build') fs.writeFileSync(path.join(f.workdir, 'b.txt'), 'new'); return undefined; });
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: f.workdir, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(f.workdir, 'a.txt'), '1'); git('add', '-A'); git('commit', '-qm', 'one');
+  await runLoop(f.dir, f.deps);
+  assert.deepEqual(git('log', '--format=%s').split('\n'), ['studio: round 1 attempt 1 (builder)', 'one']);
+});

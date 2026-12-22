@@ -220,7 +220,7 @@ test('an unrefused outside operation stops the loop and is flagged in the summar
   assert.ok(sum.attention.some((a: string) => /NOT refused/.test(a)));
 });
 
-test('lenses: spec review runs once before round 1, code review beside each audit; notes reach the builder as advice', async () => {
+test('lenses: spec review runs once before round 1, one builder is reviewed before each audit; notes reach the builder as advice', async () => {
   const f = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }]);
   const st = loadState(f.dir)!; st.config.lenses = { specReview: true, codeReview: true };
   fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
@@ -242,7 +242,7 @@ test('lenses: spec review runs once before round 1, code review beside each audi
   };
   const { state } = await runLoop(f.dir, f.deps);
   assert.equal(state.final?.kind, 'done');
-  assert.deepEqual(f.calls.map((c) => c.role), ['lens-spec-review', 'build', 'audit', 'lens-code-review', 'build', 'audit', 'lens-code-review']);
+  assert.deepEqual(f.calls.map((c) => c.role), ['lens-spec-review', 'build', 'lens-code-review', 'audit', 'build', 'lens-code-review', 'audit']);
   const [b1, b2] = builds(f);
   assert.match(b1!.prompt, /SPEC NOTE: anchors are ambiguous/);
   assert.match(b1!.prompt, /remain the only requirements/);

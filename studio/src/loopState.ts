@@ -32,7 +32,7 @@ export interface LoopConfig {
   requireCmds?: string[];
   /** Tool sets (toolkits.ts) every shell role gets; saved so a resume uses the same ones. */
   toolkits?: string[];
-  /** Extra reviews with vendored procedures: the specification before round 1, the code beside every audit. Advisory only. */
+  /** Extra reviews with vendored procedures: the specification before round 1, the code beside every audit (with one builder: before it, and the builder answers it). */
   lenses?: { specReview?: boolean; codeReview?: boolean };
   /** GUI checks: the prepared macOS VM (Tart name) that build and audit roles may use, and what is in it. */
   vm?: { golden: string; note?: string };

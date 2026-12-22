@@ -116,6 +116,7 @@ export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c:
   for (const cmd of o.requireCmds) a.push('--require-cmd', cmd);
   for (const t of o.toolkits ?? []) a.push('--toolkit', t);
   if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
+  if (o.learn === false) a.push('--no-learn');
   if (o.testCmd && pb.settings.existing && !isInspection(pb.id)) a.push('--test-cmd', o.testCmd);
   return a;
 }

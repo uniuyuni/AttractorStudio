@@ -294,7 +294,11 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
   const finish = (f: Omit<Final, 'at'>) => { s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`); };
   // The work folder may be one the person also works in: a restore first keeps what is there under refs/studio/kept/
   // (their edits may be inside a studio commit by then), and a branch switch during the run stops it instead of committing elsewhere.
-  const commit = (message: string): string => commitAll(cfg.workdir, message);
+  /** Saves the folder as a commit; when nothing changed, the last commit already is that (no empty ones in the person's history). */
+  const commit = (message: string): string => {
+    if (isClean(cfg.workdir)) try { return headOf(cfg.workdir); } catch { /* no commit yet */ }
+    return commitAll(cfg.workdir, message);
+  };
   const restore = (to: string, why: string): void => {
     const ref = keepBeforeRestore(cfg.workdir, to, `${s.runId}-${deps.now().replace(/[:.]/g, '-')}`);
     if (ref) { (s.kept ??= []).push({ ref, at: deps.now(), why }); deps.log(`  kept what was in the work folder under ${ref} before restoring`); }
@@ -613,18 +617,46 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         const n = (reused[role] = (reused[role] ?? 0) + 1);
         const done = a.runs.filter((r) => r.role === role && reusable(r))[n - 1];
         const saved = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-${role}.md`);
-        if (done && role !== 'build' && fs.existsSync(saved)) {
+        if (done && fs.existsSync(saved)) {
           deps.log(`  ${role}: already done in this attempt, reusing its report`);
           return fs.readFileSync(saved, 'utf8').trimEnd();
         }
         const over = a.runs.some((r) => r.round === a.round) ? outOfBudget() : null; // the step's first run was already checked
         if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
-        const r = await start({ role, workdir: cfg.workdir, prompt: framed('build', text, role), cfg: rc, budgetUsd: rc.budgetUsd ?? remaining() }, a, a.runs, role === 'build' ? {} : { store: saved });
+        const r = await start({ role, workdir: cfg.workdir, prompt: framed('build', text, role), cfg: rc, budgetUsd: rc.budgetUsd ?? remaining() }, a, a.runs, { store: saved });
         return r.kind === 'ran' ? r.report : null;
+      };
+      /**
+       * An independent review of what was just written, on a clean copy with the previous accepted version beside it, and
+       * the writer's answer when it asks for fixes. It comes before the audit, so what it finds is fixed and then audited.
+       * Returns the report the auditor gets; null = the loop must stop.
+       */
+      const reviewed = async (written: string, plan: string | null, writer: RoleConfig): Promise<string | null> => {
+        const over = outOfBudget();
+        if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
+        const moved = branchMoved();
+        if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); return null; }
+        const at = commit(`studio: round ${a.round} attempt ${a.attempt} (before review)`);
+        const wd = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-review`);
+        fs.rmSync(wd, { recursive: true, force: true });
+        exportSnapshot(cfg.workdir, at, wd);
+        if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
+        fs.writeFileSync(path.join(wd, 'spec.md'), spec);
+        const store = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-review.md`);
+        const review = await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs);
+        if (review === 'stop') return null;
+        if (review === null) return written;
+        if (!reviewAsksForFixes(review)) { if (!cfg.coder) a.codeReviewFile = rel(dir, store); return written; } // small notes go to the next round, if there is one
+        const hidden = '(not shown to you in this setup)';
+        return part('fix', writer, renderTemplate(loadPart('coder-fix'), {
+          task: taskFor('fix'), plan: plan === null ? '(there was none: you worked from the task above)' : sees(vis, 'fix', 'workOrder') ? plan : hidden,
+          coderReport: sees(vis, 'fix', 'coderReport') ? written : hidden, review: clip(review),
+        }));
       };
       let finalReport: string | null;
       if (!cfg.coder) {
         finalReport = await part('build', cfg.build, taskFor('build'));
+        if (finalReport !== null && cfg.lenses?.codeReview) finalReport = await reviewed(finalReport, null, cfg.build);
       } else {
         finalReport = null;
         let plan = await part('plan', cfg.build, renderTemplate(loadPart('lead-plan'), { task: taskFor('plan') }));
@@ -689,34 +721,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
             coded = reports.length === stages.length ? reports.map((r, i) => `## Stage ${i + 1} (${stages[i]})\n${r.trim()}`).join('\n\n') + '\n' : null;
           }
         }
-        if (plan !== null && coded !== null) {
-          finalReport = coded;
-          const over = outOfBudget();
-          const moved = over ? null : branchMoved();
-          if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); stop = true; }
-          else if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); stop = true; }
-          else {
-            // The review happens on a clean copy of what the coder left, with the previous accepted version beside it.
-            const coderCommit = commit(`studio: round ${a.round} attempt ${a.attempt} (coder, before review)`);
-            const wd = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-review`);
-            fs.rmSync(wd, { recursive: true, force: true });
-            exportSnapshot(cfg.workdir, coderCommit, wd);
-            if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
-            fs.writeFileSync(path.join(wd, 'spec.md'), spec);
-            const store = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-review.md`);
-            const review = await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs);
-            if (review === 'stop') stop = true;
-            else {
-              if (review !== null && reviewAsksForFixes(review)) {
-                const hidden = '(not shown to you in this setup)';
-                finalReport = await part('fix', cfg.coder, renderTemplate(loadPart('coder-fix'), {
-                  task: taskFor('fix'), plan: sees(vis, 'fix', 'workOrder') ? plan : hidden,
-                  coderReport: sees(vis, 'fix', 'coderReport') ? coded : hidden, review: clip(review),
-                }));
-              }
-            }
-          }
-        }
+        if (plan !== null && coded !== null) finalReport = await reviewed(coded, plan, cfg.coder);
       }
       if (stop || finalReport === null) break;
       // A cheap check before the expensive audit: a build whose own self-check is missing or failing goes back once.
@@ -772,7 +777,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         a.phase = 'committed'; save(); // snapshot again (fresh files) and re-run the auditor
       }
     } else if (step.kind === 'judge') {
-      if (cfg.lenses?.codeReview && !a.codeReviewFile && !outOfBudget()) { // a second pair of eyes on the same commit, in its own fresh copy
+      if (cfg.coder && cfg.lenses?.codeReview && !a.codeReviewFile && !outOfBudget()) { // a second pair of eyes on the audited commit, in its own fresh copy; one builder alone had it before the audit
         const wd = `${a.snapshotDir!}-code-review`;
         fs.rmSync(wd, { recursive: true, force: true });
         exportSnapshot(cfg.workdir, a.buildCommit!, wd);

@@ -227,7 +227,7 @@ function pipeline(s, active, running, models) {
   const COUNCIL = ['council', 'dissent', 'chair'];
   const todo = (r) => h('div', { class: 'pipe todo' }, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
   const current = () => h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, modelName(active.model)), h('span', { class: 'small muted' }, `動作中 ${mins(Date.now() - active.startedAt)}`));
-  const plan = isInspect(s) ? ['inspect', 'verify'] : c.singleBuilder || !c.coder ? ['build', 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
+  const plan = isInspect(s) ? ['inspect', 'verify'] : c.singleBuilder || !c.coder ? ['build', ...(c.lenses && c.lenses.codeReview ? ['lens-code-review', 'fix'] : []), 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
   const rows = [];
   const rounds = new Map();
   const after = (s.lensRuns || []).filter((r) => r.role === 'learn'); // the learning step runs last, though it is not part of a round
@@ -321,6 +321,9 @@ function inspectionCard(ins) {
     ins.problems.length ? h('p', { class: 'small warn' }, ins.problems.join(' / ')) : null);
 }
 
+/** Runs the person has told to stop: the role at work ends first, so the button says so until it has. */
+const stopping = new Set();
+
 async function runView(show, name, id, tab = '') {
   const d = await api('GET', `/api/run?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`);
   const live = await api('GET', `/api/activity?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null);
@@ -347,14 +350,19 @@ async function runView(show, name, id, tab = '') {
     msg.textContent = '事前確認を始めています…';
     try { await api('POST', '/api/preflight', { project: name }); msg.textContent = '事前確認を始めました。結果はプロジェクトの「設定と取り込み」に出ます。'; } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   };
+  if (!d.stoppable) stopping.delete(`${name}|${id}`);
   const running = b.status === 'running';
+  const wrapping = !running && d.stoppable; // the result stands; the learning step (or the clean-up) is still at work
+  const stop = () => { stopping.add(`${name}|${id}`); return act('stop', '停止を伝え').then(() => { if (msg.className === 'err') { stopping.delete(`${name}|${id}`); render(); } }); };
   const after = d.stoppable ? null : await afterRunCard(name, id, d, { recheck, resume: () => act('resume', '再開'), preflight, msg });
   // The buttons of a stopped run are in the card that says why it stopped; here only "stop", and the run's own state.
   const looks = { name, look: d.look, project: d.project };
   const paid = s && s.config.build.auth === 'subscription';
   const head = h('div', { class: 'card' },
     h('div', { class: 'row' }, tile(looks, 'big'), h('div', { class: 'grow' }, h('a', { href: `#/p/${enc(name)}` }, titleOf(looks)), h('h1', {}, id)), badge(b.status),
-      d.stoppable ? h('button', { class: 'danger', onclick: () => act('stop', '停止を伝え') }, '停止') : null),
+      d.stoppable ? stopping.has(`${name}|${id}`) ? h('button', { class: 'danger', disabled: true }, '止めています…') : h('button', { class: wrapping ? 'quiet' : 'danger', onclick: stop }, wrapping ? '後片付けを止める' : '停止') : null),
+    stopping.has(`${name}|${id}`) ? h('p', { class: 'small', role: 'status' }, '停止を伝えました。動いている役を終わらせ、ここまでの結果を保存しています（長いと1分半ほどかかります）。') : null,
+    wrapping ? h('p', { class: 'small', role: 'status' }, '結果は決まりました。いま、この実行の学びをまとめています（1〜2分）。終わると、次の操作がここに出ます。') : null,
     running ? roleLine(b) : null,
     !running && b.active ? h('p', { class: 'small warn' }, `${roleName(b.active.role)}（${modelName(b.active.model)}）の途中で止まりました。`) : null,
     costBar(b.costUsd, b.maxCostUsd), passes(b.passHistory, b.criteria),
@@ -392,7 +400,7 @@ async function runView(show, name, id, tab = '') {
     const activeModel = live && live.running ? b.active?.model : runs.length ? model(runs[runs.length - 1][1].role, runs[runs.length - 1][1]) : null;
     show(top, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models), ins ? inspectionCard(ins) : null,
       isInspect(s) && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, activeModel) : null);
-    return running ? 4000 : 15000;
+    return running || d.stoppable ? 4000 : 15000;
   }
   show(top,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
@@ -529,10 +537,11 @@ let generation = 0;
 let holdUntil = 0;
 const typing = () => Date.now() < holdUntil || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement?.tagName) && view.contains(document.activeElement);
 
-async function render() {
+async function render(auto = false) {
   clearTimeout(timer);
   const mine = ++generation;
-  const shown = (...nodes) => { if (mine === generation) show(...nodes); };
+  // An automatic refresh that comes back while the person is at a button or a field waits for the next one.
+  const shown = (...nodes) => { if (mine === generation && !(auto && typing())) show(...nodes); };
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   let again = 0;
   try {
@@ -548,9 +557,11 @@ async function render() {
     else again = await projectsView(shown);
   } catch (e) { shown(h('p', { class: 'err' }, e.message)); again = 15000; } // e.g. the studio is being restarted
   if (!again || mine !== generation) return;
-  const later = () => { if (typing()) timer = setTimeout(later, 1500); else render(); };
+  const later = () => { if (typing()) timer = setTimeout(later, 1500); else render(true); };
   timer = setTimeout(later, again);
 }
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => render());
+// Safari gives a pressed button no focus: without this a refresh between press and release would swallow the click.
+view.addEventListener('pointerdown', () => { holdUntil = Math.max(holdUntil, Date.now() + 1500); });
 initSide();
 render();

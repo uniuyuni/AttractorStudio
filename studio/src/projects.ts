@@ -29,6 +29,8 @@ export interface ProjectOptions {
   codeReview: boolean;
   /** Let a council meet when the work is stuck (default on). */
   council: boolean;
+  /** false = nothing is learned from this project's runs (trials). Absent = yes. */
+  learn?: false;
   maxCostUsd: number;
   maxRounds: number;
   /** Read-only toolchain folders (passed as --allow-read). */
@@ -133,6 +135,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   const errs: string[] = [];
   for (const k of ['buildModel', 'coderModel', 'auditModel'] as const) if (typeof d[k] !== 'string' || !MODEL_RE.test(d[k])) errs.push(`モデルの名前が正しくありません: ${String(d[k])}`);
   for (const k of ['singleBuilder', 'specReview', 'codeReview', 'council'] as const) d[k] = d[k] === true;
+  if (d.learn !== false) delete d.learn;
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
   if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('費用の上限は0より大きく100ドルまでにしてください');
   if (!(Number.isInteger(d.maxRounds) && d.maxRounds >= 1 && d.maxRounds <= 10)) errs.push('巡数の上限は1〜10にしてください');
@@ -459,7 +462,7 @@ const modelArgs = (o: ProjectOptions): string[] => [
   ...(o.buildModel ? ['--build-model', o.buildModel] : []), ...(o.coderModel && !o.singleBuilder ? ['--coder-model', o.coderModel] : []), ...(o.auditModel ? ['--audit-model', o.auditModel] : []),
 ];
 const toolArgs = (o: ProjectOptions): string[] => [
-  ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t]),
+  ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t]), ...(o.learn === false ? ['--no-learn'] : []),
 ];
 
 /** Files of a run the GUI may show: text only, inside the run folder, no hidden or log files. */
