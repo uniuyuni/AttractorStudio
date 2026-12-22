@@ -54,6 +54,7 @@ echo "== opening the network for the install"
 for _ in $(seq 60); do
   vm "echo admin | sudo -S -p '' pfctl -s info 2>/dev/null | grep -q 'Status: Enabled'" && break; sleep 2
 done
+vm bash -s "${IP%.*}.0/24" <"$(dirname "$0")/vm-firewall.sh"
 vm "echo admin | sudo -S -p '' pfctl -d" || true
 vm 'curl -sS -m 10 https://pypi.org -o /dev/null' || { echo "the network did not open; stopping"; exit 1; }
 echo "network: open"
@@ -70,6 +71,7 @@ done
 echo "== closing the network"
 vm "echo admin | sudo -S -p '' pfctl -f /etc/pf.conf 2>/dev/null; echo admin | sudo -S -p '' pfctl -e 2>/dev/null; rm -f ~/prepare.sh" || true
 vm 'if curl -sS -m 6 https://example.com -o /dev/null 2>/dev/null; then echo "network: OPEN (bad)"; exit 1; else echo "network: blocked"; fi'
+vm "perl -MIO::Socket::INET -e '\$s=IO::Socket::INET->new(Listen=>1,LocalAddr=>\"127.0.0.1\") or die; IO::Socket::INET->new(PeerAddr=>\"127.0.0.1\",PeerPort=>\$s->sockport,Timeout=>5) or die'" && echo "inside the VM: open" || { echo "inside the VM: BLOCKED (bad; builds such as Gradle would fail)"; exit 1; }
 vm "echo admin | sudo -S -p '' shutdown -h now" >/dev/null 2>&1 || true
 sleep 10
 if [ "$PREP_CODE" != 0 ]; then echo "the install script failed (exit $PREP_CODE); $NAME is kept for a look. Remove: $TART delete $NAME"; exit 1; fi

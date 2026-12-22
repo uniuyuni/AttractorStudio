@@ -19,6 +19,10 @@ STUDIO_ONLINE=1 g assembleDebug
 # Each on its own: a project may lack one of these, and failing tests still fetch their libraries.
 for t in assembleDebugAndroidTest testDebugUnitTest lintDebug; do STUDIO_ONLINE=1 g --continue "$t" || echo "($t did not pass; going on)"; done
 
-echo "== self-check: the same build without a network"
+echo "== self-check: the same build with the firewall up, as a role has it"
+S() { echo admin | sudo -S -p '' "$@"; }
+S pfctl -f /etc/pf.conf 2>/dev/null; S pfctl -e 2>/dev/null || true
+if curl -sS -m 6 https://example.com -o /dev/null 2>/dev/null; then echo "SELF-CHECK FAILED: the firewall did not close the network"; exit 1; fi
 g clean assembleDebug || { echo "SELF-CHECK FAILED: the project does not build offline"; exit 1; }
+S pfctl -d 2>/dev/null || true # a script after this one may need the network; vm-prepare.sh closes it at the end
 echo "SELF-CHECK OK: the project builds offline"

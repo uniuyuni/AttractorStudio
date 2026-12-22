@@ -196,6 +196,9 @@ export function longRunCmd(cmd: string, seconds: number): string {
   return `${AS_USER} bash -lc ${q(inner)}`;
 }
 
+/** Runs the VM; when the studio itself dies, stops and deletes it. Arguments: the studio's pid, tart, the VM's name. */
+export const WATCH = 'studio=$1; tart=$2; vm=$3; "$tart" run --no-graphics "$vm" & e=$!; while kill -0 "$studio" 2>/dev/null && kill -0 "$e" 2>/dev/null; do sleep 2; done; kill -0 "$studio" 2>/dev/null || { "$tart" stop --timeout 2 "$vm"; kill "$e" 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do "$tart" delete "$vm" && break; sleep 2; done; }';
+
 export class VmBroker extends Broker {
   private readonly golden: string;
   private readonly tart: string;
@@ -216,8 +219,13 @@ export class VmBroker extends Broker {
     return ['-i', SSH_KEY, '-o', 'UserKnownHostsFile=/dev/null', '-o', 'StrictHostKeyChecking=no', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes'];
   }
 
-  private ssh(cmd: string, timeoutMs: number): Promise<HostResult> {
-    return this.host.run('ssh', [...this.sshArgs(), `admin@${this.ip}`, cmd], timeoutMs);
+  private async ssh(cmd: string, timeoutMs: number): Promise<HostResult> {
+    for (let i = 0; ; i++) {
+      const r = await this.host.run('ssh', [...this.sshArgs(), `admin@${this.ip}`, cmd], timeoutMs);
+      // Only failures from before the login: the command has certainly not run yet, so asking again is safe.
+      if (r.code !== 255 || i >= 3 || !/banner exchange|kex_exchange_identification|connect to host/.test(r.out)) return r;
+      await this.host.sleep(2000);
+    }
   }
 
   /** Clone, boot, wait for SSH. Never throws: a failure is reported to every request instead. */
@@ -228,7 +236,7 @@ export class VmBroker extends Broker {
     const c = await h.run(this.tart, ['clone', this.golden, this.vm], 300_000);
     if (c.code !== 0) { this.bootError = `could not copy the VM ${this.golden}: ${c.out.trim()}`; this.log('boot failed: ' + this.bootError); this.vm = null; return; }
     fs.mkdirSync(path.dirname(this.logFile), { recursive: true });
-    this.stopVm = h.start(this.tart, ['run', '--no-graphics', this.vm], this.logFile);
+    this.stopVm = h.start('bash', ['-c', WATCH, 'studio-vm', String(process.pid), this.tart, this.vm], this.logFile);
     for (let i = 0; i < 90 && !this.ip; i++) {
       const r = await h.run(this.tart, ['ip', this.vm], 10_000);
       if (r.code === 0 && /^\d+\.\d+\.\d+\.\d+$/.test(r.out.trim())) this.ip = r.out.trim(); else await h.sleep(2000);
@@ -285,10 +293,12 @@ export class VmBroker extends Broker {
     if (vm) {
       this.vm = null; this.ip = null;
       this.deleting = (async () => {
-        await this.host.run(this.tart, ['stop', vm], 60_000);
+        await this.host.run(this.tart, ['stop', '--timeout', '2', vm], 60_000);
         this.stopVm?.(); this.stopVm = null;
-        await this.host.run(this.tart, ['delete', vm], 60_000);
-        this.log(`VM ${vm} stopped and deleted`);
+        // tart refuses to delete a VM that has not quite ended yet.
+        let r = await this.host.run(this.tart, ['delete', vm], 60_000);
+        for (let i = 0; i < 10 && r.code !== 0; i++) { await this.host.sleep(2000); r = await this.host.run(this.tart, ['delete', vm], 60_000); }
+        this.log(r.code === 0 ? `VM ${vm} stopped and deleted` : `VM ${vm} could not be deleted: ${r.out.trim()}`);
       })();
     }
     await this.deleting;
@@ -319,7 +329,8 @@ export class VmBroker extends Broker {
         // By default the picture is scaled to the screen's size in points: a quarter of the pixels to read back (every
         // screenshot stays in the role's conversation), and a pixel is then a point for click/drag. `full` keeps all.
         const scale = plan.full ? '' : ` && set -- $P && sips -z "$4" "$3" ~/${remote} >/dev/null`;
-        const r = await this.ssh(`screencapture -x ~/${remote} && P=$(${AS_USER} ${points})${scale} && sips -g pixelWidth -g pixelHeight ~/${remote} | tail -2 | tr -s ' ' && echo "$P"`, 30_000);
+        // In bash: the VM's login shell is zsh, which does not split $P into words.
+        const r = await this.ssh(`bash -c ${q(`screencapture -x ~/${remote} && P=$(${AS_USER} ${points})${scale} && sips -g pixelWidth -g pixelHeight ~/${remote} | tail -2 | tr -s ' ' && echo "$P"`)}`, 30_000);
         if (r.code !== 0) return r;
         // First to the records folder, then into the work folder: scp itself would follow a link the role put there.
         const local = path.join(path.dirname(this.logFile), `shot-${this.token}.png`);

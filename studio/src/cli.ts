@@ -276,7 +276,9 @@ async function main(): Promise<number> {
     const broker = new VmBroker({ workdir, golden: need(v.golden, 'golden'), logFile });
     await broker.start();
     console.log(`VM broker running for ${workdir}\n  try: ${path.join(workdir, VM_DIR, 'vm')} ping\n  log: ${logFile}\n  Ctrl-C stops and deletes the VM.`);
-    await new Promise<void>((resolve) => { for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => resolve()); });
+    await new Promise<void>((resolve) => { // `on`, not `once`: Ctrl-C can arrive twice (pixi passes it on too), and the second must not cut the clean-up short.
+      for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => resolve());
+    });
     await broker.stop();
     return 0;
   }
@@ -284,7 +286,7 @@ async function main(): Promise<number> {
     const workdir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-android-')));
     const logFile = path.join(workdir, 'records', 'android.log');
     const broker = new AndroidBroker({ workdir, logFile });
-    for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => { void discardGuests().finally(() => process.exit(130)); });
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { void discardGuests().finally(() => process.exit(130)); });
     await broker.start();
     let ok = false;
     try { ok = await checkAndroid(broker, (l) => console.log(l)); } finally { await broker.stop(); }

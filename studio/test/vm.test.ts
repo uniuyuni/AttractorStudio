@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { q, type GuestHost } from '../src/broker.ts';
-import { planRequest, VmBroker, VM_DIR, vmNote } from '../src/vm.ts';
+import { planRequest, VmBroker, VM_DIR, vmNote, WATCH } from '../src/vm.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'vm-test-'));
 
@@ -85,7 +85,7 @@ test('VmBroker: the helper in the workdir gets answers; screenshots land in the 
   await broker.stop();
   const tart = calls.filter((c) => c[0] === 'tart').map((c) => c[1]);
   assert.deepEqual([tart[0], tart.at(-2), tart.at(-1)], ['clone', 'stop', 'delete']);
-  assert.ok(calls.some((c) => c[0] === 'start' && c.includes('--no-graphics')));
+  assert.ok(calls.some((c) => c[0] === 'start' && c.some((a) => a.includes('--no-graphics'))));
   assert.deepEqual(fs.readdirSync(path.join(wd, VM_DIR, 'requests')), []);
 });
 
@@ -118,4 +118,36 @@ test('VmBroker: a second broker on the same folder takes over; the first stops a
   await new Promise((r) => setTimeout(r, 80));
   assert.ok(c1.some((c) => c[0] === 'tart' && c[1] === 'delete'), 'first broker deleted its VM');
   await b2.stop(); await b1.stop();
+});
+
+test('VmBroker: a lost first connection is tried again, and a VM that has not quite ended is deleted a little later', async () => {
+  const calls: string[][] = []; const base = fakeHost(calls); let drops = 2; let busy = 2;
+  const host: GuestHost = { ...base, run: async (bin, args, ms) => {
+    const r = await base.run(bin, args, ms);
+    if (bin === 'ssh' && args.at(-1)!.includes('cliclick') && drops-- > 0) return { code: 255, out: 'Connection timed out during banner exchange' };
+    if (args[0] === 'delete' && busy-- > 0) return { code: 2, out: 'VM is running' };
+    return r;
+  } };
+  const logFile = path.join(tmp(), 'vm.log');
+  const b = new VmBroker({ workdir: tmp(), golden: 'gold', logFile, host, tart: 'tart', pollMs: 10 });
+  await b.start();
+  assert.equal((await b.handle(['click', '10', '10'])).code, 0);
+  await b.stop();
+  assert.equal(calls.filter((c) => c[1] === 'delete').length, 3);
+  assert.match(fs.readFileSync(logFile, 'utf8'), /stopped and deleted/);
+});
+
+test('the shell around the VM stops and deletes it when the studio dies', () => {
+  const dir = tmp(); const tart = path.join(dir, 'tart'); const log = path.join(dir, 'log');
+  fs.writeFileSync(tart, `#!/bin/bash\necho "$*" >>'${log}'\n[ "$1" = run ] && exec sleep 30\nexit 0\n`, { mode: 0o755 });
+  const dead = execFileSync('bash', ['-c', 'echo $$']).toString().trim();
+  execFileSync('bash', ['-c', WATCH, 'studio-vm', dead, tart, 'tmp-studio-x'], { timeout: 15_000 });
+  const did = fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => !l.startsWith('run'));
+  assert.deepEqual(did, ['stop --timeout 2 tmp-studio-x', 'delete tmp-studio-x']);
+});
+
+test("the VM's firewall lets the VM talk to itself before anything is blocked", () => {
+  const rules = /<<PF\n([\s\S]*?)\nPF\n/.exec(fs.readFileSync(new URL('../scripts/vm-firewall.sh', import.meta.url), 'utf8'))![1]!.split('\n');
+  assert.deepEqual(rules.slice(0, 2), ['pass quick on lo0 all', 'block drop out all']);
+  for (const f of ['vm-setup.sh', 'vm-prepare.sh']) assert.match(fs.readFileSync(new URL(`../scripts/${f}`, import.meta.url), 'utf8'), /vm-firewall\.sh/);
 });

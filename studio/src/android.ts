@@ -182,6 +182,9 @@ async function freePort(): Promise<number> {
 
 const answers = (port: number) => new Promise<boolean>((done) => { const s = net.connect(port, '127.0.0.1', () => { s.destroy(); done(true); }); s.once('error', () => done(false)); });
 
+/** The emulator's crash reporters outlive it. Ends those whose environment names our device's folder ($1), no others. */
+const REAP = `ps -axEww -o pid= -o command= | grep -F -- "$1" | grep 'crashpad_handle[r]' | while read -r p _; do kill "$p" 2>/dev/null; done`;
+
 export class AndroidBroker extends Broker {
   private readonly sdk: string | null;
   private readonly home: string;
@@ -237,7 +240,7 @@ export class AndroidBroker extends Broker {
     fs.mkdirSync(path.join(dir, 'studio.avd'));
     for (const [f, text] of Object.entries(deviceFiles(dir, image))) fs.writeFileSync(path.join(dir, f), text);
     // The small shell around the emulator ends it, and deletes the device, also when the studio itself dies.
-    const watch = 'studio=$1; dir=$2; shift 2; "$@" & e=$!; while kill -0 "$studio" 2>/dev/null && kill -0 "$e" 2>/dev/null; do sleep 2; done; kill "$e" 2>/dev/null; kill -0 "$studio" 2>/dev/null || { "$ADB" -P "$ADB_PORT" kill-server; sleep 3; rm -rf "$dir"; }';
+    const watch = 'studio=$1; dir=$2; shift 2; "$@" & e=$!; while kill -0 "$studio" 2>/dev/null && kill -0 "$e" 2>/dev/null; do sleep 2; done; kill "$e" 2>/dev/null; kill -0 "$studio" 2>/dev/null || { "$ADB" -P "$ADB_PORT" kill-server; sleep 3; set -- "$dir"; ' + REAP + '; rm -rf "$dir"; }';
     this.stopEmulator = this.host.start('env', [`ANDROID_AVD_HOME=${dir}`, `ANDROID_SDK_ROOT=${this.sdk}`, `ANDROID_HOME=${this.sdk}`,
       `ADB=${path.join(this.sdk, 'platform-tools/adb')}`, `ADB_PORT=${this.port + 10_000}`, `ANDROID_ADB_SERVER_PORT=${this.port + 10_000}`, 'bash', '-c', watch, 'studio-phone', String(process.pid), dir,
       // Drawn in software: slower than the Mac's graphics, but it needs nothing from the Mac's screen.
@@ -280,11 +283,12 @@ export class AndroidBroker extends Broker {
       await this.shell('svc wifi enable; svc data enable');
       let route = false;
       for (let i = 0; (i < 12 || !route) && i < 30 && !this.closed; i++) {
-        const mac = await opens('10.0.2.2', port);
+        const t0 = Date.now();
+        const [mac, beyond] = await Promise.all([opens('10.0.2.2', port), opens('1.1.1.1', 443)]); // each waits 4 s when closed
         if (mac.arrived || mac.open) throw new Error("the phone can reach this Mac's network, so it is not used");
-        if ((await opens('1.1.1.1', 443)).open) throw new Error('the phone can reach the internet, so it is not used');
+        if (beyond.open) throw new Error('the phone can reach the internet, so it is not used');
         route = (await this.shell('ip route get 10.0.2.2')).out.includes(' dev ');
-        await this.host.sleep(4000);
+        await this.host.sleep(Math.max(0, 5500 - (Date.now() - t0))); // twelve rounds are about a minute, however quick the answers
       }
       if (!route) {
         this.log(`no route in the phone:\n${(await this.shell('ip -4 addr; ip rule; ip route show table all')).out.slice(0, 4000)}`);
@@ -300,6 +304,8 @@ export class AndroidBroker extends Broker {
     this.dir = null;
     this.stopEmulator?.(); this.stopEmulator = null;
     await this.adb(['kill-server'], 10_000);
+    await this.host.sleep(1000);
+    await this.host.run('bash', ['-c', REAP, 'studio-phone', dir], 10_000);
     for (let i = 0; i < 10 && fs.existsSync(dir); i++) {
       await this.host.sleep(1000); // the emulator may still be writing
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* again */ }

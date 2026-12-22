@@ -63,43 +63,15 @@ fi
 
 SUBNET="${IP%.*}.0/24"
 echo "== configuring the VM"
-ssh "${SSH_OPTS[@]}" "admin@$IP" bash -s "$SUBNET" <<'REMOTE'
-SUBNET=$1
+ssh "${SSH_OPTS[@]}" "admin@$IP" bash -s <<'REMOTE'
 export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
 S() { echo admin | sudo -S -p '' "$@"; }
 echo "brew: $(command -v brew || echo MISSING)"
 command -v cliclick >/dev/null || brew install cliclick
 echo "cliclick: $(command -v cliclick || echo MISSING)"
 mkdir -p ~/Apps ~/shots
-# Firewall: loopback and the host's VM network only; no DNS through the host.
-cat >/tmp/studio.pf <<PF
-block drop out all
-block drop out quick proto { tcp udp } from any to any port 53
-pass out quick on lo0 all
-pass out quick inet from any to $SUBNET flags any keep state
-pass in quick inet from $SUBNET to any flags any keep state
-PF
-# pfctl -e (not -E): -E only holds a reference while its process lives.
-cat >/tmp/local.studio.pf.plist <<PL
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>local.studio.pf</string>
-<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>/sbin/pfctl -f /etc/pf.conf; /sbin/pfctl -e</string></array>
-<key>RunAtLoad</key><true/>
-</dict></plist>
-PL
-S cp /tmp/studio.pf /etc/pf.anchors/studio
-S cp /tmp/local.studio.pf.plist /Library/LaunchDaemons/local.studio.pf.plist
-S chown root:wheel /Library/LaunchDaemons/local.studio.pf.plist
-if ! grep -q 'anchor "studio"' /etc/pf.conf; then
-  cp /etc/pf.conf /tmp/pf.conf
-  printf '\nanchor "studio"\nload anchor "studio" from "/etc/pf.anchors/studio"\n' >>/tmp/pf.conf
-  S cp /tmp/pf.conf /etc/pf.conf
-fi
-S pfctl -f /etc/pf.conf 2>&1 | grep -v -e ALTQ -e 'flushing of rules' || true
-S pfctl -e 2>&1 || true
 REMOTE
+ssh "${SSH_OPTS[@]}" "admin@$IP" bash -s "$SUBNET" <"$(dirname "$0")/vm-firewall.sh"
 
 echo
 echo "== screen recording permission"
