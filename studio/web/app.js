@@ -191,7 +191,7 @@ function activityCard(name, id, act, model) {
   const list = h('ul', { class: 'activity' }, act.items.slice().reverse().map(stepLine));
   const details = h('details', { class: 'raw', 'data-key': `raw|${id}` }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件。行をクリックで全文）`), list);
   const shotUrl = act.shot ? `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` : null;
-  const shot = shotUrl ? h('div', {}, h('h3', {}, 'VM の最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'VM の最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
+  const shot = shotUrl ? h('div', {}, h('h3', {}, 'アプリの最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'アプリの最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
   const main = h('div', {}, nowLine, said, slow, flow, mixBar(sm.mix), files);
   return h('div', { class: 'card' }, h('h2', {}, live ? 'いましていること' : '最後に動いた役'), head,
     todos || shot ? h('div', { class: 'two' }, main, h('div', {}, todos, shot)) : main, details);

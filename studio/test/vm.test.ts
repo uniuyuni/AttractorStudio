@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { planRequest, q, VmBroker, VM_DIR, vmNote, type VmHost } from '../src/vm.ts';
+import { q, type GuestHost } from '../src/broker.ts';
+import { planRequest, VmBroker, VM_DIR, vmNote } from '../src/vm.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'vm-test-'));
 
@@ -38,7 +39,7 @@ test('planRequest: every command parses as shell, and quoting gives the text bac
 });
 
 /** A fake host: tart and ssh succeed, and every call is recorded. */
-function fakeHost(calls: string[][]): VmHost {
+function fakeHost(calls: string[][]): GuestHost {
   return {
     async run(bin, args) {
       calls.push([bin, ...args]);
@@ -89,7 +90,7 @@ test('VmBroker: the helper in the workdir gets answers; screenshots land in the 
 test('VmBroker: when the VM cannot be copied, every request says so instead of hanging', async () => {
   const wd = tmp(); const calls: string[][] = [];
   const host = fakeHost(calls);
-  const broken: VmHost = { ...host, async run(bin, args, t) { return args[0] === 'clone' ? { code: 1, out: 'no such VM' } : host.run(bin, args, t); } };
+  const broken: GuestHost = { ...host, async run(bin, args, t) { return args[0] === 'clone' ? { code: 1, out: 'no such VM' } : host.run(bin, args, t); } };
   const broker = new VmBroker({ workdir: wd, golden: 'missing', logFile: path.join(tmp(), 'vm.log'), host: broken, tart: 'tart', pollMs: 20 });
   await broker.start();
   const r = await broker.handle(['ping']);

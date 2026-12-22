@@ -55,10 +55,10 @@ function dropHeredocBodies(command: string): string {
 
 /**
  * Drop what the VM helper runs or types inside the VM (`.studio-vm/vm run '...'`, `.studio-vm/vm type '...'`):
- * a `~` there is the VM's home, not this Mac's. Stops at the first shell operator, so a host command after it stays.
+ * a `~` there is the VM's home, not this Mac's. The same for text typed into the Android phone. Stops at the first shell operator, so a host command after it stays.
  */
 function dropVmArgs(command: string): string {
-  const re = /\.studio-vm\/vm\s+(run|type)\b/g;
+  const re = /(\.studio-vm\/vm\s+(run|type)|\.studio-android\/device\s+type)\b/g;
   let out = '';
   let from = 0;
   for (let m = re.exec(command); m; m = re.exec(command)) {

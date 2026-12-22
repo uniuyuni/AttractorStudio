@@ -10,7 +10,9 @@ import type { LoopDeps } from './loop.ts';
 import { roleGuidance } from './guidance.ts';
 import { estimateUsd } from './models.ts';
 import { runRole } from './run.ts';
-import { VM_ROLES, VmBroker, vmNote, type VmHost } from './vm.ts';
+import { AndroidBroker, androidNote } from './android.ts';
+import { GUEST_ROLES, type GuestHost } from './broker.ts';
+import { VmBroker, vmNote } from './vm.ts';
 
 /** The studio's one run of the starting version's tests (a whole suite with a cold build). */
 export const BASELINE_TEST_SECONDS = 3600;
@@ -28,7 +30,7 @@ export interface RealDepsOptions {
   /** Learned patterns: the project's store and the common one (instincts.ts). */
   instincts?: { project: string; common: string };
   /** GUI checks in a throwaway macOS VM for the build and audit roles. */
-  vm?: { golden: string; note?: string; host?: VmHost; tart?: string };
+  vm?: { golden: string; note?: string; host?: GuestHost; tart?: string };
   /** Tool sets for every role that has a shell (toolkits.ts). */
   toolkits?: string[];
 }
@@ -47,13 +49,16 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
     estimateUsd: (logPath) => { const l = claudeAdapter.parseLog(fs.readFileSync(logPath, 'utf8')); return l.result?.costUsd ?? estimateUsd(l.models[0], l.tokens) ?? 0; },
     async runRole(c) {
       const promptFile = path.join(tmpPrompts, `${c.role}.txt`);
-      const useVm = !!o.vm && VM_ROLES.has(c.role);
-      const notes = [roleGuidance(c.cfg.model, path.dirname(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : [])].filter(Boolean);
+      const useVm = !!o.vm && GUEST_ROLES.has(c.role);
+      const usePhone = !!o.toolkits?.includes('android') && GUEST_ROLES.has(c.role) && !c.web;
+      const notes = [roleGuidance(c.cfg.model, path.dirname(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : [])].filter(Boolean);
       fs.writeFileSync(promptFile, `${[c.prompt.trimEnd(), ...notes].join('\n\n')}\n`);
       const broker = useVm
         ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
         : null;
+      const phone = usePhone ? new AndroidBroker({ workdir: c.workdir, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-android-${Date.now()}.log`) }) : null;
       if (broker) { (o.log ?? console.log)(`${c.role}: starting a throwaway VM from ${o.vm!.golden}`); await broker.start(); }
+      if (phone) await phone.start(); // starts the emulator at the role's first request
       let out: Awaited<ReturnType<typeof runRole>>;
       try {
         out = await runRole({
@@ -62,7 +67,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
           ...(o.toolkits?.length && !c.web ? { toolkits: o.toolkits } : {}),
         });
       } finally {
-        if (broker) await broker.stop();
+        await Promise.all([broker?.stop(), phone?.stop()]);
       }
       if (out.status === 'preflight-failed') {
         const bad = out.preflight.probes.filter((p) => p.verdict === 'fail').map((p) => p.id);

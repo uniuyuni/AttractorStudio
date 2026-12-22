@@ -1,75 +1,26 @@
 /**
  * GUI checks in a throwaway macOS VM (Tart, set up by scripts/vm-setup.sh and vm-prepare.sh).
  *
- * The role stays in its OS sandbox. It asks for one of a few fixed actions by writing a request file into
- * `<workdir>/.studio-vm/requests/` (the helper `.studio-vm/vm` does this); this broker, outside the
- * sandbox, carries it out in a fresh clone of a prepared VM and writes the answer back. The VM has no
- * network (its own firewall) and sees no host folder; only a copy of the workdir goes in, and only
- * screenshots come back. Nothing in the sandbox settings is widened for this.
+ * The role asks for one of a few fixed actions (broker.ts); each is carried out in a fresh clone of a prepared VM.
+ * The VM has no network (its own firewall) and sees no host folder; only a copy of the workdir goes in, and only
+ * screenshots come back.
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readPlain, realDir, writePlain } from './safeFs.ts';
+import { Broker, int, name, q, type GuestHost, type HostResult } from './broker.ts';
 
 export const VM_DIR = '.studio-vm';
-/** Roles that get a VM: the ones that build or judge the app, one at a time (macOS allows two VMs). */
-export const VM_ROLES = new Set(['build', 'plan', 'code', 'fix', 'audit']);
 const STUDIO_VM_HOME = path.join(os.homedir(), '.studio-vm');
 export const TART_BIN = path.join(STUDIO_VM_HOME, 'tart-2.43.0/tart.app/Contents/MacOS/tart');
 const SSH_KEY = path.join(STUDIO_VM_HOME, 'id_ed25519');
 
-export interface HostResult { code: number; out: string }
-/** Everything the broker does on the host; replaced by a fake in tests. */
-export interface VmHost {
-  run(bin: string, args: string[], timeoutMs: number): Promise<HostResult>;
-  /** Start a long-running process (the VM itself); returns a function that ends it. */
-  start(bin: string, args: string[], logFile: string): () => void;
-  sleep(ms: number): Promise<void>;
-}
-
-export const realHost: VmHost = {
-  run(bin, args, timeoutMs) {
-    return new Promise((resolve) => {
-      const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '';
-      const add = (b: Buffer) => { if (out.length < 200_000) out += b.toString(); };
-      p.stdout.on('data', add); p.stderr.on('data', add);
-      const t = setTimeout(() => { p.kill('SIGKILL'); out += `\n[timed out after ${Math.round(timeoutMs / 1000)} s]`; }, timeoutMs);
-      p.on('close', (code) => { clearTimeout(t); resolve({ code: code ?? 124, out }); });
-      p.on('error', (e) => { clearTimeout(t); resolve({ code: 127, out: String(e) }); });
-    });
-  },
-  start(bin, args, logFile) {
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    const fd = fs.openSync(logFile, 'a');
-    const p = spawn(bin, args, { stdio: ['ignore', fd, fd], detached: true });
-    p.unref();
-    return () => { try { process.kill(-p.pid!, 'SIGTERM'); } catch { /* already gone */ } };
-  },
-  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-};
-
-export const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-const NAME = /^[A-Za-z0-9._-]{1,64}$/;
 const KEY_NAME = /^[a-z0-9-]{1,24}$/;
 const MODS = new Set(['cmd', 'alt', 'ctrl', 'shift', 'fn']);
 const AS_USER = "echo admin | sudo -S -p '' launchctl asuser $(id -u) sudo -u $(whoami)";
 const FIND_CC = 'CC=$(ls /opt/homebrew/Cellar/cliclick/*/bin/cliclick 2>/dev/null | head -1); [ -x "$CC" ] || CC=$(command -v cliclick);';
 /** cliclick, run in the GUI session like the programs it operates. */
 const cc = (args: string, done: string) => `${AS_USER} bash -lc ${q(`${FIND_CC} "$CC" ${args}`)} && echo ${q(done)}`;
-
-const int = (s: string | undefined, lo: number, hi: number): number => {
-  if (s === undefined || !/^-?\d+$/.test(s)) throw new Error(`expected a whole number, got ${JSON.stringify(s)}`);
-  const n = Number(s);
-  if (n < lo || n > hi) throw new Error(`${n} is outside ${lo}..${hi}`);
-  return n;
-};
-const name = (s: string | undefined, what: string): string => {
-  if (!s || !NAME.test(s)) throw new Error(`${what} must be 1-64 letters, digits, dot, dash or underscore`);
-  return s;
-};
 
 /** What one request turns into: a command run in the VM, a copy, or a broker action. Pure, for tests. */
 export type Plan =
@@ -193,24 +144,6 @@ export function planRequest(argv: string[]): Plan {
   }
 }
 
-export const HELPER = `#!/bin/bash
-# Ask the host to do one thing in the macOS test VM, and print the answer. Usage: .studio-vm/vm ACTION [ARGS...]
-set -u
-d=$(cd "$(dirname "$0")" && pwd)
-id="$(date +%s)-$$-$RANDOM"
-mkdir -p "$d/requests" "$d/responses"
-printf '%s\\0' "$@" >"$d/requests/.$id.tmp" && mv "$d/requests/.$id.tmp" "$d/requests/$id.req"
-n=0
-while [ "$n" -lt "\${STUDIO_VM_WAIT_STEPS:-1300}" ]; do
-  if [ -f "$d/responses/$id.done" ]; then
-    cat "$d/responses/$id.out"; code=$(cat "$d/responses/$id.done"); rm -f "$d/responses/$id.out" "$d/responses/$id.done"; exit "$code"
-  fi
-  sleep 0.5; n=$((n + 1))
-done
-echo "no answer from the VM host; the VM may have been stopped" >&2
-exit 3
-`;
-
 export function vmNote(runtime?: string): string {
   return [
     '# GUI checks in a macOS virtual machine',
@@ -235,7 +168,7 @@ export interface BrokerOptions {
   golden: string;
   /** Where the broker writes its own log of every action (outside the workdir). */
   logFile: string;
-  host?: VmHost;
+  host?: GuestHost;
   tart?: string;
   pollMs?: number;
   /** Host folder that keeps the VM's build output between throwaway VMs (copied in after boot, back before delete). */
@@ -244,41 +177,26 @@ export interface BrokerOptions {
 
 /** Build output kept between VMs (SwiftPM). Never copied from the host's own work folder, which has host paths. */
 export const CACHE_DIRS = ['.build'];
-/** The longest request the helper may leave (a command line, not a file). */
-const MAX_REQUEST = 1024 * 1024;
-
 /** A command for a long run in ~/work (the studio's own runs, such as the baseline tests), with a hard time limit. */
 export function longRunCmd(cmd: string, seconds: number): string {
   const inner = `cd ~/work && { perl -e 'alarm shift; exec @ARGV' ${seconds} bash -lc ${q(cmd)} 2>&1 | tail -c 30000; exit \${PIPESTATUS[0]}; }`;
   return `${AS_USER} bash -lc ${q(inner)}`;
 }
 
-/** Brokers with a VM right now, so a studio that is asked to stop leaves none running. */
-const running = new Set<VmBroker>();
-export async function discardVms(): Promise<void> { await Promise.all([...running].map((b) => b.discard())); }
-
-export class VmBroker {
-  private readonly o: Required<Omit<BrokerOptions, 'host' | 'tart' | 'pollMs' | 'cacheDir'>> & { host: VmHost; tart: string; pollMs: number; cacheDir?: string };
-  private readonly dir: string;
+export class VmBroker extends Broker {
+  private readonly golden: string;
+  private readonly tart: string;
+  private readonly cacheDir: string | undefined;
   private vm: string | null = null;
   private ip: string | null = null;
   private stopVm: (() => void) | null = null;
   private bootError: string | null = null;
-  private timer: NodeJS.Timeout | null = null;
-  private busy = false;
   private seq = 0;
-  private lastProblem = '';
   private deleting: Promise<void> = Promise.resolve();
-  private readonly token = Math.random().toString(36).slice(2, 10);
 
   constructor(o: BrokerOptions) {
-    this.o = { ...o, host: o.host ?? realHost, tart: o.tart ?? TART_BIN, pollMs: o.pollMs ?? 250 };
-    this.dir = path.join(o.workdir, VM_DIR);
-  }
-
-  private log(line: string): void {
-    fs.mkdirSync(path.dirname(this.o.logFile), { recursive: true });
-    fs.appendFileSync(this.o.logFile, `${new Date().toISOString()} ${line}\n`);
+    super({ dir: VM_DIR, command: 'vm', what: 'the macOS test VM' }, o);
+    this.golden = o.golden; this.tart = o.tart ?? TART_BIN; this.cacheDir = o.cacheDir;
   }
 
   private sshArgs(): string[] {
@@ -286,20 +204,20 @@ export class VmBroker {
   }
 
   private ssh(cmd: string, timeoutMs: number): Promise<HostResult> {
-    return this.o.host.run('ssh', [...this.sshArgs(), `admin@${this.ip}`, cmd], timeoutMs);
+    return this.host.run('ssh', [...this.sshArgs(), `admin@${this.ip}`, cmd], timeoutMs);
   }
 
   /** Clone, boot, wait for SSH. Never throws: a failure is reported to every request instead. */
-  async boot(): Promise<void> {
-    const h = this.o.host;
+  protected async boot(): Promise<void> {
+    const h = this.host;
     this.vm = `tmp-studio-${Date.now().toString(36)}-${(this.seq++).toString(36)}`;
     this.ip = null;
-    const c = await h.run(this.o.tart, ['clone', this.o.golden, this.vm], 300_000);
-    if (c.code !== 0) { this.bootError = `could not copy the VM ${this.o.golden}: ${c.out.trim()}`; this.log('boot failed: ' + this.bootError); this.vm = null; return; }
-    fs.mkdirSync(path.dirname(this.o.logFile), { recursive: true });
-    this.stopVm = h.start(this.o.tart, ['run', '--no-graphics', this.vm], this.o.logFile);
+    const c = await h.run(this.tart, ['clone', this.golden, this.vm], 300_000);
+    if (c.code !== 0) { this.bootError = `could not copy the VM ${this.golden}: ${c.out.trim()}`; this.log('boot failed: ' + this.bootError); this.vm = null; return; }
+    fs.mkdirSync(path.dirname(this.logFile), { recursive: true });
+    this.stopVm = h.start(this.tart, ['run', '--no-graphics', this.vm], this.logFile);
     for (let i = 0; i < 90 && !this.ip; i++) {
-      const r = await h.run(this.o.tart, ['ip', this.vm], 10_000);
+      const r = await h.run(this.tart, ['ip', this.vm], 10_000);
       if (r.code === 0 && /^\d+\.\d+\.\d+\.\d+$/.test(r.out.trim())) this.ip = r.out.trim(); else await h.sleep(2000);
     }
     let up = false;
@@ -322,7 +240,7 @@ export class VmBroker {
 
   /** Build output between throwaway VMs: 'in' after boot, 'out' before delete. A failure only costs a cold build. */
   private async cache(dir: 'in' | 'out'): Promise<void> {
-    const c = this.o.cacheDir;
+    const c = this.cacheDir;
     if (!c || !this.ip) return;
     for (const d of CACHE_DIRS) {
       const host = path.join(c, d);
@@ -330,7 +248,7 @@ export class VmBroker {
       if (dir === 'out') fs.mkdirSync(host, { recursive: true });
       const [from, to] = dir === 'in' ? [host + '/', `admin@${this.ip}:work/${d}/`] : [`admin@${this.ip}:work/${d}/`, host + '/'];
       if (dir === 'in') await this.ssh(`mkdir -p ~/work/${d}`, 15_000);
-      const r = await this.o.host.run('rsync', ['-a', '--delete', '-e', ['ssh', ...this.sshArgs()].join(' '), from, to], 900_000);
+      const r = await this.host.run('rsync', ['-a', '--delete', '-e', ['ssh', ...this.sshArgs()].join(' '), from, to], 900_000);
       this.log(`build cache ${dir} (${d}): exit ${r.code}`);
     }
   }
@@ -343,7 +261,7 @@ export class VmBroker {
     return this.ssh(longRunCmd(cmd, seconds), seconds * 1000 + 60_000);
   }
 
-  async shutdown(): Promise<void> {
+  protected async shutdown(): Promise<void> {
     if (this.vm) await this.cache('out');
     await this.discard();
   }
@@ -354,70 +272,13 @@ export class VmBroker {
     if (vm) {
       this.vm = null; this.ip = null;
       this.deleting = (async () => {
-        await this.o.host.run(this.o.tart, ['stop', vm], 60_000);
+        await this.host.run(this.tart, ['stop', vm], 60_000);
         this.stopVm?.(); this.stopVm = null;
-        await this.o.host.run(this.o.tart, ['delete', vm], 60_000);
+        await this.host.run(this.tart, ['delete', vm], 60_000);
         this.log(`VM ${vm} stopped and deleted`);
       })();
     }
     await this.deleting;
-  }
-
-  async start(): Promise<void> {
-    running.add(this);
-    // An earlier role could have left a link here; only plain folders are used (see safeFs.ts).
-    if (fs.lstatSync(this.dir, { throwIfNoEntry: false })?.isDirectory() === false) fs.rmSync(this.dir, { force: true });
-    for (const d of ['requests', 'responses', 'shots']) this.folder(d);
-    writePlain(this.folder(), 'vm', HELPER, 0o755);
-    // One broker per folder: a newer one takes over, and an older one that sees this stops answering.
-    writePlain(this.folder(), 'broker.pid', String(process.pid) + '-' + this.token);
-    // Requests written while the VM boots wait in the folder (the helper waits for its answer).
-    await this.boot();
-    this.timer = setInterval(() => { void this.poll(); }, this.o.pollMs);
-  }
-
-  async stop(): Promise<void> {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    while (this.busy) await this.o.host.sleep(100);
-    await this.shutdown();
-    running.delete(this);
-  }
-
-  /** A folder of the exchange area. Throws when the role replaced it (or the area itself) with a link. */
-  private folder(sub?: string): string { return realDir(this.o.workdir, VM_DIR, ...(sub ? [sub] : [])); }
-  private stillOwner(): boolean { return readPlain(path.join(this.dir, 'broker.pid')) === String(process.pid) + '-' + this.token; }
-
-  private async poll(): Promise<void> {
-    if (this.busy) return;
-    if (!this.stillOwner()) {
-      this.log('another broker took over this folder; stopping this one');
-      if (this.timer) clearInterval(this.timer);
-      this.timer = null;
-      void this.shutdown();
-      return;
-    }
-    this.busy = true;
-    try {
-      const reqDir = this.folder('requests');
-      const files = fs.readdirSync(reqDir).filter((f) => f.endsWith('.req')).sort();
-      for (const f of files) {
-        const id = f.slice(0, -4);
-        const text = /^[0-9-]+$/.test(id) ? readPlain(path.join(reqDir, f), MAX_REQUEST) : null;
-        fs.rmSync(path.join(reqDir, f), { force: true, recursive: true });
-        if (text === null) { this.log('a request that is not a plain file was dropped'); continue; }
-        const argv = text.split('\0').filter((s, i, all) => i < all.length - 1 || s !== '');
-        const { code, out } = await this.handle(argv);
-        this.log(`${JSON.stringify(argv).slice(0, 300)} -> exit ${code}`);
-        const resDir = this.folder('responses');
-        writePlain(resDir, `${id}.out`, out.endsWith('\n') || !out ? out : out + '\n');
-        writePlain(resDir, `${id}.done`, String(code));
-      }
-    } catch (e) {
-      const why = (e as Error).message;
-      if (why !== this.lastProblem) this.log(`request not answered: ${why}`);
-      this.lastProblem = why;
-    } finally { this.busy = false; }
   }
 
   async handle(argv: string[]): Promise<HostResult> {
@@ -428,7 +289,7 @@ export class VmBroker {
     switch (plan.kind) {
       case 'ping': return { code: 0, out: 'ok' };
       case 'sync': {
-        const r = await this.o.host.run('rsync', ['-a', '--delete', '--exclude', '.git', '--exclude', VM_DIR, '--exclude', '.studio-tmp', ...CACHE_DIRS.flatMap((d) => ['--exclude', d]), '-e', ['ssh', ...this.sshArgs()].join(' '), this.o.workdir + '/', `admin@${this.ip}:work/`], 300_000);
+        const r = await this.host.run('rsync', ['-a', '--delete', '--exclude', '.git', '--exclude', VM_DIR, '--exclude', '.studio-tmp', ...CACHE_DIRS.flatMap((d) => ['--exclude', d]), '-e', ['ssh', ...this.sshArgs()].join(' '), this.workdir + '/', `admin@${this.ip}:work/`], 300_000);
         return r.code === 0 ? { code: 0, out: 'copied this folder to ~/work in the VM' } : r;
       }
       case 'ssh': return this.ssh(plan.cmd, plan.timeoutMs);
@@ -442,10 +303,11 @@ export class VmBroker {
         const r = await this.ssh(`screencapture -x ~/${remote} && P=$(${AS_USER} ${points})${scale} && sips -g pixelWidth -g pixelHeight ~/${remote} | tail -2 | tr -s ' ' && echo "$P"`, 30_000);
         if (r.code !== 0) return r;
         // First to the records folder, then into the work folder: scp itself would follow a link the role put there.
-        const local = path.join(path.dirname(this.o.logFile), `shot-${this.token}.png`);
-        const cp = await this.o.host.run('scp', [...this.sshArgs(), `admin@${this.ip}:${remote}`, local], 60_000);
+        const local = path.join(path.dirname(this.logFile), `shot-${this.token}.png`);
+        const cp = await this.host.run('scp', [...this.sshArgs(), `admin@${this.ip}:${remote}`, local], 60_000);
         if (cp.code !== 0) return cp;
-        try { writePlain(this.folder('shots'), `${plan.name}.png`, fs.readFileSync(local)); } catch { return { code: 1, out: `the screenshot could not be saved: ${VM_DIR}/shots must be a plain folder` }; } finally { fs.rmSync(local, { force: true }); }
+        const lost = this.keepShot(plan.name, local);
+        if (lost) return { code: 1, out: lost };
         const nums = r.out.match(/\d+/g) ?? [];
         const [pw, ph, , , w, hgt] = nums;
         const same = pw === w && ph === hgt ? ', 1 pixel = 1 point' : '';

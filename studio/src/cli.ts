@@ -31,7 +31,9 @@ import { defaultRunsRoot, newRunId, openRunDir, snapshotsRootOf } from './runDir
 import type { AuthMode } from './types.ts';
 import { serve } from './serve.ts';
 import { createProject } from './projects.ts';
-import { discardVms, VM_DIR, VmBroker } from './vm.ts';
+import { ANDROID_DIR, AndroidBroker, checkAndroid } from './android.ts';
+import { discardGuests } from './broker.ts';
+import { VM_DIR, VmBroker } from './vm.ts';
 import { holdRun } from './runLock.ts';
 import { escalation, loadCatalog, playbook } from './catalog.ts';
 import { dispatchTeam } from './dispatchRun.ts';
@@ -85,6 +87,7 @@ const USAGE = `usage:
        the request and answer key of one that exists, for its next run)
   studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
               (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype/AttractorStudio/projects)
+  studio android-check   (no model, no cost: starts the throwaway Android phone, proves it has no network, tries the actions)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
   studio chat --project RUNS_ROOT [--model M]   (the concierge answers the newest message of the project chat, from a
@@ -197,7 +200,7 @@ async function main(): Promise<number> {
   const pick = (model: string) => (v.cli ? getAdapter(v.cli) : adapterFor(model));
   const auth = authOf(v.auth ?? 'subscription');
   // Every command that starts a role takes its CLI down with it (the loop and the VM broker end in their own way).
-  if (cmd !== 'loop' && cmd !== 'vm-broker') for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
+  if (cmd !== 'loop' && cmd !== 'vm-broker' && cmd !== 'android-check') for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
     if (!signalChildren('SIGTERM')) process.exit(130);
     setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000);
   });
@@ -276,6 +279,17 @@ async function main(): Promise<number> {
     await new Promise<void>((resolve) => { for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => resolve()); });
     await broker.stop();
     return 0;
+  }
+  if (cmd === 'android-check') {
+    const workdir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-android-')));
+    const logFile = path.join(workdir, 'records', 'android.log');
+    const broker = new AndroidBroker({ workdir, logFile });
+    for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => { void discardGuests().finally(() => process.exit(130)); });
+    await broker.start();
+    let ok = false;
+    try { ok = await checkAndroid(broker, (l) => console.log(l)); } finally { await broker.stop(); }
+    console.log(`${ok ? 'すべて動きました' : 'うまくいかない項目があります'}。画面: ${path.join(workdir, ANDROID_DIR, 'shots')}  記録: ${logFile}`);
+    return ok ? 0 : 1;
   }
   if (cmd === 'loop') {
     const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
@@ -366,7 +380,7 @@ async function main(): Promise<number> {
     for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
       const n = signalChildren('SIGTERM');
       console.log(`STOPPING on ${sig} (${n} running CLI process group(s) told to stop); resume with the same --id`);
-      void discardVms().catch(() => undefined);
+      void discardGuests().catch(() => undefined);
       setTimeout(() => signalChildren('SIGKILL'), 5000).unref();
       setTimeout(() => { letGo(); process.exit(130); }, 90_000).unref();
     });

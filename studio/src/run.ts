@@ -108,7 +108,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const recordPath = layout.roundRecord(dir, round, o.role);
   const record = recordFromLog({
     adapter: o.adapter, logPath, outPath: recordPath, workdir, role: o.role, runId: dir.id, round,
-    allowedRead: [...(o.extraReadable ?? []), ...grant.writable], secrets: run.secrets, before, known, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
+    allowedRead: [...(o.extraReadable ?? []), ...grant.readable, ...grant.writable], secrets: run.secrets, before, known, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
   });
   return { status: 'done', dir, round, preflight, record, recordPath, reportText: run.log.result?.finalText ?? '' };
 }

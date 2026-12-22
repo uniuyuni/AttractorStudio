@@ -17,7 +17,8 @@ import { openRunDir } from '../src/runDir.ts';
 import { holdRun, LOCK_NAME, lockState } from '../src/runLock.ts';
 import { readPlain, realDir, writePlain } from '../src/safeFs.ts';
 import { knownKeys, scanText } from '../src/secrets.ts';
-import { VM_DIR, VmBroker, type VmHost } from '../src/vm.ts';
+import type { GuestHost } from '../src/broker.ts';
+import { VM_DIR, VmBroker } from '../src/vm.ts';
 import { audit } from './auditkit.ts';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-robust-')));
@@ -157,7 +158,7 @@ test('links a role leaves in its folder are never followed', async () => {
 
   // the same through the VM broker: a request that is a link, then a responses folder that is one
   const wd = tmp(); const log = path.join(tmp(), 'vm.log'); const ran: string[] = [];
-  const host: VmHost = { start: () => () => {}, sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))), async run(bin, args) {
+  const host: GuestHost = { start: () => () => {}, sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))), async run(bin, args) {
     const cmd = args.at(-1)!; if (bin === 'ssh') ran.push(cmd);
     return { code: 0, out: args[0] === 'ip' ? '10.0.0.2' : cmd.includes('pfctl') ? 'Status: Enabled' : 'up' };
   } };
@@ -175,7 +176,7 @@ test('links a role leaves in its folder are never followed', async () => {
 
 test('a VM whose firewall does not come up is not used', async () => {
   const wd = tmp();
-  const host: VmHost = { start: () => () => {}, sleep: async () => {}, async run(_b, args) { return { code: 0, out: args[0] === 'ip' ? '10.0.0.2' : args.at(-1)!.includes('pfctl') ? 'Status: Disabled' : 'up' }; } };
+  const host: GuestHost = { start: () => () => {}, sleep: async () => {}, async run(_b, args) { return { code: 0, out: args[0] === 'ip' ? '10.0.0.2' : args.at(-1)!.includes('pfctl') ? 'Status: Disabled' : 'up' }; } };
   const broker = new VmBroker({ workdir: wd, golden: 'g', logFile: path.join(tmp(), 'vm.log'), host, tart: 'tart' });
   await broker.start();
   assert.match((await broker.handle(['ping'])).out, /firewall/);

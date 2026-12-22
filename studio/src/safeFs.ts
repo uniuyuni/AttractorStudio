@@ -33,6 +33,22 @@ export function readPlain(file: string, maxBytes = 5 * 1024 * 1024): string | nu
   try { return sameFile(fd, real) && fs.fstatSync(fd).size <= maxBytes ? fs.readFileSync(fd, 'utf8') : null; } finally { fs.closeSync(fd); }
 }
 
+/** Copy the plain file `<base>/<rel>` to `to`. False when it is missing, a link out of `base`, or not a plain file. */
+export function copyPlain(base: string, rel: string, to: string): boolean {
+  let fd: number; let real: string;
+  try { real = fs.realpathSync(path.resolve(base, rel)); fd = fs.openSync(real, O_RDONLY | O_NOFOLLOW | O_NONBLOCK); } catch { return false; }
+  try {
+    if (!real.startsWith(fs.realpathSync(base) + path.sep) || !sameFile(fd, real)) return false;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    const out = fs.openSync(to, 'w', 0o600);
+    try {
+      const buf = Buffer.alloc(1 << 20);
+      for (let n = fs.readSync(fd, buf); n > 0; n = fs.readSync(fd, buf)) fs.writeSync(out, buf, 0, n);
+    } finally { fs.closeSync(out); }
+    return true;
+  } finally { fs.closeSync(fd); }
+}
+
 /** Write a new file in `dir` (from realDir), replacing whatever has that name without following it. */
 export function writePlain(dir: string, name: string, data: string | Buffer, mode = 0o644): void {
   const file = path.join(dir, name);

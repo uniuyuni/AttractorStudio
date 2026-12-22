@@ -40,7 +40,15 @@ test('android: only package registries, never a general host; adding a library i
   for (const d of g.domains) assert.doesNotMatch(d, /github|githubusercontent|^\*$|gist|pastebin/);
   assert.equal(g.env.GRADLE_USER_HOME, '/w/.studio-tmp/gradle-home');
   assert.match(g.notes[0] ?? '', /ask the person first/);
-  assert.match(describeToolkits(['android'])[0] ?? '', /実機未確認/);
+  assert.match(describeToolkits(['android'])[0] ?? '', /読み取りだけ Android SDK.*実機未確認/);
+  // The SDK is readable, and only that: never writable, never the whole home folder.
+  const sdk = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-')); fs.mkdirSync(path.join(sdk, 'platform-tools')); fs.writeFileSync(path.join(sdk, 'platform-tools/adb'), '');
+  const before = process.env.ANDROID_HOME; process.env.ANDROID_HOME = sdk;
+  try {
+    const h = resolveToolkits(['android'], '/w', dirs);
+    assert.deepEqual([h.readable, h.writable, h.env.ANDROID_HOME], [[fs.realpathSync(sdk)], [], fs.realpathSync(sdk)]);
+    assert.deepEqual(resolveToolkits(['swift'], '/w', dirs).readable, []);
+  } finally { if (before === undefined) delete process.env.ANDROID_HOME; else process.env.ANDROID_HOME = before; }
 });
 
 test('settings: the three walls stay; a tool set adds its spots and hosts; secrets are hidden from shell commands', () => {

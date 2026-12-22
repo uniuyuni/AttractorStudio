@@ -114,3 +114,16 @@ For apps with windows (the confinement cannot open them, and widening it opens a
    and the helper `.studio-vm/vm` (sync, run, shot, ui, click, type, key ...). Requests go through files in
    the workdir to a broker outside the sandbox (`src/vm.ts`), which only does those actions.
 4. `scripts/vm-smoke.sh NAME APP_DIR OUT_DIR` tries the whole path without a model.
+
+## Screen checks of Android apps
+
+An Android emulator cannot run inside a macOS VM (Apple's virtualization does not nest there), so it runs on the Mac
+itself, next to the confinement. Choosing the tool set `android` for a project is all it takes:
+
+- The role builds the app inside its confinement (Gradle; the Android SDK is readable, never writable) and gets the
+  helper `.studio-android/device` (install, start, shot, ui, tap, swipe, type, log, test ...). It gets no shell in the phone.
+- The phone is a new, empty virtual device for each role, started at its first request and deleted afterwards. Your own
+  virtual devices, your adb and connected phones are not touched.
+- It has no network: the emulator runs under a sandbox rule that refuses every outgoing connection, and it is used only
+  after a check from inside it has shown that this Mac cannot be reached (`src/android.ts`, `walled`).
+- Needs from Android Studio: the emulator and one phone system image. `studio android-check` tries all of it, free.
