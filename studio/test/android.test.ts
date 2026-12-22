@@ -49,9 +49,9 @@ test('uiLines: the parts that say or do something, with the point to tap', () =>
   assert.match(uiLines('<hierarchy/>'), /look at a screenshot/);
 });
 
-/** Stands in for the emulator and adb. `leaky`: the phone's network reaches this Mac. `deaf`: the check itself does not work. */
-function fakeHost(calls: string[][], o: { leaky?: boolean; deaf?: boolean } = {}): GuestHost {
-  let reverse = 0;
+/** Stands in for the emulator and adb. `leaky`: from this knock on the phone's network reaches this Mac. `deaf`: the check itself does not work. */
+function fakeHost(calls: string[][], o: { leaky?: number; internet?: boolean; deaf?: boolean; noRoute?: boolean } = {}): GuestHost {
+  let reverse = 0; let knocks = 0;
   const knock = (port: number) => new Promise<void>((done) => { const s = net.connect(port, '127.0.0.1'); s.on('data', () => undefined); s.on('close', () => done()); s.on('error', () => done()); });
   return {
     async run(bin, args) {
@@ -59,9 +59,13 @@ function fakeHost(calls: string[][], o: { leaky?: boolean; deaf?: boolean } = {}
       const at = args.indexOf('shell'); const cmd = at >= 0 ? args[at + 1]! : '';
       if (args.includes('reverse') && !args.includes('--remove-all')) reverse = Number(args.at(-1)!.slice(4));
       if (cmd.includes('sys.boot_completed')) return { code: 0, out: '1\n' };
-      if (cmd.includes('ip -4 addr')) return { code: 0, out: 'inet 10.0.2.16/24 scope global wlan0' };
-      if (cmd.includes('nc -w 4 127.0.0.1') && !o.deaf) await knock(reverse);
-      if (cmd.includes('nc -w 4 10.0.2.2') && o.leaky) await knock(Number(/10\.0\.2\.2 (\d+)/.exec(cmd)![1]));
+      if (cmd.includes('ip route get')) return { code: 0, out: o.noRoute ? 'RTNETLINK answers: Network is unreachable' : '10.0.2.2 dev eth0 src 10.0.2.15' };
+      if (cmd.includes('nc -w 4')) {
+        const [, to, port] = /-w 4 (\S+) (\d+)/.exec(cmd)!;
+        if (to === '127.0.0.1' && !o.deaf) { await knock(reverse); return { code: 0, out: 'hello\nOPEN\n' }; }
+        if (to === '10.0.2.2' && o.leaky && ++knocks >= o.leaky) { await knock(Number(port)); return { code: 0, out: 'hello\nOPEN\n' }; }
+        return to === '1.1.1.1' && o.internet ? { code: 0, out: 'OPEN\n' } : { code: 1, out: '' };
+      }
       if (cmd.includes('uiautomator')) return { code: 0, out: '<hierarchy><node text="Hi" class="a.B" bounds="[0,0][10,10]"/></hierarchy>' };
       if (cmd.includes('am start')) return { code: 0, out: 'Status: ok\n' };
       if (cmd.includes('logcat')) return { code: 0, out: '--- crashes in this device\n' };
@@ -87,7 +91,6 @@ test('AndroidBroker: starts at the first request, cut off from the network, on a
   assert.deepEqual(await sh('ping'), { code: 0, out: 'ok\n' });
   const started = calls.find((c) => c[0] === 'start')!;
   assert.deepEqual(started.slice(-WALL.length), WALL);
-  assert.equal(WALL.filter((a) => a === 'restrict=y').length, 2, 'wired and Wi-Fi');
   assert.ok(started.some((a) => /^ANDROID_ADB_SERVER_PORT=156\d\d$/.test(a)), 'it announces itself to our adb server, not the person\'s');
   assert.ok(started.includes('-no-window') && started.some((a) => a.startsWith(`ANDROID_AVD_HOME=${home}/tmp-`)));
   for (const c of calls.filter((x) => x[0] === 'env')) assert.ok(c.includes('-P') && c.includes('ADB_LOCAL_TRANSPORT_MAX_PORT=5553'), 'never the person\'s adb server');
@@ -106,7 +109,7 @@ test('AndroidBroker: starts at the first request, cut off from the network, on a
 });
 
 test('AndroidBroker: without proof of isolation the phone is not used, and is deleted', async () => {
-  for (const [o, why] of [[{ leaky: true }, /can reach this Mac's network/], [{ deaf: true }, /check of the phone's isolation does not work/]] as const) {
+  for (const [o, why] of [[{ leaky: 1 }, /can reach this Mac's network/], [{ leaky: 9 }, /can reach this Mac's network/], [{ internet: true }, /can reach the internet/], [{ noRoute: true }, /could not be checked/], [{ deaf: true }, /check of the phone's isolation does not work/]] as const) {
     const calls: string[][] = []; const { home, broker } = make(calls, o);
     await broker.start();
     for (let i = 0; i < 2; i++) { const r = await broker.handle(['start', 'com.example.app']); assert.equal(r.code, 1); assert.match(r.out, why); }

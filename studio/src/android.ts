@@ -6,7 +6,7 @@
  * deleted afterwards; the person's own virtual devices are never used, since they may hold accounts and data.
  *
  * Network: an emulator normally reaches the internet, and this Mac's own local services at 10.0.2.2. It is started
- * with both of its networks cut off from everything (WALL), and before the first action a check from inside the device
+ * without Wi-Fi and with its other network cut off from everything (WALL), and before the first action a check from inside the device
  * proves that (see `walled`); without the proof the emulator is not used. The broker talks to it
  * through an adb server of its own, on its own port, so the person's adb and devices are left alone.
  */
@@ -19,8 +19,12 @@ import { copyPlain } from './safeFs.ts';
 
 export const ANDROID_DIR = '.studio-android';
 const WIDTH = 720; const HEIGHT = 1600; const DENSITY = 320;
-/** The emulator's own network, wired and Wi-Fi, with nothing behind it. Airplane mode alone does not close it. */
-export const WALL = ['-network-user-mode-options', 'restrict=y', '-wifi-user-mode-options', 'restrict=y'];
+/**
+ * No Wi-Fi at all, and the one network left has nothing behind it. Measured on Android 36.1: the emulator's own
+ * restriction does not cover its Wi-Fi, which comes up about 30 s after the start and reaches the internet and this
+ * Mac; airplane mode does not close it either.
+ */
+export const WALL = ['-feature', '-Wifi', '-feature', '-VirtioWifi', '-network-user-mode-options', 'restrict=y'];
 
 /** The Android SDK of this Mac: where Android Studio puts it, unless the environment says otherwise. */
 export function findSdk(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string | null {
@@ -248,27 +252,45 @@ export class AndroidBroker extends Broker {
     });
     if (!up) throw new Error(`the phone did not finish starting in time; see ${path.basename(this.logFile)} in the run's records`);
     await this.walled();
-    // The app also sees that it is offline, as a phone in a tunnel does, instead of waiting on connections that die.
-    await this.shell('cmd connectivity airplane-mode enable; svc power stayon true; wm dismiss-keyguard; for s in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global $s 0; done');
+    await this.shell('svc power stayon true; wm dismiss-keyguard; for s in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global $s 0; done');
   }
 
   /**
-   * Proof, from inside the phone, that it cannot reach this Mac or anything beyond. A listener here must be reached
-   * through adb's own tunnel (so the check itself works), and must not be reached over the phone's network.
+   * Proof, from inside the phone, that it cannot reach this Mac or anything beyond. The same knock must first arrive
+   * through adb's own tunnel (so the check itself works). The phone's networks come up only some time after its start,
+   * and until then everything looks closed: so everything is switched on, the knocks go on for about a minute, and
+   * they count only once the phone has a route.
    */
   private async walled(): Promise<void> {
     let hits = 0;
     const server = net.createServer((s) => { hits++; s.on('error', () => undefined); s.end('hello\n'); });
     await new Promise<void>((ok, bad) => { server.once('error', bad); server.listen(0, '127.0.0.1', ok); });
     const port = (server.address() as net.AddressInfo).port;
-    const knock = async (to: string, p: number) => { const before = hits; await this.shell(`toybox nc -w 4 ${to} ${p} </dev/null`, 15_000); await this.host.sleep(300); return hits > before; };
+    const opens = async (to: string, p: number) => {
+      const before = hits;
+      const r = await this.shell(`toybox nc -w 4 ${to} ${p} </dev/null && echo OPEN`, 15_000);
+      await this.host.sleep(300);
+      return { arrived: hits > before, open: r.out.includes('OPEN') };
+    };
     try {
-      if (!(await this.until(30, async () => /inet 10\.0\.2\./.test((await this.shell('ip -4 addr')).out)))) throw new Error('the phone never got a network address, so its isolation could not be checked');
       await this.device(['reverse', 'tcp:47123', `tcp:${port}`]);
-      if (!(await knock('127.0.0.1', 47123))) throw new Error("the check of the phone's isolation does not work here, so the phone is not used");
+      const control = await opens('127.0.0.1', 47123);
+      if (!control.arrived || !control.open) throw new Error("the check of the phone's isolation does not work here, so the phone is not used");
       await this.device(['reverse', '--remove-all']);
-      if (await knock('10.0.2.2', port)) throw new Error("the phone can reach this Mac's network, so it is not used");
-      this.log('isolation checked: a listener on this Mac was reached through adb and not over the phone\'s network');
+      await this.shell('svc wifi enable; svc data enable');
+      let route = false;
+      for (let i = 0; (i < 12 || !route) && i < 30 && !this.closed; i++) {
+        const mac = await opens('10.0.2.2', port);
+        if (mac.arrived || mac.open) throw new Error("the phone can reach this Mac's network, so it is not used");
+        if ((await opens('1.1.1.1', 443)).open) throw new Error('the phone can reach the internet, so it is not used');
+        route = (await this.shell('ip route get 10.0.2.2')).out.includes(' dev ');
+        await this.host.sleep(4000);
+      }
+      if (!route) {
+        this.log(`no route in the phone:\n${(await this.shell('ip -4 addr; ip rule; ip route show table all')).out.slice(0, 4000)}`);
+        throw new Error("the phone's network never came up, so its isolation could not be checked");
+      }
+      this.log("isolation checked: this Mac was reached through adb, and neither it nor the internet over the phone's network");
     } finally { server.close(); }
   }
 
