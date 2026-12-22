@@ -64,7 +64,7 @@ export const cliFor = (model: string): CliId => ({ anthropic: 'claude', openai: 
 
 /** The web researcher needs web tools without a shell, which only Claude Code offers: another vendor's lead hands over to Claude. */
 export function webCapable<T extends { model: string; auth: AuthMode }>(cfg: T, billing?: Billing): { model: string; auth: AuthMode } {
-  return vendorOf(cfg.model) === 'anthropic' ? cfg : { model: 'claude-sonnet-5-6', auth: billing?.anthropic ?? 'apiKey' };
+  return vendorOf(cfg.model) === 'anthropic' ? cfg : { model: 'claude-sonnet-5-6', auth: billing?.anthropic ?? 'subscription' };
 }
 
 /** The price of a model, or a clear refusal: a run whose cost cannot be counted has no cap. */

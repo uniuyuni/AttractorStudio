@@ -39,7 +39,7 @@ const CONFIG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'co
 export const DEFAULT_ROLES_FILE = path.join(CONFIG, 'roles.json');
 export const ROLE_KEYS = ['build', 'coder', 'review', 'audit', 'dispatch', 'concierge'] as const;
 const REQUIRED: readonly string[] = ['build', 'audit'];
-const DEFAULT_BILLING: Billing = { anthropic: 'apiKey', openai: 'subscription', google: 'apiKey' };
+const DEFAULT_BILLING: Billing = { anthropic: 'subscription', openai: 'subscription', google: 'apiKey' };
 const isAuth = (v: unknown): v is AuthMode => v === 'subscription' || v === 'apiKey';
 
 /** A role's `auth` may be left out in the file: it then follows its vendor's billing. */
