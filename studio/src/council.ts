@@ -16,12 +16,23 @@ import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
 import { renderCriteria } from './criteria.ts';
 import type { Attempt, LoopState } from './loopState.ts';
+import { modelInfo } from './models.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 
 export const MAX_COUNCILS = 2;
 export const COUNCIL_BUDGET_USD = 3.5;
 export const DEFAULT_MEMBERS = ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6'];
 export const DEFAULT_CHAIR = 'claude-opus-5-6';
+
+/**
+ * What the next seat may spend. `seats` are the models still to answer, the next one first. The money left is shared by
+ * price (every seat reads much the same, and a dearer model needs more to write as much), so what one seat saves goes to
+ * the later ones and the council as a whole never costs more than its budget.
+ */
+export function seatBudget(leftUsd: number, seats: string[]): number {
+  const need = (model: string) => 10 + (modelInfo(model)?.price[2] ?? 20);
+  return Math.max(0.01, (leftUsd * need(seats[0]!)) / seats.reduce((sum, m) => sum + need(m), 0));
+}
 
 export type TriggerKind = 'flat' | 'persistent' | 'regression' | 'lead';
 export interface Trigger { kind: TriggerKind; detail: string }

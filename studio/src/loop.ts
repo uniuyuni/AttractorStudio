@@ -14,7 +14,7 @@ import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { planLens, stageLens } from './lens.ts';
 import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
-import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, dissentPrompt, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
+import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, dissentPrompt, memberPrompt, questionFor, seatBudget, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { councilLogs } from './councilView.ts';
 import { vendorOf, webCapable } from './models.ts';
 import { MAX_AUDIT_TRIES, nextStep, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
@@ -527,26 +527,25 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         const chair = cfg.council?.chair ?? DEFAULT_CHAIR;
         const dissenter = cfg.council?.dissent ?? chair;
         deps.log(`  council (${triggers.map((t) => t.kind).join(', ')}): ${members.join(', ')}; dissent ${dissenter}; chair ${chair}`);
-        const before = s.costUsd;
         const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
         const reports = [acc?.reportFile, acc ? `loop/reports/r${acc.round}-a${acc.attempt}-plan.md` : undefined]
           .filter((f): f is string => !!f && fs.existsSync(path.join(dir.root, f))).map((f) => `### ${path.basename(f)}\n${fs.readFileSync(path.join(dir.root, f), 'utf8')}`).join('\n\n');
         const ctx: CouncilContext = { triggers, question: questionFor(triggers), spec, criteria, audit: prevAudit, reports: sees(vis, 'council', 'reports') ? reports : '' };
         const chairCtx: CouncilContext = { ...ctx, audit: sees(vis, 'chair', 'prevAudit') ? prevAudit : null, reports: sees(vis, 'chair', 'reports') ? reports : '' };
         const base = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-council`);
-        const perRun = COUNCIL_BUDGET_USD / (2 * members.length + 2);
         const again = s.councilNow?.round === a.round && s.councilNow.attempt === a.attempt ? s.councilNow : null; // the run was stopped while it met
         const partDir = path.join(path.dirname(councilFile), `r${a.round}-a${a.attempt}-parts`);
         if (!again) fs.rmSync(partDir, { recursive: true, force: true });
+        const before = again?.startCost ?? s.costUsd; // a stopped council does not get its budget twice
         const firstLog = again?.firstLog ?? councilLogs(dir.root).length;
-        s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, dissent: dissenter, chair, firstLog, at: deps.now() }; save();
+        s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, dissent: dissenter, chair, firstLog, startCost: before, at: deps.now() }; save();
         /** One seat's answer, kept so that a stopped council goes on where it was; null = no usable answer. */
-        const one = async (role: 'council' | 'dissent' | 'chair', model: string, seat: string, part: string, text: string): Promise<string | null | 'stop'> => {
+        const one = async (role: 'council' | 'dissent' | 'chair', model: string, seat: string, part: string, text: string, later: string[]): Promise<string | null | 'stop'> => {
           const store = path.join(partDir, `${part}.md`);
           if (fs.existsSync(store)) return fs.readFileSync(store, 'utf8').trim();
           const wd = path.join(base, seat); // each seat works in its own copy
           if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd);
-          const r = await start({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth }, budgetUsd: perRun }, a, a.runs, { advisory: true });
+          const r = await start({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth }, budgetUsd: seatBudget(COUNCIL_BUDGET_USD - (s.costUsd - before), [model, ...later]) }, a, a.runs, { advisory: true });
           if (r.kind === 'stop') return 'stop';
           if (r.kind === 'skipped' || !r.said) return null;
           writeAtomic(store, r.report + '\n');
@@ -557,21 +556,21 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         const stopped = { decision: null, stop: true };
         const seats: { n: number; model: string; first: string; final: string }[] = [];
         for (const [i, m] of members.entries()) {
-          const r = await one('council', m, `m${i + 1}`, `m${i + 1}-first`, memberPrompt(ctx));
+          const r = await one('council', m, `m${i + 1}`, `m${i + 1}-first`, memberPrompt(ctx), [...members.slice(i + 1), ...seats.map((x) => x.model), ...members.slice(i), dissenter, chair]);
           if (r === 'stop') return stopped;
           if (r) seats.push({ n: i + 1, model: m, first: r, final: r });
         }
         if (seats.length < Math.min(2, members.length)) return without(`only ${seats.length} member(s) answered`);
-        for (const x of seats) {
-          const r = await one('council', x.model, `m${x.n}`, `m${x.n}-final`, critiquePrompt(ctx, x.first, seats.filter((y) => y !== x).map((y) => y.first)));
+        for (const [i, x] of seats.entries()) {
+          const r = await one('council', x.model, `m${x.n}`, `m${x.n}-final`, critiquePrompt(ctx, x.first, seats.filter((y) => y !== x).map((y) => y.first)), [...seats.slice(i + 1).map((y) => y.model), dissenter, chair]);
           if (r === 'stop') return stopped;
           if (r) x.final = r; // no second answer: the first one stands
         }
         const finals = seats.map((x) => x.final);
         const dissentCtx: CouncilContext = { ...ctx, audit: sees(vis, 'dissent', 'prevAudit') ? prevAudit : null };
-        const objections = await one('dissent', dissenter, 'dissent', 'dissent', dissentPrompt(dissentCtx, finals)) ?? '(the dissenter gave no answer: look for the weak points yourself)';
+        const objections = await one('dissent', dissenter, 'dissent', 'dissent', dissentPrompt(dissentCtx, finals), [chair]) ?? '(the dissenter gave no answer: look for the weak points yourself)';
         if (objections === 'stop') return stopped;
-        const decision = await one('chair', chair, 'chair', 'chair', chairPrompt(chairCtx, finals, objections));
+        const decision = await one('chair', chair, 'chair', 'chair', chairPrompt(chairCtx, finals, objections), []);
         if (decision === 'stop') return stopped;
         if (decision === null) return without('the chair gave no answer');
         const dirC = path.dirname(councilFile);

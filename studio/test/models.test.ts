@@ -36,6 +36,7 @@ test('a newer version or a new line is news; an older, dated, ignored or other v
   assert.deepEqual(freshIds('anthropic', ['claude-opus-5-7'], known, ['claude-opus-5-7']), []);
   assert.deepEqual(freshIds('openai', ['gpt-5.5', 'gpt-5.6-sol', 'gpt-6-sol', 'gpt-6.4-sol', 'text-embedding-9'], known), ['gpt-6.4-sol']);
   assert.deepEqual(freshIds('google', ['gemini-4-neon', 'gemini-4.5-neon', 'gemini-2.5-pro', 'gemini-5-flash-preview'], known), ['gemini-4.5-neon']);
+  assert.deepEqual(freshIds('google', ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-low', 'gemini-5-neon-high', 'gemini-5-neon-low'], known), ['gemini-5-neon']); // settings are not models
 });
 
 test('each vendor\'s list is read in its own form', () => {

@@ -36,12 +36,15 @@ export function newer(a: number[], b: number[]): number {
   return 0;
 }
 
+/** `gemini-4-hydrogen-high` is `gemini-4-hydrogen` with a setting (how long it thinks), not another model. */
+const baseId = (id: string) => id.replace(/-(minimal|low|medium|high|xhigh)$/, '');
+
 /** Names worth telling the person about: a newer version of a line we list, or a line we do not list yet. */
 export function freshIds(vendor: Vendor, ids: string[], known: ModelInfo[], ignored: string[] = []): string[] {
   const mine = known.filter((m) => m.vendor === vendor);
   const ours = mine.map((m) => versionOf(m.id)).filter((v) => !!v);
   const oldest = ours.map((v) => v.version).sort(newer)[0] ?? [0];
-  return [...new Set(ids)].filter((id) => {
+  return [...new Set(ids.map(baseId))].filter((id) => {
     if (vendorOf(id) !== vendor || !/^(claude|gpt|gemini)-/.test(id) || ignored.includes(id) || mine.some((m) => m.id === id)) return false;
     const v = versionOf(id);
     if (!v) return false;

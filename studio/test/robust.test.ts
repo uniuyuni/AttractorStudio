@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chairPrompt } from '../src/council.ts';
+import { chairPrompt, COUNCIL_BUDGET_USD, seatBudget } from '../src/council.ts';
 import { DEFAULT_LIMITS } from '../src/judge.ts';
 import { createLoop, loadState, reopen, runLoop, saveState, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
 import type { LoopConfig, RoleName } from '../src/loopState.ts';
@@ -223,4 +223,31 @@ test('a key the folder already held is not a new leak when a role reads it; anot
   const known = knownKeys(dir);
   assert.deepEqual(scanText(`cat .env: ${key}`, [], known), []);
   assert.equal(scanText(fresh, [], known).length, 1);
+});
+
+test('a dearer council seat gets more, savings go to later seats, and the whole stays inside the budget', async () => {
+  const f = setup({ ...split, council: { members: ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6'], dissent: 'claude-opus-5-6', chair: 'claude-opus-5-6' } },
+    (c, n) => (c.role === 'plan' && n === 1 ? { text: 'PLAN\n\n## Council request\nWhich way?' } : { text: `${c.role} answer`, cost: ['council', 'dissent', 'chair'].includes(c.role) ? c.budgetUsd! / 2 : 0.1 }));
+  const { state } = await runLoop(f.dir, f.deps);
+  const seats = f.calls.filter((c) => ['council', 'dissent', 'chair'].includes(c.role)).map((c) => c.budgetUsd!);
+  assert.equal(seats.length, 8);
+  assert.ok(seats[1]! > 1.5 * seats[0]! && seats[1]! > COUNCIL_BUDGET_USD / 8);
+  assert.ok(seats[7]! > seats[0]!); // the chair has what the others left
+  assert.ok(state.councils![0]!.costUsd <= COUNCIL_BUDGET_USD);
+  let left = COUNCIL_BUDGET_USD; const models = ['claude-opus-5-6', 'claude-fable-5-2', 'who-knows'];
+  models.forEach((_, i) => { left -= seatBudget(left, models.slice(i)); });
+  assert.ok(Math.abs(left) < 1e-9);
+});
+
+test('a council that was stopped does not get its budget twice', async () => {
+  const f = setup({ ...split, council: { members: ['claude-m1', 'claude-m2'], dissent: 'claude-d', chair: 'claude-c' } }, (c, n) => {
+    if (c.role === 'plan' && n === 1) return { text: 'PLAN\n\n## Council request\nWhich way?' };
+    if (c.role === 'council' && n === 1) { f.flag.stopping = true; return { text: 'first', cost: 1.5 }; }
+    return { text: 'ok', cost: 0 };
+  });
+  await runLoop(f.dir, f.deps); f.flag.stopping = false;
+  await runLoop(f.dir, f.deps);
+  // the seat that was cut off answers again: six answers are still to come
+  const second = f.calls.filter((c) => c.role === 'council')[1]!;
+  assert.equal(+second.budgetUsd!.toFixed(2), +((COUNCIL_BUDGET_USD - 1.5) / 6).toFixed(2));
 });

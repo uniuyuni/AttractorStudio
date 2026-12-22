@@ -124,7 +124,7 @@ export interface LoopState {
   /** Councils held so far (see council.ts). */
   councils?: import('./council.ts').CouncilRecord[];
   /** The council meeting right now (removed when it ends), so the GUI can show it while it runs. */
-  councilNow?: { round: number; attempt: number; question: string; triggers: import('./council.ts').Trigger[]; members: string[]; dissent?: string; chair: string; firstLog?: number; at: string };
+  councilNow?: { round: number; attempt: number; question: string; triggers: import('./council.ts').Trigger[]; members: string[]; dissent?: string; chair: string; firstLog?: number; /** The run's cost when it began. */ startCost?: number; at: string };
   /** Moves between playbooks so far. */
   switches?: PlaybookSwitch[];
   /** Set while the run is paused for the person to answer the lead's questions (see personQuestions in loop.ts). */
