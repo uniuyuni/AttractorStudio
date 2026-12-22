@@ -308,6 +308,7 @@ function withCouncil(f: Fx, plan?: (c: RoleCall, n: number) => string) {
   const inner = f.deps.runRole; let m = 0; let p = 0;
   f.deps.runRole = async (c) => {
     if (c.role === 'council') { f.calls.push(c); m++; assert.ok(path.relative(f.workdir, c.workdir).startsWith('..'), 'members work in their own copies'); return { ...record(c, 0, 0.1), reportText: `ANSWER ${m} (${c.cfg.model})` } as RoleResult; }
+    if (c.role === 'dissent') { f.calls.push(c); assert.ok(path.relative(f.workdir, c.workdir).startsWith('..')); return { ...record(c, 0, 0.1), reportText: 'OBJECTION: the parser is not the cause' } as RoleResult; }
     if (c.role === 'chair') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'CHAIR DECISION: rewrite the parser' } as RoleResult; }
     if (c.role === 'plan' && plan) { f.calls.push(c); p++; return { ...record(c, 0, 0.1), reportText: plan(c, p) } as RoleResult; }
     if (c.role === 'code') { f.calls.push(c); fs.writeFileSync(path.join(c.workdir, `built-c${f.calls.length}.txt`), 'x'); return { ...record(c, 0, 0.1), reportText: 'CODED' } as RoleResult; }
@@ -322,7 +323,7 @@ test('council: a flat round calls it before the next build; members answer, crit
   const { state } = await runLoop(f.dir, f.deps);
   assert.equal(state.final?.kind, 'done');
   const roles = f.calls.map((c) => c.role);
-  assert.deepEqual(roles, ['build', 'audit', 'build', 'audit', 'council', 'council', 'council', 'council', 'council', 'council', 'chair', 'build', 'audit']);
+  assert.deepEqual(roles, ['build', 'audit', 'build', 'audit', 'council', 'council', 'council', 'council', 'council', 'council', 'dissent', 'chair', 'build', 'audit']);
   const council = f.calls.filter((c) => c.role === 'council');
   assert.deepEqual(council.slice(0, 3).map((c) => c.cfg.model), ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6']);
   assert.match(council[0]!.prompt, /flat: the pass count stayed at 1/);
@@ -330,13 +331,20 @@ test('council: a flat round calls it before the next build; members answer, crit
   assert.match(council[3]!.prompt, /ANSWER 1/); assert.match(council[3]!.prompt, /Member A\n.*ANSWER 2/); assert.match(council[3]!.prompt, /Member B\n.*ANSWER 3/);
   const chair = f.calls.find((c) => c.role === 'chair')!;
   assert.match(chair.prompt, /ANSWER 4/); assert.match(chair.prompt, /ANSWER 6/);
+  // the dissenter reads the final answers, not the reports; the chair gets the objections with the answers
+  const dissent = f.calls.find((c) => c.role === 'dissent')!;
+  assert.equal(dissent.cfg.model, 'claude-opus-5-6');
+  assert.match(dissent.prompt, /ANSWER 4[\s\S]*ANSWER 6/); assert.doesNotMatch(dissent.prompt, /ANSWER 1 /);
+  assert.match(chair.prompt, /OBJECTION: the parser is not the cause/);
+  assert.match(fs.readFileSync(path.join(f.dir.root, 'loop', 'councils', 'r3-a1-dissent.md'), 'utf8'), /OBJECTION/);
   assert.match(builds(f)[2]!.prompt, /Council decision for this round[\s\S]*CHAIR DECISION: rewrite the parser/);
   assert.doesNotMatch(f.calls.filter((c) => c.role === 'audit')[2]!.prompt, /CHAIR DECISION/); // the auditor stays independent
   assert.equal(state.councils?.length, 1);
   assert.equal(state.councils![0]!.triggers[0]!.kind, 'flat');
   assert.ok(fs.existsSync(path.join(f.dir.root, 'loop', 'councils', 'r3-a1.md')));
   assert.ok(fs.existsSync(path.join(f.dir.root, 'loop', 'councils', 'r3-a1-member2.md')));
-  assert.equal(state.councils![0]!.costUsd, 0.7);
+  assert.equal(state.councils![0]!.costUsd, 0.8);
+  assert.equal(state.councils![0]!.dissent, 'claude-opus-5-6');
 });
 
 test('council: the lead can ask for one in its work order; the plan is rewritten with the decision and the request never reaches the coder', async () => {
@@ -346,7 +354,7 @@ test('council: the lead can ask for one in its work order; the plan is rewritten
   withCouncil(f, (_c, n) => n === 1 ? 'ORDER v1\n\n## Council request\nStream the file or read it whole?' : 'ORDER v2\n\n## Council request\nagain?');
   const { state } = await runLoop(f.dir, f.deps);
   assert.equal(state.final?.kind, 'done');
-  assert.deepEqual(f.calls.map((c) => c.role), ['plan', 'council', 'council', 'council', 'council', 'council', 'council', 'chair', 'plan', 'code', 'lens-code-review', 'audit']);
+  assert.deepEqual(f.calls.map((c) => c.role), ['plan', 'council', 'council', 'council', 'council', 'council', 'council', 'dissent', 'chair', 'plan', 'code', 'lens-code-review', 'audit']);
   assert.match(f.calls[1]!.prompt, /Stream the file or read it whole\?/);
   const code = f.calls.find((c) => c.role === 'code')!;
   assert.match(code.prompt, /ORDER v2/); assert.doesNotMatch(code.prompt, /Council request|again\?/);

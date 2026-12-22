@@ -162,10 +162,10 @@ test('prepareFix refuses an inspection that is not finished or where nothing was
   fs.mkdirSync(path.join(root, 'loop'), { recursive: true });
   const st = { config: { playbook: 'inspect' }, final: null, attempts: [{ baseCommit: 'abc' }] };
   fs.writeFileSync(path.join(root, 'loop', 'state.json'), JSON.stringify(st));
-  assert.throws(() => prepareFix(root), /not finished/);
+  assert.throws(() => prepareFix(root), /終わっていません/);
   fs.writeFileSync(path.join(root, 'loop', 'state.json'), JSON.stringify({ ...st, final: { kind: 'done' } }));
   fs.writeFileSync(path.join(root, 'loop', 'inspection.json'), JSON.stringify({ findings: parseFindings(REPORT), verdicts: [] }));
-  assert.throws(() => prepareFix(root), /no finding was chosen/);
+  assert.throws(() => prepareFix(root), /選ばれていません/);
 });
 
 test('the hand-over note never overwrites a project\'s own STATUS.md', () => {

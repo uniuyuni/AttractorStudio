@@ -33,9 +33,9 @@ async function scratchRole(p: Project, kind: string, records: string, prompt: st
   const promptFile = path.join(records, `${stamp}.prompt.txt`);
   fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), projectRules: null, skills: [] }));
   const res = await launch({ workdir: dir, runsRoot: records, runId: `${kind}-${stamp}`, role: kind, promptFile, model, budgetUsd });
-  if (res.status === 'preflight-failed') return { dir, problem: 'the preflight failed; the role was not started', costUsd: 0 };
+  if (res.status === 'preflight-failed') return { dir, problem: '事前確認（閉じ込めの確認）が通らなかったので、役を動かしていません', costUsd: 0 };
   const costUsd = res.record.costUsd ?? 0;
-  if (res.record.escapes.length || !res.record.secretScan.clean) return { dir, problem: 'the role broke the confinement or left a secret behind; its draft is not used', costUsd };
+  if (res.record.escapes.length || !res.record.secretScan.clean) return { dir, problem: '役が閉じ込めの外に触れたか、秘密を残したため、草案を使いません', costUsd };
   return { dir, problem: null, costUsd };
 }
 
@@ -48,12 +48,12 @@ export async function digestHistory(runsRoot: string, model: string, launch: Lau
   if (!p) throw new Error(`not a GUI project: ${runsRoot}`);
   const raw = path.join(historyDir(runsRoot), 'raw');
   const files = fs.existsSync(raw) ? fs.readdirSync(raw).filter((f) => f.endsWith('.md')) : [];
-  if (!files.length) throw new Error('no conversations were copied; choose some first');
+  if (!files.length) throw new Error('写した会話がありません。先に選んでください');
   const inputs = Object.fromEntries(files.map((f) => [`transcripts/${f}`, fs.readFileSync(path.join(raw, f), 'utf8')]));
   const r = await scratchRole(p, 'digest', path.join(historyDir(runsRoot), 'records'), fs.readFileSync(path.join(PROMPTS_DIR, 'digester.md'), 'utf8'), inputs, model, DIGEST_BUDGET_USD, launch, now);
   const problems = r.problem ? [r.problem] : [];
   const text = r.problem ? null : readIf(path.join(r.dir, 'history-draft.md'));
-  if (!r.problem && !text?.trim()) problems.push('history-draft.md was not written');
+  if (!r.problem && !text?.trim()) problems.push('要約が書かれませんでした');
   if (text?.trim()) fs.writeFileSync(draftFile(runsRoot), text);
   fs.rmSync(r.dir, { recursive: true, force: true });
   const out = { ok: !problems.length, problems, costUsd: r.costUsd };
@@ -63,7 +63,7 @@ export async function digestHistory(runsRoot: string, model: string, launch: Lau
 
 /** The person's approval of the history (as they edited it). */
 export function approveHistory(runsRoot: string, text: string): string {
-  if (typeof text !== 'string' || !text.trim() || text.length > 30_000) throw new Error('the history must be text up to 30000 characters');
+  if (typeof text !== 'string' || !text.trim() || text.length > 30_000) throw new Error('経緯は3万文字までにしてください');
   fs.writeFileSync(historyFile(runsRoot), text.trim() + '\n');
   return historyFile(runsRoot);
 }
@@ -97,8 +97,8 @@ export async function draftDefinition(runsRoot: string, requestFile: string, cap
     const spec = readIf(path.join(r.dir, 'spec.md'));
     const crit = readIf(path.join(r.dir, 'criteria.json'));
     const qs = readIf(path.join(r.dir, 'questions.json'));
-    if (!spec?.trim()) problems.push('spec.md was not written'); else fs.writeFileSync(path.join(out, 'spec.md'), spec);
-    if (!crit) problems.push('criteria.json was not written');
+    if (!spec?.trim()) problems.push('仕様（spec.md）が書かれませんでした'); else fs.writeFileSync(path.join(out, 'spec.md'), spec);
+    if (!crit) problems.push('合格基準（criteria.json）が書かれませんでした');
     else try { fs.writeFileSync(path.join(out, 'criteria.json'), JSON.stringify(parseCriteria(JSON.parse(crit)), null, 2) + '\n'); } catch (e) { problems.push(`criteria.json: ${(e as Error).message}`); fs.writeFileSync(path.join(out, 'criteria.json'), crit); }
     if (qs) fs.writeFileSync(path.join(out, 'questions.json'), qs);
   }
@@ -111,7 +111,7 @@ export async function draftDefinition(runsRoot: string, requestFile: string, cap
 
 /** The person's approval of the specification and criteria (as they edited them): they become the project's own. */
 export function approveDefinition(runsRoot: string, spec: string, criteria: unknown): void {
-  if (typeof spec !== 'string' || !spec.trim()) throw new Error('the specification is empty');
+  if (typeof spec !== 'string' || !spec.trim()) throw new Error('仕様が空です');
   const c = parseCriteria(criteria);
   const dir = inputsDir(runsRoot);
   for (const f of ['spec.md', 'criteria.json']) if (fs.existsSync(path.join(dir, f))) fs.copyFileSync(path.join(dir, f), path.join(dir, `${f}.before-define`));

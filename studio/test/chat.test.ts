@@ -42,7 +42,7 @@ test('the concierge answers from a digest, in an empty folder; its proposal pass
   assert.equal(readChat(p.runsRoot).length, 2);
   // a proposal that cannot start is dropped with its reasons; the answer stays
   const bad = checkReply({ reply: 'はい', proposal: { playbook: 'build', title: 't', request: 'r', maxCostUsd: 500 } }, p);
-  assert.equal(bad.entry!.proposal, undefined); assert.match(bad.entry!.problems!.join(), /cost cap/);
+  assert.equal(bad.entry!.proposal, undefined); assert.match(bad.entry!.problems!.join(), /費用の上限/);
   assert.equal(checkReply({ nope: 1 }, p).entry, null);
   // an unusable reply becomes a studio note, never silence
   const none = await answerChat({ runsRoot: p.runsRoot, model: 'm', launch: fakeLaunch({}) });
@@ -93,7 +93,7 @@ test('earlier conversations: only the message text of the chosen sessions is cop
   const runsRoot = tmp('runs-');
   const out = copyTranscripts(runsRoot, src, [{ kind: 'codex', id: 'rollout-a' }], home);
   assert.match(fs.readFileSync(out[0]!, 'utf8'), /no-parallel/);
-  assert.throws(() => copyTranscripts(runsRoot, src, [{ kind: 'codex', id: 'rollout-b' }], home), /no such conversation/);
+  assert.throws(() => copyTranscripts(runsRoot, src, [{ kind: 'codex', id: 'rollout-b' }], home), /見つかりません/);
   assert.match(maskSecrets('password: hunter2hunter2'), /\[masked\]/);
 });
 
@@ -101,7 +101,7 @@ test('drafts: the summarizer and the interviewer write only drafts; the person a
   const root = tmp('draft-');
   fs.mkdirSync(path.join(root, 'app'));
   const p = adoptInspection(root, { name: 'app', request: 'look' });
-  await assert.rejects(digestHistory(p.runsRoot, 'm', fakeLaunch({})), /no conversations/);
+  await assert.rejects(digestHistory(p.runsRoot, 'm', fakeLaunch({})), /写した会話がありません/);
   fs.mkdirSync(path.join(p.runsRoot, 'history', 'raw'), { recursive: true });
   fs.writeFileSync(path.join(p.runsRoot, 'history', 'raw', 'claude-s1.md'), '# s1\nPerson: red badges');
   const calls: Parameters<typeof fakeLaunch>[1] = [];
@@ -129,9 +129,9 @@ test('import: a git folder is cloned without its remote, other folders are copie
   const repo = path.join(home, 'Projects', 'App'); fs.mkdirSync(repo, { recursive: true });
   fs.writeFileSync(path.join(repo, 'a.txt'), 'a'); git(repo, 'init', '-q'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'one');
   fs.writeFileSync(path.join(repo, 'b.txt'), 'uncommitted');
-  assert.throws(() => checkSource(home, root, home), /too broad/);
-  assert.throws(() => checkSource(path.join(home, 'Prototype'), root, home), /studio's own/);
-  assert.throws(() => checkSource('relative/path', root, home), /absolute/);
+  assert.throws(() => checkSource(home, root, home), /広すぎる/);
+  assert.throws(() => checkSource(path.join(home, 'Prototype'), root, home), /studio のプロジェクト/);
+  assert.throws(() => checkSource('relative/path', root, home), /絶対パス/);
   const r = await importFolder(root, { name: 'app', source: repo, options: { maxCostUsd: 3 } });
   assert.equal(r.mode, 'git');
   assert.match(r.notes.join(), /未コミットの変更 1 件/);
@@ -145,7 +145,7 @@ test('import: a git folder is cloned without its remote, other folders are copie
   assert.equal(r2.mode, 'copy');
   assert.ok(fs.existsSync(path.join(r2.project.workdir, 'main.py')) && !fs.existsSync(path.join(r2.project.workdir, 'node_modules')));
   assert.equal(git(r2.project.workdir, 'status', '--porcelain').trim(), '');
-  await assert.rejects(importFolder(root, { name: 'plain', source: plain }), /already exists/);
+  await assert.rejects(importFolder(root, { name: 'plain', source: plain }), /もうあります/);
 });
 
 test('VMs: leftovers are told apart from the base and project VMs; only a stopped leftover can be deleted; recipes', () => {
@@ -158,13 +158,13 @@ test('VMs: leftovers are told apart from the base and project VMs; only a stoppe
   ]);
   const rows = parseTartList(json, { 'studio-swift': ['quadfinder-a'] });
   assert.deepEqual(rows.map((r) => `${r.name}:${r.kind}`), ['studio-gui-base:golden', 'studio-swift:project', 'tmp-studio-mxsupcqi-0:leftover', 'tmp-studio-mxsuq000-1:temp']);
-  assert.throws(() => deleteLeftover('studio-swift', false, {}, '/nonexistent/tart'), /only the throwaway/);
-  assert.throws(() => deleteLeftover('tmp-studio-mxsupcqi-0', true, {}, '/nonexistent/tart'), /a run is going/);
+  assert.throws(() => deleteLeftover('studio-swift', false, {}, '/nonexistent/tart'), /使い捨ての写し/);
+  assert.throws(() => deleteLeftover('tmp-studio-mxsupcqi-0', true, {}, '/nonexistent/tart'), /実行中の回/);
   const c = prepareCommand('/s', 'studio-swift', 'swift-xcode', true, () => '/Applications/Xcode.app/Contents/Developer');
   assert.deepEqual(c.env, { REUSE: '1', SHARE: '/Applications/Xcode.app' });
   assert.equal(c.args[1], 'studio-swift');
-  assert.throws(() => prepareCommand('/s', 'studio-gui-base', 'swift-clt', false), /base VM/);
-  assert.throws(() => prepareCommand('/s', 'x', 'swift-xcode', false, () => '/Library/Developer/CommandLineTools'), /Xcode is not selected/);
+  assert.throws(() => prepareCommand('/s', 'studio-gui-base', 'swift-clt', false), /元の VM/);
+  assert.throws(() => prepareCommand('/s', 'x', 'swift-xcode', false, () => '/Library/Developer/CommandLineTools'), /Xcode が選ばれていません/);
   const w = planRequest(['wait', 'tests', '300']);
   assert.equal(w.kind, 'ssh');
   assert.match((w as { cmd: string }).cmd, /kill -0[\s\S]*300[\s\S]*tail -n 40 ~\/logs\/tests\.log/);

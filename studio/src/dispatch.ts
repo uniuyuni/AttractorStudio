@@ -10,7 +10,8 @@ import path from 'node:path';
 import { escalation, renderCatalog, type Catalog } from './catalog.ts';
 import type { LedgerEntry } from './ledger.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
-import type { Roles } from './roles.ts';
+import { COUNCIL_BUDGET_USD } from './council.ts';
+import { councilModels, type Roles } from './roles.ts';
 
 export const TEAM_FILE = 'team.json';
 export const DISPATCH_BUDGET_USD = 0.6;
@@ -29,7 +30,7 @@ export interface Team {
 
 /** Every model the studio is configured with (config/roles.json): the dispatcher may choose only from these. */
 export function allowedModels(r: Roles): string[] {
-  const all = [r.build.model, r.coder?.model, r.audit.model, r.dispatch?.model, ...(r.council?.members ?? []), r.council?.chair];
+  const all = [r.build.model, r.coder?.model, r.audit.model, r.dispatch?.model, ...councilModels(r.council)];
   return [...new Set(all.filter((m): m is string => !!m))];
 }
 
@@ -69,7 +70,7 @@ export function checkTeam(raw: unknown, c: Catalog, models: string[], hasRequest
 /**
  * A rough cost estimate from the runs so far (mdtoc trials 4b-7): per round about $0.75 plan + $0.45 code + $0.35 review
  * + $0.3 fix, or $0.9 for a single Opus builder ($0.4 with Sonnet), plus $0.7 audit; $0.3 a round for the code review
- * after the audit; about $2.2 once for the specification review; a council costs at most $3.
+ * after the audit; about $2.2 once for the specification review; a council costs at most COUNCIL_BUDGET_USD.
  */
 export function estimateUsd(t: Pick<Team, 'playbook' | 'models' | 'specReview' | 'codeReview' | 'council' | 'maxRounds'>, c: Catalog): { typical: number; worst: number } {
   const p = c.playbooks.find((x) => x.id === t.playbook);
@@ -79,12 +80,12 @@ export function estimateUsd(t: Pick<Team, 'playbook' | 'models' | 'specReview' |
   const perRound = build + 0.7 + (t.codeReview ? 0.3 : 0);
   const once = t.specReview ? 2.2 : 0;
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  let worst = once + perRound * t.maxRounds + (t.council ? 3 : 0);
+  let worst = once + perRound * t.maxRounds + (t.council ? COUNCIL_BUDGET_USD : 0);
   // A playbook that can move on by itself (a quick fix to a full build): the worst case is the move after round 1.
   const up = p && escalation(p) ? c.playbooks.find((x) => x.id === escalation(p)!.to) : undefined;
   if (up && t.maxRounds > 1) {
     const upPerRound = (up.settings.builder === 'single' ? build : 1.85) + 0.7 + (t.codeReview ? 0.3 : 0);
-    worst = Math.max(worst, once + perRound + upPerRound * (t.maxRounds - 1) + (up.settings.council === false ? 0 : 3));
+    worst = Math.max(worst, once + perRound + upPerRound * (t.maxRounds - 1) + (up.settings.council === false ? 0 : COUNCIL_BUDGET_USD));
   }
   return { typical: r2(once + perRound * Math.min(2, t.maxRounds)), worst: r2(worst) };
 }

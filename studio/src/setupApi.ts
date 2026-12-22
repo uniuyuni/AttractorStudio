@@ -10,7 +10,7 @@ import { olderThan } from './bins.ts';
 import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
 import { catalogDraft, decideCatalog, ignoreModels, modelNews, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
 import { CLI_IDS, cliFor, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
-import { clisOf, loadPresets, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, saveRoles, usePreset, type RolesChoice } from './roles.ts';
+import { clisOf, councilModels, loadPresets, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, saveRoles, usePreset, type RolesChoice } from './roles.ts';
 import type { ScriptSpawner } from './serve.ts';
 import { approveSkill, fetchSkills, importFound, importSkill, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
 import { listProjects, tail, type GuiRun } from './projects.ts';
@@ -57,7 +57,7 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
     // ---- the CLIs, their billing and the roles' models ----
     'GET /api/ai': async () => {
       const roles = rolesFor(root);
-      const used = [...ROLE_KEYS.map((k) => roles[k]?.model), ...(roles.council ? [...roles.council.members, roles.council.chair] : [])].filter((m): m is string => !!m);
+      const used = [...ROLE_KEYS.map((k) => roles[k]?.model), ...councilModels(roles.council)].filter((m): m is string => !!m);
       const clis = (await (c.status ?? allStatus)()).map((s) => {
         const auths = ['subscription', 'apiKey'];
         const waiting = [...new Set(used)].map(modelInfo).filter((m) => m?.minCli && cliFor(m.id) === s.cli && s.version && olderThan(s.version, m.minCli));

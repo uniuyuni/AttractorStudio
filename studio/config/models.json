@@ -35,7 +35,7 @@
       "summary": "いまの標準です。実行の実績はひとつ前の 5.5 のもので、5.6 は同じ価格の新しい版です。",
       "roles": {
         "build": "claude-opus-5-6", "coder": "claude-sonnet-5-6", "review": "claude-opus-5-6", "audit": "claude-opus-5-6", "dispatch": "claude-opus-5-6", "concierge": "claude-sonnet-5-6",
-        "council": {"members": ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6"], "chair": "claude-opus-5-6"}
+        "council": {"members": ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6"], "dissent": "claude-opus-5-6", "chair": "claude-opus-5-6"}
       }
     },
     {
@@ -43,7 +43,7 @@
       "summary": "設計と実装は Claude、レビューと監査は GPT、評議会は3社。作った会社と違う会社のモデルが確かめるので、同じ見落としが重なりにくくなります。Codex と Antigravity の動作確認が通ってから使ってください。",
       "roles": {
         "build": "claude-opus-5-6", "coder": "claude-sonnet-5-6", "review": "gpt-6.2-sol", "audit": "gpt-6.3-astra", "dispatch": "claude-opus-5-6", "concierge": "claude-sonnet-5-6",
-        "council": {"members": ["claude-opus-5-6", "gpt-6.3-astra", "gemini-4-carbon"], "chair": "claude-opus-5-6"}
+        "council": {"members": ["claude-opus-5-6", "gpt-6.3-astra", "gemini-4-carbon"], "dissent": "gpt-6.3-astra", "chair": "claude-opus-5-6"}
       }
     },
     {
@@ -51,7 +51,7 @@
       "summary": "3社の組み合わせから Gemini を外したものです。",
       "roles": {
         "build": "claude-opus-5-6", "coder": "claude-sonnet-5-6", "review": "gpt-6.2-sol", "audit": "gpt-6.3-astra", "dispatch": "claude-opus-5-6", "concierge": "claude-sonnet-5-6",
-        "council": {"members": ["claude-opus-5-6", "gpt-6.3-astra", "claude-fable-5-2"], "chair": "claude-opus-5-6"}
+        "council": {"members": ["claude-opus-5-6", "gpt-6.3-astra", "claude-fable-5-2"], "dissent": "gpt-6.3-astra", "chair": "claude-opus-5-6"}
       }
     }
   ]

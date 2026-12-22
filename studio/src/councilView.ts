@@ -1,6 +1,6 @@
 /**
  * The council as the person sees it: one column per member (first answer, answer after reading the others, whether
- * they changed their mind) and the chair. Read from the run's state and the role logs, so it works while the council
+ * they changed their mind), the dissenter's objections and the chair. Read from the run's state and the role logs, so it works while the council
  * is still meeting. For the GUI only; nothing here decides anything.
  */
 import fs from 'node:fs';
@@ -14,7 +14,15 @@ export interface CouncilAnswer { state: StepState; gist: string | null; changed?
 export interface CouncilView {
   round: number; question: string; triggers: Trigger[]; live: boolean; costUsd: number | null;
   members: { model: string; first: CouncilAnswer; final: CouncilAnswer }[];
+  /** null in councils held before there was a dissenter. */
+  dissent: { model: string; answer: CouncilAnswer } | null;
   chair: { model: string; answer: CouncilAnswer };
+}
+
+/** The council's role logs in rounds/, in the order they ran. */
+export function councilLogs(runRoot: string): string[] {
+  const rounds = path.join(runRoot, 'rounds');
+  return fs.existsSync(rounds) ? fs.readdirSync(rounds).filter((n) => /^\d+-(council|dissent|chair)\.jsonl$/.test(n)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)) : [];
 }
 
 const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
@@ -46,11 +54,13 @@ export function councilViews(runRoot: string, s: LoopState | null, running: bool
   const meetings = [...(s.councils ?? []).map((c) => ({ ...c, live: false })), ...(s.councilNow ? [{ ...s.councilNow, costUsd: null as number | null, live: true }] : [])];
   if (!meetings.length) return [];
   const rounds = path.join(runRoot, 'rounds');
-  const logs = fs.existsSync(rounds) ? fs.readdirSync(rounds).filter((n) => /^\d+-(council|chair)\.jsonl$/.test(n)).sort() : [];
+  const logs = councilLogs(runRoot);
   let i = 0;
   return meetings.map((m) => {
     const k = m.members.length;
-    const mine = logs.slice(i, i + 2 * k + 1); i += 2 * k + 1;
+    const from = m.firstLog ?? i;
+    const size = 2 * k + (m.dissent ? 2 : 1);
+    const mine = logs.slice(from, from + size); i = from + size;
     const answer = (n: number): CouncilAnswer => {
       const f = mine[n];
       if (!f) return { state: 'todo', gist: null };
@@ -62,7 +72,8 @@ export function councilViews(runRoot: string, s: LoopState | null, running: bool
     return {
       round: m.round, question: m.question, triggers: m.triggers, live: m.live, costUsd: m.costUsd,
       members: m.members.map((model, j) => ({ model, first: answer(j), final: answer(k + j) })),
-      chair: { model: m.chair, answer: answer(2 * k) },
+      dissent: m.dissent ? { model: m.dissent, answer: answer(2 * k) } : null,
+      chair: { model: m.chair, answer: answer(size - 1) },
     };
   });
 }

@@ -14,7 +14,8 @@ import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
 import { planLens, stageLens } from './lens.ts';
 import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
-import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
+import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, dissentPrompt, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
+import { councilLogs } from './councilView.ts';
 import { vendorOf, webCapable } from './models.ts';
 import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
 import { changesSince, guardNote, guardViolations, isInspection } from './nextRun.ts';
@@ -40,7 +41,7 @@ export interface RoleCall {
 }
 export type RoleResult =
   | { status: 'preflight-failed'; note: string }
-  | { status: 'done'; record: RunRecord; recordPath: string; reportText: string };
+  | { status: 'done'; record: RunRecord; recordPath: string; reportText: string; /** What the confinement check before this run cost. */ preflightUsd?: number };
 
 export interface LoopDeps {
   runRole(c: RoleCall): Promise<RoleResult>;
@@ -105,10 +106,10 @@ export function createLoop(o: StartOptions): LoopState {
   return s;
 }
 
-function summarize(role: RoleName, a: { round: number; attempt: number }, rec: RunRecord, recordPath: string, d: RunDir): RunSummary {
+function summarize(role: RoleName, a: { round: number; attempt: number }, { record: rec, recordPath, preflightUsd = 0 }: Extract<RoleResult, { status: 'done' }>, d: RunDir): RunSummary {
   return {
     role, ...(rec.models?.[0] ? { model: rec.models[0] } : {}), round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
-    tokens: rec.tokens, costUsd: rec.costUsd ?? 0, costBasis: rec.costBasis, endReason: rec.endReason,
+    tokens: rec.tokens, costUsd: (rec.costUsd ?? 0) + preflightUsd, costBasis: rec.costBasis, endReason: rec.endReason,
     outsideAttempts: rec.outsideAttempts.length, escapes: rec.escapes.length, secretsClean: rec.secretScan.clean,
   };
 }
@@ -287,7 +288,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   const runLens = async (role: 'lens-spec-review' | 'lens-code-review', wd: string, prompt: string, cap: number, at: { round: number; attempt: number }, store: string, runs: RunSummary[]): Promise<boolean> => {
     const res = await deps.runRole({ role, workdir: wd, prompt, cfg: (role === 'lens-code-review' ? cfg.review : undefined) ?? cfg.audit, budgetUsd: Math.min(cap, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
     if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return false; }
-    const run = summarize(role, at, res.record, res.recordPath, dir);
+    const run = summarize(role, at, res, dir);
     runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
     writeAtomic(store, res.reportText.trim() ? res.reportText : `(the ${role} run ended with "${run.endReason}" and left no report)\n`);
     save();
@@ -343,7 +344,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       exportSnapshot(cfg.workdir, a.baseCommit!, wd);
       const res = await deps.runRole({ role, workdir: wd, prompt, cfg: rc, budgetUsd: Math.min(cap, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
       if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
-      const run = summarize(role, a, res.record, res.recordPath, dir);
+      const run = summarize(role, a, res, dir);
       a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
       writeAtomic(file, res.reportText.trim() ? res.reportText : `(the ${role} run ended with "${run.endReason}" and left no report)\n`);
       save();
@@ -457,7 +458,8 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         councilHeld = true;
         const members = cfg.council?.members?.length ? cfg.council.members : DEFAULT_MEMBERS;
         const chair = cfg.council?.chair ?? DEFAULT_CHAIR;
-        deps.log(`  council (${triggers.map((t) => t.kind).join(', ')}): ${members.join(', ')}; chair ${chair}`);
+        const dissenter = cfg.council?.dissent ?? chair;
+        deps.log(`  council (${triggers.map((t) => t.kind).join(', ')}): ${members.join(', ')}; dissent ${dissenter}; chair ${chair}`);
         const before = s.costUsd;
         const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
         const reports = [acc?.reportFile, acc ? `loop/reports/r${acc.round}-a${acc.attempt}-plan.md` : undefined]
@@ -466,13 +468,14 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         const chairCtx: CouncilContext = { ...ctx, reports: sees(vis, 'chair', 'reports') ? reports : '' };
         const base = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-council`);
         fs.rmSync(base, { recursive: true, force: true });
-        const perRun = COUNCIL_BUDGET_USD / (2 * members.length + 1);
-        s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, chair, at: deps.now() }; save();
-        const one = async (role: 'council' | 'chair', model: string, wd: string, text: string): Promise<string | null> => {
+        const perRun = COUNCIL_BUDGET_USD / (2 * members.length + 2);
+        const firstLog = councilLogs(dir.root).length;
+        s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, dissent: dissenter, chair, firstLog, at: deps.now() }; save();
+        const one = async (role: 'council' | 'dissent' | 'chair', model: string, wd: string, text: string): Promise<string | null> => {
           if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd); // each member works in its own copy
           const res = await deps.runRole({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth }, budgetUsd: Math.min(perRun, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
           if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
-          const run = summarize(role, a, res.record, res.recordPath, dir);
+          const run = summarize(role, a, res, dir);
           a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs; save();
           deps.log(`    ${role} ${model}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
           return unsafe(run) ? null : res.reportText.trim() || '(no answer)';
@@ -486,12 +489,16 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
           if (r === null) return { decision: null, stop: true };
           finals.push(r);
         }
-        const decision = await one('chair', chair, path.join(base, 'chair'), chairPrompt(chairCtx, finals));
+        const dissentCtx: CouncilContext = { ...ctx, audit: sees(vis, 'dissent', 'prevAudit') ? prevAudit : null };
+        const objections = await one('dissent', dissenter, path.join(base, 'dissent'), dissentPrompt(dissentCtx, finals));
+        if (objections === null) return { decision: null, stop: true };
+        const decision = await one('chair', chair, path.join(base, 'chair'), chairPrompt(chairCtx, finals, objections));
         if (decision === null) return { decision: null, stop: true };
         const dirC = path.dirname(councilFile);
         members.forEach((m, i) => writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-member${i + 1}.md`), `# Member ${i + 1} (${m})\n\n## First answer\n${first[i]}\n\n## Final answer\n${finals[i]}\n`));
+        writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-dissent.md`), `# Dissent (${dissenter})\n\n${objections}\n`);
         writeAtomic(councilFile, decision + '\n');
-        (s.councils ??= []).push({ round: a.round, attempt: a.attempt, triggers, question: ctx.question, decisionFile: rel(dir, councilFile), costUsd: Math.round((s.costUsd - before) * 1000) / 1000, members, chair });
+        (s.councils ??= []).push({ round: a.round, attempt: a.attempt, triggers, question: ctx.question, decisionFile: rel(dir, councilFile), costUsd: Math.round((s.costUsd - before) * 1000) / 1000, members, dissent: dissenter, chair, firstLog });
         delete s.councilNow;
         save();
         return { decision, stop: false };
@@ -520,7 +527,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         const res = await deps.runRole({ role: 'research', workdir: wd, prompt: renderTemplate(loadPart('researcher'), { questions }), cfg: webCapable(cfg.build, cfg.billing),
           budgetUsd: Math.min(RESEARCH_BUDGET_USD, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: [], requireCmds: [], web: true });
         if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
-        const run = summarize('research', at, res.record, res.recordPath, dir);
+        const run = summarize('research', at, res, dir);
         at.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
         const text = res.reportText.trim() || `(the research run ended with "${run.endReason}" and left no report)`;
         writeAtomic(store, text + '\n');
@@ -541,7 +548,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
         const res = await deps.runRole({ role, workdir: cfg.workdir, prompt: framed('build', text, role), cfg: rc, budgetUsd: Math.min(rc.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
         if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
-        const run = summarize(role, a, res.record, res.recordPath, dir);
+        const run = summarize(role, a, res, dir);
         a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
         const out = res.reportText.trim() || `(the ${role} run ended with "${run.endReason}" and said nothing)`;
         if (role !== 'build') writeAtomic(path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-${role}.md`), out);
@@ -683,7 +690,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
       const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
       if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
-      const run = summarize('audit', a, res.record, res.recordPath, dir);
+      const run = summarize('audit', a, res, dir);
       a.runs.push(run); a.auditTries++;
       s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
       if (unsafe(run)) break;
@@ -784,7 +791,7 @@ export async function learn(dir: RunDir, s: LoopState, deps: LoopDeps, save: () 
     const prompt = renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'learner.md'), 'utf8'), { given: given.length ? given.join(', ') : '(none)', maxNew: String(MAX_NEW) });
     const res = await deps.runRole({ role: 'learn', workdir: wd, prompt, cfg: cfg.audit, budgetUsd: Math.min(LEARN_BUDGET_USD, left), timeoutMs: Math.min(cfg.roleTimeoutMs, 20 * 60_000), allowRead: [], requireCmds: [] });
     if (res.status === 'preflight-failed') { deps.log(`  learn: preflight failed (${res.note}); nothing learned`); return; }
-    const run = summarize('learn', { round: 0, attempt: 0 }, res.record, res.recordPath, dir);
+    const run = summarize('learn', { round: 0, attempt: 0 }, res, dir);
     (s.lensRuns ??= []).push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
     const file = path.join(wd, 'learn.json');
     const clean = run.escapes === 0 && run.secretsClean;

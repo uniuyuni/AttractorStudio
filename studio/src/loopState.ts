@@ -23,7 +23,7 @@ export interface LoopConfig {
   /** How each vendor is paid, for models named without a role (council members). Absent = as the lead. */
   billing?: Billing;
   /** The council: who sits on it, who decides, or off. Absent = the defaults in council.ts. */
-  council?: { members?: string[]; chair?: string; off?: boolean };
+  council?: { members?: string[]; /** Tries to break the members' answers before the chair decides. Absent = the chair's model. */ dissent?: string; chair?: string; off?: boolean };
   /** 'auto' = each role's CLI follows from its model and billing; otherwise the one CLI all roles were forced to. */
   cli: string;
   /** Read-only folders outside the workdir that both roles may read (toolchain). */
@@ -58,7 +58,7 @@ export interface LoopConfig {
 export interface PlaybookSwitch { round: number; attempt: number; from: string; to: string; reason: string; at: string }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify';
+export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'dissent' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify';
 
 export interface RunSummary {
   role: RoleName;
@@ -118,7 +118,7 @@ export interface LoopState {
   /** Councils held so far (see council.ts). */
   councils?: import('./council.ts').CouncilRecord[];
   /** The council meeting right now (removed when it ends), so the GUI can show it while it runs. */
-  councilNow?: { round: number; attempt: number; question: string; triggers: import('./council.ts').Trigger[]; members: string[]; chair: string; at: string };
+  councilNow?: { round: number; attempt: number; question: string; triggers: import('./council.ts').Trigger[]; members: string[]; dissent?: string; chair: string; firstLog?: number; at: string };
   /** Moves between playbooks so far. */
   switches?: PlaybookSwitch[];
   /** Set while the run is paused for the person to answer the lead's questions (see personQuestions in loop.ts). */

@@ -47,16 +47,16 @@ export function startable(c: Catalog, p: Project): Playbook[] {
 export function checkNextRun(raw: unknown, c: Catalog, p: Project): { next: NextRun | null; problems: string[] } {
   const o = raw as Record<string, unknown> | null;
   const problems: string[] = [];
-  if (typeof o !== 'object' || o === null) return { next: null, problems: ['the proposal is not an object'] };
+  if (typeof o !== 'object' || o === null) return { next: null, problems: ['提案の形が正しくありません'] };
   const pb = startable(c, p).find((b) => b.id === o.playbook);
-  if (!pb) problems.push(`the playbook "${String(o.playbook)}" cannot be started on this project (choose from: ${startable(c, p).map((b) => b.id).join(', ')})`);
-  if (typeof o.title !== 'string' || !o.title.trim() || o.title.length > 80) problems.push('the title must be text up to 80 characters');
-  if (typeof o.request !== 'string' || o.request.length > 20_000) problems.push('the request must be text up to 20000 characters');
-  else if (pb?.settings.needsRequest && !o.request.trim()) problems.push(`the playbook "${pb.id}" needs a written request`);
+  if (!pb) problems.push(`進め方「${String(o.playbook)}」は、このプロジェクトでは始められません（選べるもの: ${startable(c, p).map((b) => b.name).join('、')}）`);
+  if (typeof o.title !== 'string' || !o.title.trim() || o.title.length > 80) problems.push('題は1〜80文字で書いてください');
+  if (typeof o.request !== 'string' || o.request.length > 20_000) problems.push('依頼は2万文字までにしてください');
+  else if (pb?.settings.needsRequest && !o.request.trim()) problems.push(`「${pb.name}」には依頼の文が要ります`);
   const cap = Number(o.maxCostUsd);
-  if (!(cap > 0 && cap <= MAX_NEXT_CAP)) problems.push(`the cost cap must be more than 0 and at most ${MAX_NEXT_CAP} dollars`);
-  if (o.why !== undefined && typeof o.why !== 'string') problems.push('why must be text');
-  if (o.from !== undefined && (typeof o.from !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(o.from))) problems.push('from must be a run id');
+  if (!(cap > 0 && cap <= MAX_NEXT_CAP)) problems.push(`費用の上限は0より大きく${MAX_NEXT_CAP}ドルまでにしてください`);
+  if (o.why !== undefined && typeof o.why !== 'string') problems.push('理由は文で書いてください');
+  if (o.from !== undefined && (typeof o.from !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(o.from))) problems.push('もとにする実行の番号が正しくありません');
   if (problems.length) return { next: null, problems };
   return {
     next: {

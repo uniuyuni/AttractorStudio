@@ -29,14 +29,14 @@ export interface ImportSource { path: string; git: boolean; uncommitted: number;
 
 /** The folder must exist, be a real folder, and not be the home folder, a whole volume, or the studio's own projects. */
 export function checkSource(source: string, root: string, home = os.homedir()): string {
-  if (typeof source !== 'string' || !path.isAbsolute(source)) throw new Error('the folder must be an absolute path');
+  if (typeof source !== 'string' || !path.isAbsolute(source)) throw new Error('フォルダは絶対パスで書いてください');
   let real: string;
-  try { real = fs.realpathSync(source); } catch { throw new Error(`no such folder: ${source}`); }
-  if (!fs.statSync(real).isDirectory()) throw new Error(`not a folder: ${source}`);
+  try { real = fs.realpathSync(source); } catch { throw new Error(`そのフォルダはありません: ${source}`); }
+  if (!fs.statSync(real).isDirectory()) throw new Error(`フォルダではありません: ${source}`);
   const h = fs.realpathSync(home);
-  if (real === h || !path.relative(real, h).startsWith('..') || real.split(path.sep).filter(Boolean).length < 3) throw new Error(`too broad a folder to copy: ${real}`);
+  if (real === h || !path.relative(real, h).startsWith('..') || real.split(path.sep).filter(Boolean).length < 3) throw new Error(`範囲が広すぎるフォルダです: ${real}`);
   const r = fs.realpathSync(root);
-  if (real === r || !path.relative(r, real).startsWith('..') || !path.relative(real, r).startsWith('..')) throw new Error('that folder is part of the studio\'s own projects');
+  if (real === r || !path.relative(r, real).startsWith('..') || !path.relative(real, r).startsWith('..')) throw new Error('studio のプロジェクトの中のフォルダは取り込めません');
   return real;
 }
 
@@ -64,7 +64,7 @@ export async function describeSource(source: string, root: string): Promise<Impo
 }
 
 export async function importFolder(root: string, input: ImportInput, now = new Date().toISOString()): Promise<ImportResult> {
-  if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) throw new Error('name: lower-case letters, digits and hyphens, up to 40');
+  if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) throw new Error('名前は、英小文字・数字・ハイフンで40文字までにしてください');
   const options = checkOptions({ ...input.options, playbook: 'inspect' });
   const src = await describeSource(input.source, root);
   const title = input.title?.trim();
@@ -79,17 +79,17 @@ export async function importFolder(root: string, input: ImportInput, now = new D
   if (input.inPlace) {
     // No copy and no change now: runs commit in this folder, after the git check the person sees before each start.
     const runsRoot = runsRootFor(root, input.name);
-    if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
+    if (fs.existsSync(runsRoot)) throw new Error(`同じ名前のプロジェクトがもうあります: ${runsRoot}`);
     const { workdir } = chooseWorkdir(root, input.name, src.path);
     const project: Project = { schema: 1, name: input.name, ...named, inPlace: true, createdAt: now, workdir, runsRoot, options };
     write(project, 'inPlace');
     return { project, mode: 'inPlace', notes: ['写さずに、このフォルダで直接作業します。実行の前に git の状態を確かめます。'] };
   }
-  if (src.tooBig) throw new Error(`the folder is larger than ${MAX_IMPORT_BYTES / 1024 ** 3} GB without caches; copy a smaller part`);
+  if (src.tooBig) throw new Error(`キャッシュを除いても ${MAX_IMPORT_BYTES / 1024 ** 3} GB を超えています。小さい範囲を選んでください`);
   const runsRoot = runsRootFor(root, input.name);
-  if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
+  if (fs.existsSync(runsRoot)) throw new Error(`同じ名前のプロジェクトがもうあります: ${runsRoot}`);
   const { workdir } = chooseWorkdir(root, input.name, input.folder, { emptyOnly: true });
-  if (!path.relative(src.path, workdir).startsWith('..') || !path.relative(workdir, src.path).startsWith('..')) throw new Error('the copy cannot go inside the source folder (or hold it)');
+  if (!path.relative(src.path, workdir).startsWith('..') || !path.relative(workdir, src.path).startsWith('..')) throw new Error('写しは、元のフォルダの中や、元のフォルダを含む場所には置けません');
   if (fs.existsSync(workdir)) fs.rmdirSync(workdir); // empty (checked): git clone and cp want to create it
   const notes: string[] = [];
   try {
@@ -105,7 +105,7 @@ export async function importFolder(root: string, input: ImportInput, now = new D
     }
   } catch (e) {
     fs.rmSync(workdir, { recursive: true, force: true }); // a half copy is never left behind as if it were the project
-    throw new Error(`could not copy the folder: ${(e as Error).message.split('\n')[0]}`);
+    throw new Error(`フォルダを写せませんでした: ${(e as Error).message.split('\n')[0]}`);
   }
   ensureRepo(workdir);
   const project: Project = { schema: 1, name: input.name, ...named, createdAt: now, workdir, runsRoot, options };

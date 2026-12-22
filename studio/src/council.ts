@@ -1,6 +1,6 @@
 /**
  * The council: when the work is stuck on something hard, several models answer independently, read each other's answers
- * once, and a chair decides what the next round does. Everything here is pure (prompts and the rules for when to meet);
+ * once, a dissenter tries to break what they converged on, and a chair decides what the next round does. Everything here is pure (prompts and the rules for when to meet);
  * loop.ts runs it.
  *
  * When it meets (signals the facilitator can read from its own records, plus one the lead can raise):
@@ -19,13 +19,13 @@ import type { Attempt, LoopState } from './loopState.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 
 export const MAX_COUNCILS = 2;
-export const COUNCIL_BUDGET_USD = 3;
+export const COUNCIL_BUDGET_USD = 3.5;
 export const DEFAULT_MEMBERS = ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6'];
 export const DEFAULT_CHAIR = 'claude-opus-5-6';
 
 export type TriggerKind = 'flat' | 'persistent' | 'regression' | 'lead';
 export interface Trigger { kind: TriggerKind; detail: string }
-export interface CouncilRecord { round: number; attempt: number; triggers: Trigger[]; question: string; decisionFile: string; costUsd: number; members: string[]; chair: string }
+export interface CouncilRecord { round: number; attempt: number; triggers: Trigger[]; question: string; decisionFile: string; costUsd: number; members: string[]; /** Absent in councils held before there was one. */ dissent?: string; chair: string; /** How many council logs the run had before this one (an interrupted council leaves some). */ firstLog?: number }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -90,11 +90,18 @@ export function critiquePrompt(c: CouncilContext, own: string, others: string[])
   });
 }
 
-export function chairPrompt(c: CouncilContext, finals: string[]): string {
-  return renderTemplate(tpl('council-chair'), {
-    trigger: triggerText(c.triggers), question: c.question, spec: c.spec,
-    answers: finals.map((o, i) => `### Member ${String.fromCharCode(65 + i)}\n${clip(o)}`).join('\n\n'),
+const lettered = (answers: string[]) => answers.map((o, i) => `### Member ${String.fromCharCode(65 + i)}\n${clip(o)}`).join('\n\n');
+
+/** The dissenter reads the final answers (names hidden) and looks for what is wrong with them, not for a fourth plan. */
+export function dissentPrompt(c: CouncilContext, finals: string[]): string {
+  return renderTemplate(tpl('council-dissent'), {
+    trigger: triggerText(c.triggers), question: c.question, spec: c.spec, criteria: renderCriteria(c.criteria),
+    audit: c.audit ? '```json\n' + clip(JSON.stringify(c.audit, null, 2)) + '\n```' : '(no audit yet)', answers: lettered(finals),
   });
+}
+
+export function chairPrompt(c: CouncilContext, finals: string[], dissent: string): string {
+  return renderTemplate(tpl('council-chair'), { trigger: triggerText(c.triggers), question: c.question, spec: c.spec, answers: lettered(finals), dissent: clip(dissent) });
 }
 
 /** Appended to the round's task, so the lead, the coder and the fixer all work from the decision. */

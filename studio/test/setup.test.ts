@@ -137,7 +137,7 @@ test('a project carries its skills to the loop', () => {
   const a = loopArgs(p, 'p-1');
   assert.deepEqual(a.slice(a.indexOf('--skills-root'), a.indexOf('--skills-root') + 6), ['--skills-root', '/r', '--skill-build', 'a-b', '--skill-audit', 'c']);
   assert.equal(checkOptions({ skills: { build: [], audit: [] } }).skills, undefined);
-  assert.throws(() => checkOptions({ skills: { build: ['../x'], audit: [] } }), /skill names/);
+  assert.throws(() => checkOptions({ skills: { build: ['../x'], audit: [] } }), /スキルの選び方/);
 });
 
 test('the settings pages\' API: choose models, check a CLI, and a run refuses a skill that is not approved', async () => {

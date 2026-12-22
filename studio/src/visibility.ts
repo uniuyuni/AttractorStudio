@@ -13,7 +13,7 @@ import { PROMPTS_DIR } from './prompts.ts';
 
 export const VISIBILITY_FILE = 'visibility.json';
 
-export const STEPS = ['build', 'plan', 'code', 'fix', 'review', 'audit', 'council', 'chair'] as const;
+export const STEPS = ['build', 'plan', 'code', 'fix', 'review', 'audit', 'council', 'dissent', 'chair'] as const;
 export type Step = (typeof STEPS)[number];
 
 /** Every piece of information a step can be given, with what it is. */
@@ -44,6 +44,7 @@ export const MANDATORY: Record<Step, Item[]> = {
   review: ['spec'],
   audit: ['spec', 'criteria', 'prevVersion', 'prevFindings'],
   council: ['spec', 'criteria', 'prevAudit'],
+  dissent: ['spec', 'criteria'],
   chair: ['spec', 'criteria', 'prevAudit'],
 };
 
@@ -56,6 +57,7 @@ export const FORBIDDEN: Record<Step, Item[]> = {
   review: ['task', 'workOrder', 'coderReport', 'councilDecision', 'specReview', 'codeReview', 'prevAudit', 'builderReport', 'reports'],
   audit: ['task', 'workOrder', 'coderReport', 'review', 'codeReview', 'councilDecision', 'specReview', 'reports'],
   council: ['review'],
+  dissent: ['review', 'reports'],
   chair: ['review'],
 };
 
@@ -68,6 +70,7 @@ export const USABLE: Record<Step, Item[]> = {
   review: ['spec', 'prevVersion'],
   audit: ['spec', 'criteria', 'prevVersion', 'prevFindings', 'changedFiles', 'builderReport'],
   council: ['spec', 'criteria', 'prevAudit', 'reports'],
+  dissent: ['spec', 'criteria', 'prevAudit'],
   chair: ['spec', 'criteria', 'prevAudit', 'reports'],
 };
 
@@ -83,7 +86,8 @@ export function parseVisibility(raw: unknown): Visibility {
   for (const k of Object.keys(steps)) if (!(STEPS as readonly string[]).includes(k)) errs.push(`unknown step "${k}"`);
   const out = {} as Record<Step, Item[]>;
   for (const step of STEPS) {
-    const list = steps[step];
+    // A run that began before the council had a dissenter keeps its own copy of the table, without that row.
+    const list = step === 'dissent' ? steps[step] ?? USABLE.dissent : steps[step];
     if (!Array.isArray(list) || !list.every((x) => typeof x === 'string')) { errs.push(`steps.${step} must be a list of item names`); continue; }
     const items = list as string[];
     for (const it of items) {

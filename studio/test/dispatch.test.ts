@@ -187,7 +187,7 @@ test('GUI: the dispatcher is started once, its proposal is shown, and a run uses
     fs.writeFileSync(proposalFile(runsRoot), JSON.stringify(prop));
     // the request changed after the proposal: refused
     fs.writeFileSync(requestFile(runsRoot), 'Something else.\n');
-    assert.match((await call('POST', '/api/start', { project: 'hello', useTeam: true })).data.error, /request changed/);
+    assert.match((await call('POST', '/api/start', { project: 'hello', useTeam: true })).data.error, /依頼が変わりました/);
     fs.writeFileSync(requestFile(runsRoot), 'Print hello twice.\n');
     const st = await call('POST', '/api/start', { project: 'hello', useTeam: true, maxCostUsd: 3 });
     assert.equal(st.code, 200, JSON.stringify(st.data)); pids.push(st.data.pid);

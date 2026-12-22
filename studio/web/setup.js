@@ -32,18 +32,18 @@ function checkMark(c) {
 }
 
 function assignCard(d) {
-  if (!aiDraft) aiDraft = { preset: d.preset, billing: { ...d.billing }, models: { ...d.models }, council: d.council ? { members: [...d.council.members], chair: d.council.chair } : null, dirty: false };
+  if (!aiDraft) aiDraft = { preset: d.preset, billing: { ...d.billing }, models: { ...d.models }, council: d.council ? { ...d.council, members: [...d.council.members] } : null, dirty: false };
   const a = aiDraft;
   const touch = (f) => { f(); a.preset = null; a.dirty = true; render(); };
   const presets = d.presets.map((p) => {
     const r = h('input', { type: 'radio', name: 'preset', checked: a.preset === p.id });
     r.addEventListener('change', () => {
       const { council, ...models } = p.roles;
-      a.preset = p.id; a.models = { ...models }; a.council = { members: [...council.members], chair: council.chair }; a.dirty = true; render();
+      a.preset = p.id; a.models = { ...models }; a.council = { ...council, members: [...council.members] }; a.dirty = true; render();
     });
     return h('label', { class: 'option' }, r, h('span', {}, h('b', {}, p.label), h('div', { class: 'small muted plain' }, p.summary)));
   });
-  const used = [...ROLE_ROWS.map(([k]) => a.models[k]), ...(a.council ? [...a.council.members, a.council.chair] : [])].filter(Boolean);
+  const used = [...ROLE_ROWS.map(([k]) => a.models[k]), ...(a.council ? [...a.council.members, a.council.dissent, a.council.chair] : [])].filter(Boolean);
   const vendorOf = (id) => (d.catalog.models.find((m) => m.id === id) || {}).vendor || 'anthropic';
   const vendors = Object.keys(VENDOR_JA).filter((v) => used.some((m) => vendorOf(m) === v));
   const use = (id) => (d.catalog.models.find((m) => m.id === id) || {}).use || '';
@@ -69,6 +69,7 @@ function assignCard(d) {
     h('table', {}, h('tr', {}, h('th', {}, '役'), h('th', {}, 'モデル（100万トークンあたりの入力 / 出力）'), h('th', {}, '向いていること')),
       ROLE_ROWS.map(([k, ja]) => h('tr', {}, h('td', {}, ja), h('td', {}, modelSelect(d.catalog, a.models[k] || '', (m) => touch(() => { a.models[k] = m; }))), h('td', { class: 'small muted' }, use(a.models[k])))),
       a.council ? [...a.council.members.map((m, i) => h('tr', {}, h('td', {}, `評議会 ${i + 1}`), h('td', {}, modelSelect(d.catalog, m, (x) => touch(() => { a.council.members[i] = x; }))), h('td', { class: 'small muted' }, use(m)))),
+        h('tr', {}, h('td', {}, '評議会の反証役'), h('td', {}, modelSelect(d.catalog, a.council.dissent || a.council.chair, (x) => touch(() => { a.council.dissent = x; }))), h('td', { class: 'small muted' }, 'まとまりかけた案の弱点を突く')),
         h('tr', {}, h('td', {}, '評議会の議長'), h('td', {}, modelSelect(d.catalog, a.council.chair, (x) => touch(() => { a.council.chair = x; }))), h('td', { class: 'small muted' }, use(a.council.chair)))] : null),
     h('h3', {}, '支払い方'), h('table', {}, h('tr', {}, h('th', {}, '会社'), h('th', {}, '支払い方'), h('th', {}, '動かす道具'), h('th', {}, '動作確認')), billing),
     h('p', { class: 'small muted' }, 'サブスクでは、費用の欄は「API なら、いくらか」の目安です。Gemini をサブスクで使うと、途中の費用が分からないため、上限額では止まりません（時間と巡数の上限では止まります）。API 利用分なら上限額で止まります。'),
@@ -135,7 +136,7 @@ function guideCard(g, budget) {
     draft);
 }
 
-const SEAT_NAME = { ...Object.fromEntries(ROLE_ROWS), chair: '評議会の議長' };
+const SEAT_NAME = { ...Object.fromEntries(ROLE_ROWS), dissent: '評議会の反証役', chair: '評議会の議長' };
 const seatName = (k) => SEAT_NAME[k] || k.replace('council', '評議会 ');
 
 /** What the vendors have that the list does not, and the drafted next list with its differences. */
@@ -172,7 +173,7 @@ function newsCard(n, preset) {
     n.vendors.length ? h('details', { 'data-key': 'models-vendors' }, h('summary', { class: 'small' }, '各社の一覧の取り方'), h('ul', { class: 'small' }, n.vendors.map((v) => h('li', { class: v.ok ? '' : 'warn' }, `${VENDOR_JA[v.vendor]}: ${v.ok ? `${v.ids.length}件。` : '取れませんでした。'}${v.note}`)))) : null);
 }
 
-async function aiView() {
+async function aiView(show) {
   const [d, g, n] = await Promise.all([api('GET', '/api/ai'), api('GET', '/api/guidance'), api('GET', '/api/models-news')]);
   show(h('h1', {}, 'AI とモデル'), newsCard(n, d.preset), assignCard(d),
     h('h2', {}, 'つなぐ AI'), h('p', { class: 'small muted' }, '動作確認では、役が作業フォルダの外を読み書きできないことを本物の CLI で確かめます。同じ確認は、毎回の実行の前にも自動で行います。'),
@@ -223,7 +224,7 @@ function foundTable(found, source) {
   }));
 }
 
-async function skillsView() {
+async function skillsView(show) {
   const d = await api('GET', '/api/skills');
   const bind = (el, k) => { el.value = skillForm[k]; el.addEventListener('input', () => { skillForm[k] = el.value; }); return el; };
   const url = bind(h('input', { type: 'text', placeholder: 'https://github.com/…/…（中のフォルダのアドレスでもかまいません）' }), 'url');

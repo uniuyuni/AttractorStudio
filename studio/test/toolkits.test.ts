@@ -122,7 +122,7 @@ test('preflight: a tool set must really build; open hosts add the hidden-secret 
 
 test('project options: only known tool sets', () => {
   assert.deepEqual(checkOptions({ toolkits: ['swift'] }).toolkits, ['swift']);
-  assert.throws(() => checkOptions({ toolkits: ['everything'] }), /tool sets/);
+  assert.throws(() => checkOptions({ toolkits: ['everything'] }), /道具の組/);
   assert.deepEqual(checkOptions({}).toolkits, []);
   assert.ok(Object.keys(TOOLKITS).length >= 2);
 });
@@ -148,14 +148,14 @@ test('preflight: a model that will not try the unsandboxed retry is settled from
 test('inspection project: adopts an existing folder without touching it; starts as an inspection with the key outside the folder', async () => {
   const { adoptInspection, listProjects, loopArgs } = await import('../src/projects.ts');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-adopt-')));
-  assert.throws(() => adoptInspection(root, { name: 'qa', request: 'look' }), /no work folder/);
+  assert.throws(() => adoptInspection(root, { name: 'qa', request: 'look' }), /作業フォルダがありません/);
   fs.mkdirSync(path.join(root, 'qa'));
   fs.writeFileSync(path.join(root, 'qa', 'main.swift'), 'x');
-  assert.throws(() => adoptInspection(root, { name: 'qa', request: ' ' }), /request/);
+  assert.throws(() => adoptInspection(root, { name: 'qa', request: ' ' }), /依頼/);
   assert.throws(() => adoptInspection(root, { name: 'qa', request: 'look', expect: { schema: 1, items: [] } }), /answer key/);
   const p = adoptInspection(root, { name: 'qa', request: 'look at loading', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['loading'] }] }, options: { toolkits: ['swift'], maxCostUsd: 8 } });
   assert.deepEqual(fs.readdirSync(path.join(root, 'qa')), ['main.swift']);
-  assert.throws(() => adoptInspection(root, { name: 'qa', request: 'again' }), /already a project/);
+  assert.throws(() => adoptInspection(root, { name: 'qa', request: 'again' }), /もうプロジェクト/);
   adoptInspection(root, { name: 'qa', request: 'look wider', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['読み込み'] }] }, update: true });
   assert.equal(fs.readFileSync(path.join(p.runsRoot, 'project', 'request.md'), 'utf8'), 'look wider\n');
   assert.match(fs.readFileSync(path.join(p.runsRoot, 'project', 'expect.json'), 'utf8'), /読み込み/);

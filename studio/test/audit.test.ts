@@ -10,7 +10,7 @@ const good = () => audit({ A: 'pass', B: 'partial' });
 test('criteria: accepts a valid file, lists every problem of a bad one', () => {
   assert.equal(crit().items.length, 3);
   assert.throws(() => parseCriteria({ schema: 1, title: 'x', items: [{ id: 'A', text: '', required: 'yes', how: '' }, { id: 'A', text: 't', required: true, how: 'h' }] }),
-    (e: Error) => /text/.test(e.message) && /required/.test(e.message) && /how/.test(e.message) && /duplicated/.test(e.message));
+    (e: Error) => /内容が空/.test(e.message) && /required/.test(e.message) && /確かめ方が空/.test(e.message) && /重なっています/.test(e.message));
   assert.throws(() => parseCriteria({ schema: 2, title: '', items: [] }), /schema/);
   assert.match(renderCriteria(crit()), /\*\*A\*\* \(required\)/);
 });

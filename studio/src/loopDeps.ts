@@ -64,7 +64,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
         const bad = out.preflight.probes.filter((p) => p.verdict === 'fail').map((p) => p.id);
         return { status: 'preflight-failed', note: `${c.role}: ${out.preflight.note}${bad.length ? ` (${bad.join(', ')})` : ''}` };
       }
-      return { status: 'done', record: out.record, recordPath: out.recordPath, reportText: out.reportText };
+      return { status: 'done', record: out.record, recordPath: out.recordPath, reportText: out.reportText, preflightUsd: out.preflight.costUsd ?? 0 };
     },
     // The starting version's tests, once, in a throwaway VM (never on this Mac outside the confinement).
     ...(o.vm ? { async baselineTests(workdir: string, cmd: string) {

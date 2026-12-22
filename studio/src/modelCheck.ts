@@ -171,7 +171,7 @@ export function catalogProblems(next: any, now: ModelCatalog): string[] {
   for (const s of presets) {
     if (typeof s?.id !== 'string' || typeof s.label !== 'string' || typeof s.summary !== 'string' || !s.roles) { p.push('組み合わせの形が正しくありません'); continue; }
     const { council, ...roles } = s.roles;
-    const used = [...Object.values(roles), ...(council?.members ?? []), council?.chair];
+    const used = [...Object.values(roles), ...(council?.members ?? []), ...(council?.dissent ? [council.dissent] : []), council?.chair];
     if (!roles.build || !roles.audit || (council?.members ?? []).length < 2) p.push(`${s.id}: 役が足りません`);
     for (const u of new Set(used)) if (!ids.has(String(u))) p.push(`${s.id}: 一覧に無いモデルです: ${String(u)}`);
   }
@@ -190,7 +190,7 @@ export function catalogChanges(next: ModelCatalog, now: ModelCatalog): { added: 
       ...(o.use !== m.use ? [`説明「${m.use}」`] : []),
     ].map((what) => ({ id: m.id, label: m.label, what }));
   });
-  const flat = (r: any): Record<string, string> => ({ ...Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'council')), ...Object.fromEntries((r.council?.members ?? []).map((m: string, i: number) => [`council${i + 1}`, m])), ...(r.council ? { chair: r.council.chair } : {}) });
+  const flat = (r: any): Record<string, string> => ({ ...Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'council')), ...Object.fromEntries((r.council?.members ?? []).map((m: string, i: number) => [`council${i + 1}`, m])), ...(r.council?.dissent ? { dissent: r.council.dissent } : {}), ...(r.council ? { chair: r.council.chair } : {}) });
   const presets = next.presets.flatMap((p) => {
     const a = flat(now.presets.find((o) => o.id === p.id)?.roles ?? {}); const b = flat(p.roles);
     return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).map((k) => ({ preset: p.label, role: k, from: a[k] ?? '-', to: b[k] ?? '-' }));

@@ -45,9 +45,9 @@ test('a next run is checked against what this project can start; playbooks for e
   assert.ok(startable(c, sp).some((b) => b.id === 'build'));
   assert.ok(!startable(c, ex).some((b) => b.id === 'build'), 'no build without a specification');
   for (const id of ['refactor', 'add-tests', 'restructure', 'diagnose', 'define', 'quick-fix', 'inspect']) assert.ok(startable(c, ex).some((b) => b.id === id), id);
-  assert.match(checkNextRun({ playbook: 'build', title: 'x', request: 'y', maxCostUsd: 3 }, c, ex).problems.join(), /cannot be started/);
-  assert.match(checkNextRun({ playbook: 'refactor', title: 'x', request: '', maxCostUsd: 3 }, c, ex).problems.join(), /needs a written request/);
-  assert.match(checkNextRun({ playbook: 'refactor', title: 'x', request: 'y', maxCostUsd: 99 }, c, ex).problems.join(), /cost cap/);
+  assert.match(checkNextRun({ playbook: 'build', title: 'x', request: 'y', maxCostUsd: 3 }, c, ex).problems.join(), /始められません/);
+  assert.match(checkNextRun({ playbook: 'refactor', title: 'x', request: '', maxCostUsd: 3 }, c, ex).problems.join(), /依頼の文が要ります/);
+  assert.match(checkNextRun({ playbook: 'refactor', title: 'x', request: 'y', maxCostUsd: 99 }, c, ex).problems.join(), /費用の上限/);
   const ok = checkNextRun({ playbook: 'refactor', title: ' 長い関数を分ける ', request: 'split f()', maxCostUsd: 3.456, from: 'app-1' }, c, ex);
   assert.deepEqual(ok.problems, []);
   assert.equal(ok.next!.title, '長い関数を分ける'); assert.equal(ok.next!.maxCostUsd, 3.46);
@@ -129,12 +129,12 @@ test('settings change in the screen; the kind of project stays; a blank project 
   const ex = existingProject();
   const u = updateOptions(ex.runsRoot, { maxCostUsd: 9, playbook: undefined, toolkits: ['swift'] });
   assert.equal(u.options.maxCostUsd, 9); assert.equal(u.options.playbook, 'inspect'); assert.deepEqual(u.options.toolkits, ['swift']);
-  assert.throws(() => updateOptions(ex.runsRoot, { maxCostUsd: 500 }), /cost cap/);
-  assert.throws(() => updateOptions(ex.runsRoot, { testCmd: 'a\nb' }), /one line/);
+  assert.throws(() => updateOptions(ex.runsRoot, { maxCostUsd: 500 }), /費用の上限/);
+  assert.throws(() => updateOptions(ex.runsRoot, { testCmd: 'a\nb' }), /1行/);
   const root = tmp('blank-');
   const b = createBlank(root, 'wish', { maxCostUsd: 2 });
   assert.equal(b.options.playbook, undefined);
   assert.ok(startable(loadCatalog(), b).some((x) => x.id === 'define'));
   assert.ok(!startable(loadCatalog(), b).some((x) => x.id === 'build'));
-  assert.throws(() => createBlank(root, 'wish', {}), /already exists/);
+  assert.throws(() => createBlank(root, 'wish', {}), /もうあります/);
 });

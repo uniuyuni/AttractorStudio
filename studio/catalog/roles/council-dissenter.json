@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "council-dissenter",
+  "name": "評議会の反証役",
+  "status": "active",
+  "purpose": "委員の最終回答がまとまった先を疑い、根拠のある反論だけを議長に渡す。自分の案は出さない。",
+  "sees": "dissent",
+  "prompts": [
+    "council-dissent.md"
+  ],
+  "output": "反論（確かめた事実つき）と、崩せなかった点",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "反論を書き終える",
+  "model": "dissent",
+  "runsAs": [
+    "dissent"
+  ]
+}

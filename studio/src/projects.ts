@@ -9,6 +9,7 @@ import { checkAnswerKey, type AnswerKey } from './inspect.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { webCapable } from './models.ts';
 import { rolesArgs } from './roles.ts';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
@@ -86,27 +87,27 @@ export function chooseWorkdir(root: string, name: string, folder?: string, opts:
   const realRoot = fs.realpathSync(root);
   if (!folder) {
     const w = path.join(realRoot, name);
-    if (fs.existsSync(w)) throw new Error(`already exists: ${w}`);
+    if (fs.existsSync(w)) throw new Error(`もうあります: ${w}`);
     return { workdir: w, existing: false };
   }
-  if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('the work folder must be an absolute path');
+  if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('作業フォルダは絶対パスで書いてください');
   const norm = path.resolve(folder);
   let parent: string;
-  try { parent = fs.realpathSync(path.dirname(norm)); } catch { throw new Error(`the folder that should hold it does not exist: ${path.dirname(norm)}`); }
+  try { parent = fs.realpathSync(path.dirname(norm)); } catch { throw new Error(`その場所がありません: ${path.dirname(norm)}`); }
   const w = path.join(parent, path.basename(norm));
   const parts = w.split(path.sep).filter(Boolean);
   const h = fs.realpathSync(home);
   const inHome = !path.relative(h, w).startsWith('..');
-  if (parts.length < 3 || w === h || !path.relative(w, h).startsWith('..') || (!inHome && SYSTEM_TOPS.includes(parts[0]!))) throw new Error(`not a place for a work folder: ${w}`);
-  if (inHome && HOME_KEEP.includes(path.relative(h, w).split(path.sep)[0]!)) throw new Error(`not a place for a work folder: ${w}`);
-  if (/-studio-(runs|snapshots)$/.test(w) || w.split(path.sep).some((s) => /-studio-(runs|snapshots)$/.test(s))) throw new Error('that is inside the studio\'s records');
+  if (parts.length < 3 || w === h || !path.relative(w, h).startsWith('..') || (!inHome && SYSTEM_TOPS.includes(parts[0]!))) throw new Error(`ここは作業フォルダにできません: ${w}`);
+  if (inHome && HOME_KEEP.includes(path.relative(h, w).split(path.sep)[0]!)) throw new Error(`ここは作業フォルダにできません: ${w}`);
+  if (/-studio-(runs|snapshots)$/.test(w) || w.split(path.sep).some((s) => /-studio-(runs|snapshots)$/.test(s))) throw new Error('studio の記録の中は、作業フォルダにできません');
   if (!fs.existsSync(w)) return { workdir: w, existing: false };
-  if (!fs.statSync(w).isDirectory()) throw new Error(`not a folder: ${w}`);
+  if (!fs.statSync(w).isDirectory()) throw new Error(`フォルダではありません: ${w}`);
   const real = fs.realpathSync(w);
   const other = listProjects(realRoot).find((p) => p.managed && fs.existsSync(p.workdir) && fs.realpathSync(p.workdir) === real);
-  if (other) throw new Error(`another project (${other.name}) already works in ${w}`);
+  if (other) throw new Error(`別のプロジェクト（${other.name}）が使っているフォルダです: ${w}`);
   const files = fs.readdirSync(w).filter((f) => f !== '.DS_Store');
-  if (files.length && opts.emptyOnly) throw new Error(`the folder is not empty: ${w}`);
+  if (files.length && opts.emptyOnly) throw new Error(`フォルダが空ではありません: ${w}`);
   return { workdir: real, existing: files.length > 0 };
 }
 
@@ -116,8 +117,8 @@ export const runsRootFor = (root: string, name: string) => path.join(fs.realpath
 /** The person renames a project: only the name shown changes (folders and run ids keep the fixed key). */
 export function setTitle(runsRoot: string, title: string): Project {
   const p = readProject(runsRoot);
-  if (!p) throw new Error('this folder was not created here');
-  if (typeof title !== 'string' || !title.trim() || title.trim().length > 60 || /[\n\r]/.test(title)) throw new Error('the name must be one line up to 60 characters');
+  if (!p) throw new Error('このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > 60 || /[\n\r]/.test(title)) throw new Error('表示名は1行で60文字までにしてください');
   const { title: _old, ...rest } = p;
   const next: Project = title.trim() === p.name ? rest : { ...rest, title: title.trim() };
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(next, null, 2) + '\n');
@@ -128,21 +129,21 @@ export function setTitle(runsRoot: string, title: string): Project {
 export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   const d = { ...defaultOptions(), ...o };
   const errs: string[] = [];
-  for (const k of ['buildModel', 'coderModel', 'auditModel'] as const) if (typeof d[k] !== 'string' || !MODEL_RE.test(d[k])) errs.push(`${k} is not a model name`);
+  for (const k of ['buildModel', 'coderModel', 'auditModel'] as const) if (typeof d[k] !== 'string' || !MODEL_RE.test(d[k])) errs.push(`モデルの名前が正しくありません: ${String(d[k])}`);
   for (const k of ['singleBuilder', 'specReview', 'codeReview', 'council'] as const) d[k] = d[k] === true;
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
-  if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('the cost cap must be between 0 and 100 dollars');
-  if (!(Number.isInteger(d.maxRounds) && d.maxRounds >= 1 && d.maxRounds <= 10)) errs.push('rounds must be a whole number from 1 to 10');
-  if (!Array.isArray(d.allowRead) || !d.allowRead.every((p) => typeof p === 'string' && path.isAbsolute(p))) errs.push('read-only folders must be absolute paths');
-  if (!Array.isArray(d.requireCmds) || !d.requireCmds.every((c) => typeof c === 'string' && CMD_RE.test(c))) errs.push('required commands must be bare command names');
-  if (!Array.isArray(d.toolkits) || !d.toolkits.every((t) => typeof t === 'string' && t in TOOLKITS)) errs.push(`tool sets must be among: ${Object.keys(TOOLKITS).join(', ')}`);
-  if (d.playbook !== undefined && d.playbook !== 'inspect') errs.push('the playbook option may only be inspect');
-  if (typeof d.vm !== 'string' || !/^[A-Za-z0-9._-]{0,64}$/.test(d.vm)) errs.push('the VM name may use letters, digits, dot, dash and underscore');
-  if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('the VM note must be text up to 1000 characters');
-  if (d.testCmd !== undefined && (typeof d.testCmd !== 'string' || d.testCmd.length > 300 || /[\n\r]/.test(d.testCmd))) errs.push('the test command must be one line up to 300 characters');
+  if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('費用の上限は0より大きく100ドルまでにしてください');
+  if (!(Number.isInteger(d.maxRounds) && d.maxRounds >= 1 && d.maxRounds <= 10)) errs.push('巡数の上限は1〜10にしてください');
+  if (!Array.isArray(d.allowRead) || !d.allowRead.every((p) => typeof p === 'string' && path.isAbsolute(p))) errs.push('読み取り専用のフォルダは絶対パスで書いてください');
+  if (!Array.isArray(d.requireCmds) || !d.requireCmds.every((c) => typeof c === 'string' && CMD_RE.test(c))) errs.push('確かめるコマンドは、名前だけを書いてください');
+  if (!Array.isArray(d.toolkits) || !d.toolkits.every((t) => typeof t === 'string' && t in TOOLKITS)) errs.push(`道具の組は次から選んでください: ${Object.keys(TOOLKITS).join(', ')}`);
+  if (d.playbook !== undefined && d.playbook !== 'inspect') errs.push('プロジェクトの種類が正しくありません');
+  if (typeof d.vm !== 'string' || !/^[A-Za-z0-9._-]{0,64}$/.test(d.vm)) errs.push('VM の名前には、英数字と . - _ だけが使えます');
+  if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('VM の説明は1000文字までにしてください');
+  if (d.testCmd !== undefined && (typeof d.testCmd !== 'string' || d.testCmd.length > 300 || /[\n\r]/.test(d.testCmd))) errs.push('テストのコマンドは1行で300文字までにしてください');
   if (d.testCmd === '') delete d.testCmd;
   const skillList = (l: unknown) => Array.isArray(l) && l.length <= 10 && l.every((n) => typeof n === 'string' && SKILL_NAME.test(n));
-  if (d.skills !== undefined && !(skillList(d.skills?.build) && skillList(d.skills?.audit))) errs.push('skills must be lists of at most 10 skill names');
+  if (d.skills !== undefined && !(skillList(d.skills?.build) && skillList(d.skills?.audit))) errs.push('スキルの選び方が正しくありません（役ごとに10個まで）');
   else if (d.skills) { if (d.skills.build.length + d.skills.audit.length) d.skills = { build: [...d.skills.build], audit: [...d.skills.audit] }; else delete d.skills; }
   if (errs.length) throw new Error(errs.join('; '));
   return d;
@@ -151,15 +152,15 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
 /** Creates the work folder (empty) and the records folder with the inputs. Refuses to touch anything that exists. */
 export function createProject(root: string, input: NewProject, now = new Date().toISOString()): Project {
   const errs: string[] = [];
-  if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) errs.push('name: lower-case letters, digits and hyphens, up to 40');
-  if (typeof input.spec !== 'string' || !input.spec.trim()) errs.push('the specification is empty');
+  if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) errs.push('名前は、英小文字・数字・ハイフンで40文字までにしてください');
+  if (typeof input.spec !== 'string' || !input.spec.trim()) errs.push('仕様が空です');
   let criteria: Criteria | null = null;
   try { criteria = parseCriteria(input.criteria); } catch (e) { errs.push((e as Error).message); }
   let options: ProjectOptions | null = null;
   try { options = checkOptions(input.options ?? {}); } catch (e) { errs.push((e as Error).message); }
   if (errs.length) throw new Error(errs.join('; '));
   const runsRoot = runsRootFor(root, input.name);
-  if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
+  if (fs.existsSync(runsRoot)) throw new Error(`同じ名前のプロジェクトがもうあります: ${runsRoot}`);
   const { workdir, existing } = chooseWorkdir(root, input.name, input.folder);
   fs.mkdirSync(workdir, { recursive: true });
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
@@ -179,19 +180,19 @@ export interface AdoptInspection { name: string; request: string; expect?: unkno
  */
 export function adoptInspection(root: string, input: AdoptInspection, now = new Date().toISOString()): Project {
   const errs: string[] = [];
-  if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) errs.push('name: lower-case letters, digits and hyphens, up to 40');
-  if (typeof input.request !== 'string' || !input.request.trim()) errs.push('the request (what to inspect) is empty');
+  if (typeof input.name !== 'string' || !NAME_RE.test(input.name)) errs.push('名前は、英小文字・数字・ハイフンで40文字までにしてください');
+  if (typeof input.request !== 'string' || !input.request.trim()) errs.push('点検する内容（依頼）が空です');
   let key: AnswerKey | null = null;
   if (input.expect !== undefined) try { key = checkAnswerKey(input.expect); } catch (e) { errs.push((e as Error).message); }
   let options: ProjectOptions | null = null;
   try { options = checkOptions({ ...input.options, playbook: 'inspect' }); } catch (e) { errs.push((e as Error).message); }
   if (errs.length) throw new Error(errs.join('; '));
   const workdir = path.join(fs.realpathSync(root), input.name);
-  if (!fs.existsSync(workdir) || !fs.statSync(workdir).isDirectory()) throw new Error(`no work folder to inspect: ${workdir}`);
+  if (!fs.existsSync(workdir) || !fs.statSync(workdir).isDirectory()) throw new Error(`点検する作業フォルダがありません: ${workdir}`);
   const runsRoot = defaultRunsRoot(workdir);
   const old = readProject(runsRoot);
-  if (old && !input.update) throw new Error(`already a project: ${runsRoot}`);
-  if (old && old.options.playbook !== 'inspect') throw new Error(`not an inspection project: ${runsRoot}`);
+  if (old && !input.update) throw new Error(`もうプロジェクトになっています: ${runsRoot}`);
+  if (old && old.options.playbook !== 'inspect') throw new Error(`点検のプロジェクトではありません: ${runsRoot}`);
   // Refreshing changes only what the next run is asked, scored and set up with; runs already made keep their own copies.
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
   fs.writeFileSync(path.join(inputsDir(runsRoot), 'request.md'), input.request.trim() + '\n');
@@ -234,6 +235,39 @@ export interface RunBrief {
   lastActivity: number;
   /** The role whose log has no record yet: what is running (or was cut off). */
   activeRole: string | null;
+  active: ActiveRole | null;
+}
+
+/** The role at work now: which model it runs on, since when, and when its log last grew. */
+export interface ActiveRole { role: string; model: string | null; startedAt: number; lastAt: number }
+
+/** The model a role of this run is set to use (the one it really used is in its log and record). */
+export function configuredModel(s: LoopState | null, role: string): string | null {
+  const c = s?.config;
+  if (!c) return null;
+  if (role === 'code' || role === 'fix') return (c.coder ?? c.build)?.model ?? null;
+  if (role === 'lens-code-review') return (c.review ?? c.audit)?.model ?? null;
+  if (role === 'audit' || role === 'verify' || role === 'learn' || role === 'lens-spec-review') return c.audit?.model ?? null;
+  if (role === 'council' || role === 'dissent' || role === 'chair') return (role === 'chair' ? s.councilNow?.chair : role === 'dissent' ? s.councilNow?.dissent : null) ?? null;
+  if (role === 'research') return c.build ? webCapable(c.build).model : null;
+  return c.build?.model ?? null;
+}
+
+/** The models of the roles a round is made of, to show what comes next before it starts. */
+export const roleModels = (s: LoopState | null): Record<string, string | null> =>
+  Object.fromEntries(['build', 'plan', 'code', 'lens-code-review', 'fix', 'audit', 'inspect', 'verify'].map((r) => [r, configuredModel(s, r)]));
+
+/** The model named at the start of a role's log: the studio's own header, or the first line of Claude Code. */
+function modelInLog(file: string): string | null {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(64_000);
+    for (const line of buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)).split('\n')) {
+      if (!line.includes('"model"')) continue;
+      try { const e = JSON.parse(line); if ((e.type === 'studio.header' || e.subtype === 'init') && typeof e.model === 'string') return e.model; } catch { /* half written */ }
+    }
+  } finally { fs.closeSync(fd); }
+  return null;
 }
 
 function newestMtime(dir: string, depth = 2): number {
@@ -247,12 +281,17 @@ function newestMtime(dir: string, depth = 2): number {
   return m;
 }
 
-export function activeRole(runRoot: string): string | null {
+/** Only the newest log counts: one left open by an earlier crash is not what runs after a resume. */
+export function activeRole(runRoot: string, s: LoopState | null = null): ActiveRole | null {
   const rounds = path.join(runRoot, 'rounds');
   if (!fs.existsSync(rounds)) return null;
   const names = fs.readdirSync(rounds);
-  const open = names.filter((n) => n.endsWith('.jsonl') && !names.includes(n.replace(/\.jsonl$/, '.record.json'))).sort();
-  return open.length ? open[open.length - 1]!.replace(/\.jsonl$/, '').replace(/^\d+-/, '') : null;
+  const last = names.filter((n) => n.endsWith('.jsonl')).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).pop();
+  if (!last || names.includes(last.replace(/\.jsonl$/, '.record.json'))) return null;
+  const file = path.join(rounds, last);
+  const st = fs.statSync(file);
+  const role = last.replace(/\.jsonl$/, '').replace(/^\d+-/, '');
+  return { role, model: modelInLog(file) ?? configuredModel(s, role), startedAt: st.birthtimeMs || st.ctimeMs, lastAt: st.mtimeMs };
 }
 
 export function readState(runRoot: string): LoopState | null {
@@ -267,10 +306,11 @@ export function runBrief(runRoot: string): RunBrief {
   let criteria: number | null = null;
   try { criteria = (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'criteria.json'), 'utf8')) as Criteria).items.length; } catch { /* not started */ }
   const status = s?.final ? (s.final.kind === 'done' ? 'done' : `aborted:${s.final.reason}`) : running ? 'running' : s?.waiting ? 'waiting' : s ? 'stopped' : 'new';
+  const active = s?.final ? null : activeRole(runRoot, s);
   return {
     id: path.basename(runRoot), status, costUsd: s?.costUsd ?? 0, maxCostUsd: s?.config.limits.maxCostUsd ?? null,
     rounds: s ? new Set(s.attempts.map((a) => a.round)).size : 0, passHistory: s?.passHistory ?? [], criteria,
-    lastActivity: newestMtime(runRoot), activeRole: s?.final ? null : activeRole(runRoot),
+    lastActivity: newestMtime(runRoot), activeRole: active?.role ?? null, active,
   };
 }
 
@@ -334,6 +374,8 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
     '--request', plan.request, '--spec', plan.spec, '--criteria', plan.criteria, '--max-cost', String(maxCostUsd), '--compare-base',
     '--code-review']; // a fix to existing code always gets an independent review (what the change makes grow, among others)
+  const rules = path.join(inputsDir(p.runsRoot), 'rules.md');
+  if (fs.existsSync(rules)) a.push('--rules', rules);
   if (o.coderModel) a.push('--coder-model', o.coderModel);
   if (o.auditModel) a.push('--audit-model', o.auditModel);
   for (const d of o.allowRead) a.push('--allow-read', d);
@@ -380,7 +422,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
  */
 export function updateOptions(runsRoot: string, change: Partial<ProjectOptions>): Project {
   const p = readProject(runsRoot);
-  if (!p) throw new Error('this folder was not created here');
+  if (!p) throw new Error('このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
   const { playbook: _ignored, ...rest } = change ?? {};
   const next: Project = { ...p, options: checkOptions({ ...p.options, ...rest, ...(p.options.playbook ? { playbook: p.options.playbook } : {}) }) };
   if (!next.options.playbook) delete next.options.playbook;
@@ -390,11 +432,11 @@ export function updateOptions(runsRoot: string, change: Partial<ProjectOptions>)
 
 /** A project that starts from a wish only: an empty work folder, no specification yet (the interviewer drafts one). */
 export function createBlank(root: string, name: string, options: Partial<ProjectOptions>, folder?: string, title?: string, now = new Date().toISOString()): Project {
-  if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('name: lower-case letters, digits and hyphens, up to 40');
+  if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('名前は、英小文字・数字・ハイフンで40文字までにしてください');
   const opts = checkOptions(options ?? {});
   delete opts.playbook;
   const runsRoot = runsRootFor(root, name);
-  if (fs.existsSync(runsRoot)) throw new Error(`already exists: ${runsRoot}`);
+  if (fs.existsSync(runsRoot)) throw new Error(`同じ名前のプロジェクトがもうあります: ${runsRoot}`);
   const { workdir, existing } = chooseWorkdir(root, name, folder);
   fs.mkdirSync(workdir, { recursive: true });
   fs.mkdirSync(inputsDir(runsRoot), { recursive: true });
@@ -411,11 +453,11 @@ export function resumeArgs(workdir: string, runsRoot: string, runId: string): st
 /** Files of a run the GUI may show: text only, inside the run folder, no hidden or log files. */
 export function readRunFile(runRoot: string, rel: string): string {
   const norm = path.normalize(rel);
-  if (path.isAbsolute(norm) || norm.startsWith('..') || norm.split(path.sep).some((s) => s.startsWith('.')) || !/\.(md|json|txt)$/.test(norm)) throw new Error('not a viewable file');
+  if (path.isAbsolute(norm) || norm.startsWith('..') || norm.split(path.sep).some((s) => s.startsWith('.')) || !/\.(md|json|txt)$/.test(norm)) throw new Error('ここでは開けないファイルです');
   const real = fs.realpathSync(path.join(runRoot, norm));
-  if (path.relative(fs.realpathSync(runRoot), real).startsWith('..')) throw new Error('not a viewable file');
+  if (path.relative(fs.realpathSync(runRoot), real).startsWith('..')) throw new Error('ここでは開けないファイルです');
   const st = fs.statSync(real);
-  if (!st.isFile() || st.size > 2_000_000) throw new Error('not a viewable file');
+  if (!st.isFile() || st.size > 2_000_000) throw new Error('ここでは開けないファイルです');
   return fs.readFileSync(real, 'utf8');
 }
 

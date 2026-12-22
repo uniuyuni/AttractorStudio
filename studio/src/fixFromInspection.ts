@@ -12,6 +12,7 @@ import path from 'node:path';
 import type { Criteria } from './criteria.ts';
 import { chosenFindings, fixRequest, type Finding, type Verdict } from './inspect.ts';
 import type { LoopState } from './loopState.ts';
+import { isInspection } from './nextRun.ts';
 
 export const FIX_SUFFIX = '-fix';
 export const fixDir = (runRoot: string) => path.join(runRoot, 'loop', 'fix');
@@ -61,16 +62,16 @@ export interface FixPlan { runId: string; request: string; spec: string; criteri
  */
 export function prepareFix(runRoot: string): FixPlan {
   const state = JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'state.json'), 'utf8')) as LoopState;
-  if (state.config.playbook !== 'inspect') throw new Error('this run is not an inspection');
-  if (state.final?.kind !== 'done') throw new Error('the inspection has not finished; choose the findings to fix first');
+  if (!isInspection(state.config.playbook)) throw new Error('この実行は点検ではありません');
+  if (state.final?.kind !== 'done') throw new Error('点検がまだ終わっていません。先に、直す指摘を選んでください');
   const base = state.attempts[0]?.baseCommit;
-  if (!base) throw new Error('the inspection does not record which version it looked at');
+  if (!base) throw new Error('どの版を点検したかの記録がありません');
   const ins = JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'inspection.json'), 'utf8')) as { findings: Finding[]; verdicts: Verdict[] };
   const ansFile = path.join(runRoot, 'loop', 'answers', 'r1-a1-fix.md');
   const answers = fs.existsSync(ansFile) ? fs.readFileSync(ansFile, 'utf8') : '';
   const findings = ins.findings.map((f) => ({ ...f, plain: f.plain ?? '' }));
   const chosen = chosenFindings(findings, answers);
-  if (!chosen.length) throw new Error('no finding was chosen to fix');
+  if (!chosen.length) throw new Error('直す指摘が選ばれていません');
   const request = fixRequest(findings, ins.verdicts, answers);
   const dir = fixDir(runRoot);
   fs.mkdirSync(dir, { recursive: true });

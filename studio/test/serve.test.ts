@@ -48,7 +48,7 @@ test('the GUI answers only its own host, needs the token for changes, and never 
     // bad input is explained, nothing is created
     const bad = await call('POST', '/api/projects', { name: 'Bad Name', spec: '', criteria: { schema: 1, title: 't', items: [] }, options: { maxCostUsd: 500 } });
     assert.equal(bad.code, 400);
-    assert.match(bad.data.error, /name/); assert.match(bad.data.error, /specification is empty/); assert.match(bad.data.error, /cost cap/);
+    assert.match(bad.data.error, /名前/); assert.match(bad.data.error, /仕様が空/); assert.match(bad.data.error, /費用の上限/);
     assert.deepEqual(fs.readdirSync(root), []);
 
     const made = await call('POST', '/api/projects', { name: 'hello', spec: 'Print hello.', criteria: CRIT, rules: 'Use Node.', options: { maxCostUsd: 4, requireCmds: ['node'], codeReview: true } });
@@ -165,7 +165,7 @@ test('the screen starts a next run, talks in the project chat, changes settings,
     adoptInspection(root, { name: 'app', request: 'look' });
     // a refactor on existing code: its own spec and criteria, the starting version for the auditor
     const bad = await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'build', title: 't', request: 'r', maxCostUsd: 2 } });
-    assert.equal(bad.code, 400); assert.match(bad.data.error, /cannot be started/);
+    assert.equal(bad.code, 400); assert.match(bad.data.error, /始められません/);
     const r = await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'refactor', title: '分ける', request: 'split', maxCostUsd: 2 } });
     assert.equal(r.code, 200, JSON.stringify(r.data));
     assert.equal(r.data.id, 'app-1');

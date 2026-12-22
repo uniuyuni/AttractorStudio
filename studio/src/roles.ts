@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { cliFor, modelCatalog, modelInfo, VENDORS, vendorOf, type Billing, type CliId, type Preset } from './models.ts';
 import type { AuthMode } from './types.ts';
 
+export interface CouncilSeats { members: string[]; dissent?: string; chair: string }
+export const councilModels = (c: CouncilSeats | undefined): string[] => (c ? [...c.members, ...(c.dissent ? [c.dissent] : []), c.chair] : []);
 export interface RoleDefault { model: string; auth: AuthMode }
 export interface Roles {
   schema: 1;
@@ -25,8 +27,8 @@ export interface Roles {
   dispatch?: RoleDefault;
   /** The project chat's concierge and the transcript summarizer: cheap, confined, reads digests only. */
   concierge?: RoleDefault;
-  /** Who sits on the council and who chairs it. */
-  council?: { members: string[]; chair: string };
+  /** Who sits on the council, who argues against it (absent = the chair's model) and who chairs it. */
+  council?: CouncilSeats;
   /** Names of skills (skills/<name>.md) given to each role. */
   skills: { build: string[]; audit: string[] };
   /** The preset the person picked, for the GUI. */
@@ -67,10 +69,10 @@ export function parseRoles(raw: unknown): Roles {
   };
   const skills = { build: names(o.skills?.build, 'build'), audit: names(o.skills?.audit, 'audit') };
   const c = o.council;
-  if (c !== undefined && (!Array.isArray(c.members) || c.members.length < 2 || !c.members.every((m: unknown) => typeof m === 'string' && m) || typeof c.chair !== 'string' || !c.chair)) errs.push('council needs at least two members and a chair');
+  if (c !== undefined && (!Array.isArray(c.members) || c.members.length < 2 || !c.members.every((m: unknown) => typeof m === 'string' && m) || typeof c.chair !== 'string' || !c.chair || (c.dissent !== undefined && (typeof c.dissent !== 'string' || !c.dissent)))) errs.push('council needs at least two members and a chair');
   if (errs.length) throw new Error('roles: ' + errs.join('; '));
   return {
-    schema: 1, billing, ...(roles as Pick<Roles, 'build' | 'audit'>), ...(c ? { council: { members: c.members, chair: c.chair } } : {}), preflight: { model: o.preflight.model }, skills,
+    schema: 1, billing, ...(roles as Pick<Roles, 'build' | 'audit'>), ...(c ? { council: { members: c.members, ...(c.dissent ? { dissent: c.dissent } : {}), chair: c.chair } } : {}), preflight: { model: o.preflight.model }, skills,
     ...(typeof o.preset === 'string' ? { preset: o.preset } : {}),
   };
 }
@@ -81,7 +83,7 @@ export function loadRoles(file?: string): Roles {
 
 /** Every CLI these roles start, each with its billing: what a project's check has to try. */
 export function clisOf(r: Roles): { cli: CliId; auth: AuthMode }[] {
-  const all = [r.build, r.coder, r.review, r.audit, ...[...(r.council?.members ?? []), r.council?.chair].map((m) => m && { model: m, auth: r.billing[vendorOf(m)] })];
+  const all = [r.build, r.coder, r.review, r.audit, ...councilModels(r.council).map((m) => ({ model: m, auth: r.billing[vendorOf(m)] }))];
   const found = new Map<string, { cli: CliId; auth: AuthMode }>();
   for (const x of all) if (x) { const cli = cliFor(x.model); found.set(`${cli}:${x.auth}`, { cli, auth: x.auth }); }
   return [...found.values()];
@@ -103,14 +105,14 @@ export function usePreset(root: string, id: string): void {
   saveRoles(root, { preset: id, billing: rolesFor(root).billing, models, council: council as RolesChoice['council'] });
 }
 
-export interface RolesChoice { preset?: string; billing: unknown; models: Record<string, unknown>; council?: { members: unknown; chair: unknown } }
+export interface RolesChoice { preset?: string; billing: unknown; models: Record<string, unknown>; council?: { members: unknown; dissent?: unknown; chair: unknown } }
 /** Saves the person's choice. Only models the studio knows the price of: a cap needs one. */
 export function saveRoles(root: string, choice: RolesChoice): Roles {
   const out: Record<string, unknown> = { schema: 1, ...(choice.preset ? { preset: choice.preset } : {}), billing: choice.billing, preflight: loadRoles().preflight };
   for (const k of ROLE_KEYS) if (typeof choice.models?.[k] === 'string' && choice.models[k]) out[k] = { model: choice.models[k] };
   if (choice.council) out.council = choice.council;
   const r = parseRoles(out);
-  const used = [...ROLE_KEYS.map((k) => r[k]?.model), ...(r.council ? [...r.council.members, r.council.chair] : [])].filter((m): m is string => !!m);
+  const used = [...ROLE_KEYS.map((k) => r[k]?.model), ...councilModels(r.council)].filter((m): m is string => !!m);
   const unknown = [...new Set(used.filter((m) => !modelInfo(m)))];
   if (unknown.length) throw new Error(`these models are not in the studio's list: ${unknown.join(', ')}`);
   fs.writeFileSync(rolesFile(root), JSON.stringify(out, null, 2) + '\n');

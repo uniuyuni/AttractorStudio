@@ -15,10 +15,10 @@ import type { RoleName } from './loopState.ts';
 export const CATALOG_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'catalog');
 const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'prompts');
 
-export const ROLE_MODELS = ['build', 'coder', 'audit', 'council', 'chair', 'dispatch', 'concierge'] as const;
+export const ROLE_MODELS = ['build', 'coder', 'audit', 'council', 'dissent', 'chair', 'dispatch', 'concierge'] as const;
 export type RoleModel = (typeof ROLE_MODELS)[number];
 export const FILE_ACCESS = ['workdir', 'copy', 'scratch'] as const;
-const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research', 'learn', 'inspect', 'verify'];
+const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'dissent', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research', 'learn', 'inspect', 'verify'];
 
 export interface CatalogRole {
   schema: 1;

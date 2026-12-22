@@ -55,6 +55,11 @@ export function appendChat(runsRoot: string, e: ChatEntry): void {
 }
 
 /** The chat with each run's start and end placed in time. */
+/** A playbook as the person knows it. */
+function playbookName(id: string | undefined): string {
+  return loadCatalog().playbooks.find((p) => p.id === (id ?? 'build'))?.name ?? id ?? '';
+}
+
 export function timeline(runsRoot: string): ChatEntry[] {
   const out = [...readChat(runsRoot)];
   const runs = path.join(runsRoot, 'runs');
@@ -64,7 +69,8 @@ export function timeline(runsRoot: string): ChatEntry[] {
     const g = fs.existsSync(guiFile(root)) ? (JSON.parse(fs.readFileSync(guiFile(root), 'utf8')) as GuiRun) : null;
     if (!s) { if (g) out.push({ at: g.startedAt, from: 'studio', text: `${id} を始めました`, run: { id, status: 'started' } }); continue; }
     const b = runBrief(root);
-    out.push({ at: g?.startedAt ?? s.createdAt, from: 'studio', text: `${id} を始めました（${s.config.playbook ?? 'build'}、上限 $${s.config.limits.maxCostUsd}）`, run: { id, status: 'started' } });
+    out.push({ at: g?.startedAt ?? s.createdAt, from: 'studio', text: `${id} を始めました（${playbookName(s.config.playbook)}、上限 $${s.config.limits.maxCostUsd}）`, run: { id, status: 'started' } });
+    if (s.waiting && !s.final) out.push({ at: new Date(b.lastActivity).toISOString(), from: 'studio', text: `${id}: 質問の答えを待っています`, run: { id, status: b.status } });
     if (s.final) {
       const ex = explainRun(s, b.status);
       out.push({ at: s.final.at, from: 'studio', text: `${id}: ${ex?.title ?? s.final.reason}（$${s.costUsd.toFixed(2)}）`, run: { id, status: b.status } });

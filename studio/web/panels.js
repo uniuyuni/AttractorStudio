@@ -10,12 +10,12 @@ const pbName = (id) => PB_JA[id] || id;
 const nextDrafts = {};
 
 /** A button that asks once more before it does anything that costs money or cannot be undone. */
-function twoPress(label, confirmLabel, run, cls = 'primary') {
-  const b = h('button', { class: cls }, label);
-  const msg = h('span', { class: 'small' });
+function twoPress(label, confirmLabel, run, cls = 'primary', disabled = false) {
+  const b = h('button', { class: cls, disabled }, label);
+  const msg = h('span', { class: 'small', role: 'status' });
   let armed = false;
   b.addEventListener('click', async () => {
-    if (!armed) { armed = true; b.textContent = typeof confirmLabel === 'function' ? confirmLabel() : confirmLabel; return; }
+    if (!armed) { armed = true; holdUntil = Date.now() + 20_000; b.textContent = typeof confirmLabel === 'function' ? confirmLabel() : confirmLabel; return; }
     b.disabled = true; msg.textContent = '動かしています…'; msg.className = 'small';
     try { await run(msg); } catch (e) { msg.textContent = e.message; msg.className = 'err'; b.disabled = false; armed = false; b.textContent = label; }
   });
@@ -23,14 +23,14 @@ function twoPress(label, confirmLabel, run, cls = 'primary') {
 }
 
 /** One proposed next run: the person can edit the request and the cap, then starts it with two presses. */
-function proposalCard(name, n, key, note) {
+function proposalCard(name, n, key, pay, note) {
   const k = `${name}|${key}`;
   const d = nextDrafts[k] || (nextDrafts[k] = { request: n.request, cap: String(n.maxCostUsd) });
   const req = h('textarea', { rows: String(Math.min(12, d.request.split('\n').length + 2)) }); req.value = d.request;
   req.addEventListener('input', () => { d.request = req.value; });
   const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '30', step: '0.5', value: d.cap });
   cap.addEventListener('input', () => { d.cap = cap.value; });
-  const start = twoPress('この内容で始める', () => `API 利用分で最大 $${cap.value} まで実行する`, async (msg) => {
+  const start = twoPress('この内容で始める', () => payAsk(n.playbook === 'define' ? pay.draft : pay.run, cap.value, '実行する'), async (msg) => {
     const r = await api('POST', '/api/next', { project: name, proposal: { ...n, request: req.value, maxCostUsd: Number(cap.value) } });
     delete nextDrafts[k];
     if (r.define) { msg.textContent = '聞き取り役が草案を書いています'; location.hash = `#/p/${enc(name)}`; render(); }
@@ -48,7 +48,7 @@ async function afterRunCard(name, id, d, actions) {
   const ex = d.explain;
   const steps = d.state && d.state.final ? (await api('GET', `/api/next-steps?project=${enc(name)}&id=${enc(id)}`).catch(() => ({ steps: [] }))).steps : [];
   if (!ex && !steps.length) return null;
-  const btn = { recheck: actions.recheck, resume: actions.resume, preflight: actions.preflight, settings: () => { location.hash = `#/p/${enc(name)}`; } };
+  const btn = { recheck: actions.recheck, resume: actions.resume, preflight: actions.preflight, settings: () => { location.hash = `#/p/${enc(name)}/settings`; } };
   const buttons = ex ? ex.actions.filter((a) => btn[a.kind]).map((a) => h('button', { onclick: btn[a.kind] }, a.label)) : [];
   return h('div', { class: 'card explain t-' + (ex ? ex.tone : 'ok') },
     ex ? h('h2', {}, ex.title) : h('h2', {}, '続きの候補'),
@@ -56,15 +56,15 @@ async function afterRunCard(name, id, d, actions) {
     buttons.length ? h('div', { class: 'row' }, buttons, actions.msg) : null,
     d.state && d.state.final ? h('p', { class: 'small muted' }, `記録の文: ${d.state.final.reason}: ${d.state.final.detail}`) : null,
     steps.length ? h('div', {}, h('h3', {}, '続きの候補'), h('p', { class: 'small muted' }, 'どれも新しい実行です。依頼と上限を直してから、2度押しで始めます。始めない候補はそのままで構いません。'),
-      steps.map((n, i) => proposalCard(name, n, `${id}|${i}`))) : null);
+      steps.map((n, i) => proposalCard(name, n, `${id}|${i}`, d.pay))) : null);
 }
 
 /** The person's own next run: pick a playbook, write the request, set the cap. */
-async function ownNextCard(name, defaultCap) {
+async function ownNextCard(name, defaultCap, pay) {
   const { playbooks } = await api('GET', `/api/playbooks?project=${enc(name)}`);
   const k = `${name}|own`;
   const d = nextDrafts[k] || (nextDrafts[k] = { playbook: playbooks[0] ? playbooks[0].id : '', title: '', request: '', cap: String(defaultCap) });
-  const sel = h('select', {}, playbooks.map((b) => h('option', { value: b.id, ...(b.id === d.playbook ? { selected: true } : {}) }, `${b.name}（${b.id}）`)));
+  const sel = h('select', {}, playbooks.map((b) => h('option', { value: b.id, ...(b.id === d.playbook ? { selected: true } : {}) }, b.name)));
   const sum = h('p', { class: 'small muted' });
   const upd = () => { d.playbook = sel.value; const b = playbooks.find((x) => x.id === sel.value); sum.textContent = b ? b.summary : ''; };
   sel.addEventListener('change', upd); upd();
@@ -74,19 +74,21 @@ async function ownNextCard(name, defaultCap) {
   req.addEventListener('input', () => { d.request = req.value; });
   const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '30', step: '0.5', value: d.cap });
   cap.addEventListener('input', () => { d.cap = cap.value; });
-  const start = twoPress('始める', () => `API 利用分で最大 $${cap.value} まで実行する`, async (msg) => {
+  const start = twoPress('始める', () => payAsk(sel.value === 'define' ? pay.draft : pay.run, cap.value, '実行する'), async (msg) => {
     const r = await api('POST', '/api/next', { project: name, proposal: { playbook: sel.value, title: title.value || pbName(sel.value), request: req.value, maxCostUsd: Number(cap.value) } });
     delete nextDrafts[k];
     if (r.define) { msg.textContent = '聞き取り役が草案を書いています'; render(); } else location.hash = `#/r/${enc(name)}/${enc(r.id)}`;
   });
-  return h('details', { class: 'card', 'data-key': `own|${name}` }, h('summary', {}, '次の実行を自分で決める（進め方の型を選ぶ）'),
+  return h('div', { class: 'card' }, h('h2', {}, '自分で決めて始める'),
     h('label', {}, '進め方の型'), sel, sum, h('label', {}, '題'), title, h('label', {}, '依頼'), req, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, start));
 }
 
 // ---- the project chat ----
 
 const chatDrafts = {};
-async function chatCard(name) {
+/** Where the person had scrolled to in a project's chat, and how long it was then. */
+const chatPlace = {};
+async function chatCard(name, pay) {
   const c = await api('GET', `/api/chat?project=${enc(name)}`);
   const list = h('div', { class: 'chat' });
   for (const [i, e] of c.entries.entries()) {
@@ -95,16 +97,19 @@ async function chatCard(name) {
       h('div', { class: 'small muted' }, `${who} ・ ${new Date(e.at).toLocaleString('ja-JP')}${e.costUsd ? ` ・ ${usd(e.costUsd)}` : ''}${e.toRun ? ` ・ ${e.toRun} にも伝えた` : ''}`),
       e.run ? h('a', { href: `#/r/${enc(name)}/${enc(e.run.id)}` }, e.text) : h('div', { class: 'plain' }, e.text));
     if (e.question) body.append(h('div', { class: 'q' }, h('b', {}, e.question.q), h('div', { class: 'row' }, e.question.options.map((o) => h('button', { onclick: () => send(o) }, o)))));
-    if (e.proposal) body.append(proposalCard(name, e.proposal, `chat|${i}`));
+    if (e.proposal) body.append(proposalCard(name, e.proposal, `chat|${i}`, pay));
     if (e.problems) body.append(h('p', { class: 'small warn' }, '提案は使えませんでした: ' + e.problems.join(' / ')));
     list.append(body);
   }
   if (!c.entries.length) list.append(h('p', { class: 'muted small' }, 'まだ会話はありません。「次はこうしたい」「この指摘はどういう意味？」などを書くと、窓口役が今の状態を読んで答え、必要なら次の実行を提案します。'));
   if (c.thinking) list.append(h('p', { class: 'small muted' }, '窓口役が考えています（数十秒）…'));
-  requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; }); // the newest message is at the bottom
+  // The newest message is at the bottom: go there when something new came, otherwise stay where the person was reading.
+  const size = c.entries.length + (c.thinking ? 1 : 0);
+  requestAnimationFrame(() => { const at = chatPlace[name]; list.scrollTop = at && at.size === size ? at.top : list.scrollHeight; list.addEventListener('scroll', () => { chatPlace[name] = { size, top: list.scrollTop }; }); });
   const box = h('textarea', { class: 'short', placeholder: '窓口役に話す（例: 残りの指摘を直したい / テストを足したい / この失敗はなぜ？）' });
   box.value = chatDrafts[name] || '';
   box.addEventListener('input', () => { chatDrafts[name] = box.value; });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(); });
   const toRun = h('input', { type: 'checkbox' });
   const msg = h('span', { class: 'small' });
   async function send(text) {
@@ -114,7 +119,7 @@ async function chatCard(name) {
     try { await api('POST', '/api/chat', { project: name, text: t, toRun: toRun.checked }); chatDrafts[name] = ''; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   }
   return h('div', { class: 'card' }, h('h2', {}, 'チャット（窓口役）'),
-    h('p', { class: 'small muted' }, '窓口役は安いモデルで、プロジェクトの状態の要約だけを読みます（コードは読まず、コマンドも動かしません）。1回の返事は API 利用分で最大 $0.30 です。実行は提案カードから、あなたが2度押しで始めます。'),
+    h('p', { class: 'small muted' }, '窓口役は安いモデルで、プロジェクトの状態の要約だけを読みます（コードは読まず、コマンドも動かしません）。1回の返事は' + (pay.chat === 'subscription' ? 'サブスクの枠で、最大 $0.30 相当です。' : ' API 利用分で最大 $0.30 です。') + '実行は提案カードから、あなたが2度押しで始めます。⌘+Enter で送れます。'),
     list, box,
     h('div', { class: 'row' }, h('button', { class: 'primary', disabled: c.thinking, onclick: () => send() }, '送る'),
       c.runningRun ? h('label', { class: 'check' }, toRun, `実行中の ${c.runningRun} にも伝える（次の役から仕様の一部として渡ります）`) : null, msg));
@@ -122,13 +127,22 @@ async function chatCard(name) {
 
 // ---- project settings and the preflight ----
 
+/** A model of the list, or none: the studio's own choice for that role. A model no longer in the list stays selectable. */
+function ownModelSelect(def, value, standard, attrs = {}) {
+  const known = !value || def.models.some((m) => m.id === value);
+  const s = h('select', attrs, h('option', { value: '' }, `既定（${modelName(standard)}）`), known ? null : h('option', { value }, value),
+    Object.keys(VENDOR_JA).map((v) => h('optgroup', { label: VENDOR_JA[v] }, def.models.filter((m) => m.vendor === v).map((m) => h('option', { value: m.id }, m.label)))));
+  s.value = value || '';
+  return s;
+}
+
 async function settingsCard(name, p, running) {
+  const K = `set|${name}|`; // unsaved input is kept under this name across refreshes
   const o = p.project.options;
   const def = await api('GET', '/api/defaults');
   const inspect = o.playbook === 'inspect';
   const f = {
-    build: h('input', { type: 'text', value: o.buildModel, placeholder: `既定: ${def.roles.build}` }), coder: h('input', { type: 'text', value: o.coderModel, placeholder: `既定: ${def.roles.coder}` }),
-    audit: h('input', { type: 'text', value: o.auditModel, placeholder: `既定: ${def.roles.audit}` }),
+    build: ownModelSelect(def, o.buildModel, def.roles.build), coder: ownModelSelect(def, o.coderModel, def.roles.coder ?? def.roles.build), audit: ownModelSelect(def, o.auditModel, def.roles.audit),
     cap: h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(o.maxCostUsd) }),
     rounds: h('input', { type: 'number', class: 'narrow', min: '1', max: '10', step: '1', value: String(o.maxRounds) }),
     single: h('input', { type: 'checkbox', checked: o.singleBuilder }), council: h('input', { type: 'checkbox', checked: o.council !== false }),
@@ -143,7 +157,11 @@ async function settingsCard(name, p, running) {
   const on = o.skills || { build: [], audit: [] };
   const lost = [...new Set([...on.build, ...on.audit])].filter((n) => !(def.skills || []).some((s) => s.name === n)).map((n) => ({ name: n, description: '承認されていないか、もうありません。外してください。' }));
   const skills = [...(def.skills || []), ...lost].map((s) => ({ ...s, build: h('input', { type: 'checkbox', checked: on.build.includes(s.name) }), audit: h('input', { type: 'checkbox', checked: on.audit.includes(s.name) }) }));
-  const msg = h('span', { class: 'small' });
+  for (const [k, el] of Object.entries(f)) el.dataset.keep = K + k;
+  for (const k of kits) k.box.dataset.keep = `${K}kit|${k.name}`;
+  for (const s of skills) { s.build.dataset.keep = `${K}skill|b|${s.name}`; s.audit.dataset.keep = `${K}skill|a|${s.name}`; }
+  const msg = h('span', { class: 'small', role: 'status' });
+  const unsaved = h('span', { class: 'small warn', 'data-unsaved': K, hidden: true }, '保存していない変更があります ', h('button', { class: 'quiet', onclick: () => { dropKept(K); render(); } }, '変更をやめる'));
   const save = h('button', { class: 'primary', disabled: running }, '設定を保存');
   save.addEventListener('click', async () => {
     msg.textContent = '保存しています…'; msg.className = 'small';
@@ -155,18 +173,19 @@ async function settingsCard(name, p, running) {
         toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, testCmd: f.testCmd.value.trim(),
         skills: { build: skills.filter((s) => s.build.checked).map((s) => s.name), audit: skills.filter((s) => s.audit.checked).map((s) => s.name) },
       } });
+      dropKept(K); unsaved.hidden = true;
       msg.textContent = '保存しました。次の実行から使います。';
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   });
   const pf = await api('GET', `/api/preflight?project=${enc(name)}`).catch(() => null);
   const pfBox = h('div', {}, h('h3', {}, '事前確認（閉じ込めの確認）だけ行う'),
     h('p', { class: 'small muted' }, '今の設定で、役が作業フォルダの外を読めないこと、中では書けること、道具の組でビルドできることを、本番の役を動かさずに確かめます。Haiku で数セント、道具の組があると数分かかります。'),
-    twoPress('事前確認だけ行う', 'API 利用分で数セント使って確かめる', async (m) => { await api('POST', '/api/preflight', { project: name }); m.textContent = '始めました'; render(); }),
+    twoPress('事前確認だけ行う', p.pay.run === 'subscription' ? 'サブスクの枠を少し使って確かめる' : 'API 利用分で数セント使って確かめる', async (m) => { await api('POST', '/api/preflight', { project: name }); m.textContent = '始めました'; render(); }),
     pf && pf.running ? h('p', { class: 'small' }, '確かめています…') : null,
     pf && pf.ok === true ? h('p', { class: 'ok' }, '通りました（PREFLIGHT OK）') : null,
     pf && pf.failed && pf.failed.length ? h('ul', { class: 'warn' }, pf.failed.map((x) => h('li', {}, x.ja))) : null,
     pf && pf.log ? h('details', { 'data-key': `pf|${name}` }, h('summary', { class: 'small' }, '確認の出力'), h('pre', {}, pf.log)) : null);
-  return h('details', { class: 'card', 'data-key': `settings|${name}` }, h('summary', {}, 'プロジェクトの設定と事前確認'),
+  return h('div', { class: 'card' }, h('h2', {}, 'プロジェクトの設定'),
     running ? h('p', { class: 'small warn' }, '実行中は保存できません（実行中の回は始めたときの設定で動きます）。') : null,
     inspect ? null : h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
     h('div', { class: 'two' }, h('div', {}, h('label', {}, inspect ? '点検役のモデル' : '設計（作る役）のモデル'), f.build), h('div', {}, h('label', {}, 'コーディングのモデル'), f.coder)),
@@ -181,7 +200,7 @@ async function settingsCard(name, p, running) {
     h('label', {}, '読み取り専用で見せるフォルダ（1行に1つ）'), f.allowRead, h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
     h('div', { class: 'two' }, h('div', {}, h('label', {}, 'VM（画面とテストの確認用、「VM」の画面で作れます）'), f.vm), h('div', {}, h('label', {}, 'テストのコマンド'), f.testCmd)),
     h('label', {}, 'VM の説明'), f.vmNote,
-    h('div', { class: 'row' }, save, msg), pfBox);
+    h('div', { class: 'row' }, save, unsaved, msg), pfBox);
 }
 
 // ---- earlier conversations (Claude Code / Codex) and the interviewer's draft ----
@@ -197,16 +216,17 @@ async function historyCard(name) {
   const table = boxes.length ? h('table', {}, h('tr', {}, h('th'), h('th', {}, '道具'), h('th', {}, '最初の依頼'), h('th', {}, '更新'), h('th', { class: 'num' }, '大きさ')),
     boxes.map(({ x, box }) => h('tr', {}, h('td', {}, box), h('td', {}, x.kind === 'claude' ? 'Claude Code' : 'Codex'), h('td', { class: 'small' }, x.title), h('td', { class: 'small' }, new Date(x.modified).toLocaleDateString('ja-JP')), h('td', { class: 'num small' }, `${Math.round(x.bytes / 1024)} KB`))))
     : h('p', { class: 'small muted' }, t.source ? 'このフォルダの会話は見つかりませんでした。' : '取り込んだフォルダでないときは、元のフォルダを書いて探してください。');
-  const go = twoPress('選んだ会話を要約する', 'API 利用分で最大 $1 を使って要約する', async (m) => {
+  const go = twoPress('選んだ会話を要約する', '最大 $1（サブスクなら相当額）で要約する', async (m) => {
     const items = boxes.filter((b) => b.box.checked).map((b) => ({ kind: b.x.kind, id: b.x.id }));
     await api('POST', '/api/transcripts-import', { project: name, source: srcIn.value.trim(), items });
     m.textContent = '要約しています'; render();
   });
-  const draft = h('textarea'); draft.value = hs.draft || '';
-  const approve = h('button', { class: 'primary', onclick: async () => { try { await api('POST', '/api/history-approve', { project: name, text: draft.value }); render(); } catch (e) { alertMsg.textContent = e.message; } } }, 'この内容でプロジェクトの経緯にする');
+  const HK = `hist|${name}|${hashOf(hs.draft || '')}`; // an edit belongs to the draft it was made on
+  const draft = h('textarea', { 'data-keep': HK }); draft.value = hs.draft || '';
+  const approve = h('button', { class: 'primary', onclick: async () => { try { await api('POST', '/api/history-approve', { project: name, text: draft.value }); dropKept(HK); render(); } catch (e) { alertMsg.textContent = e.message; } } }, 'この内容でプロジェクトの経緯にする');
   const alertMsg = h('span', { class: 'err' });
   const meta = hs.meta ? JSON.parse(hs.meta) : null;
-  return h('details', { class: 'card', 'data-key': `history|${name}` }, h('summary', {}, `以前の会話の取り込み（Claude Code / Codex）${hs.approved ? ' ・ 経緯あり' : ''}`),
+  return h('details', { class: 'card', 'data-key': `history|${name}`, ...(hs.running || hs.draft && !hs.approved ? { open: true } : {}) }, h('summary', {}, `以前の会話の取り込み（Claude Code / Codex）${hs.approved ? ' ・ 経緯あり' : ''}`),
     h('p', { class: 'small muted' }, '選んだ会話だけを、進行役が文字だけ写し（道具の操作と出力は除き、鍵らしい文字は伏せます）、要約役が「決まったこと・好み・未決・つまずき」を引用つきで抜き出します。あなたが直して承認したものだけが、窓口役と次の実行に渡ります。元の会話ファイルは読むだけで変えません。'),
     h('div', { class: 'row' }, srcIn, find), table, boxes.length ? go : null,
     hs.running ? h('p', { class: 'small' }, '要約役が読んでいます…') : null,
@@ -219,14 +239,15 @@ async function defineCard(name) {
   const d = await api('GET', `/api/define?project=${enc(name)}`);
   if (!d.running && !d.spec && !d.meta) return null;
   if (d.running) return h('div', { class: 'card ask' }, h('h2', {}, '案件定義'), h('p', {}, '聞き取り役が仕様と合格基準の草案を書いています（数分）…'), d.log ? h('pre', {}, d.log) : null);
-  const spec = h('textarea'); spec.value = d.spec || '';
-  const crit = h('textarea'); crit.value = d.criteria || '';
+  const DK = `def|${name}|${hashOf((d.spec || '') + (d.criteria || ''))}|`;
+  const spec = h('textarea', { 'data-keep': `${DK}spec` }); spec.value = d.spec || '';
+  const crit = h('textarea', { 'data-keep': `${DK}crit` }); crit.value = d.criteria || '';
   const meta = d.meta ? JSON.parse(d.meta) : null;
   let qs = [];
   try { qs = d.questions ? JSON.parse(d.questions).questions || [] : []; } catch { /* shown as text below */ }
   const msg = h('span', { class: 'small' });
   const approve = h('button', { class: 'primary', onclick: async () => {
-    try { await api('POST', '/api/define-approve', { project: name, spec: spec.value, criteria: crit.value }); msg.textContent = '承認しました。'; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+    try { await api('POST', '/api/define-approve', { project: name, spec: spec.value, criteria: crit.value }); dropKept(DK); msg.textContent = '承認しました。'; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   } }, 'この仕様と合格基準を承認する');
   return h('div', { class: 'card ask' }, h('h2', {}, '案件定義の草案'),
     h('p', { class: 'small muted' }, '聞き取り役の草案です。（仮）と書いた所は、聞き取り役が仮に決めた点です。直してから承認すると、このプロジェクトの仕様と合格基準になり、「新規構築」で作れるようになります。'),
@@ -238,7 +259,7 @@ async function defineCard(name) {
 
 // ---- import a folder ----
 
-async function importView() {
+async function importView(show) {
   const def = await api('GET', '/api/defaults');
   const src = h('input', { type: 'text', placeholder: '/Users/you/Projects/App' });
   const name = h('input', { type: 'text', placeholder: '英小文字・数字・ハイフン（例: app）' });
@@ -275,7 +296,7 @@ async function importView() {
 // ---- VMs ----
 
 const vmLogsOpen = new Set();
-async function vmsView() {
+async function vmsView(show) {
   const v = await api('GET', '/api/vms');
   const KIND_JA = { golden: '元の VM', project: 'プロジェクト用', leftover: '消し残り', temp: '実行中の使い捨て', other: 'その他' };
   if (!v.available) {
@@ -317,52 +338,6 @@ async function versionBanner() {
   if (n && (!n.at || Date.now() - Date.parse(n.at) > 86400000)) api('POST', '/api/models-check', { auto: true }).catch(() => null);
   const news = n && (n.draft ? '新しいモデルの一覧の下書きができています。' : n.fresh.length ? `新しいモデルが出ています: ${n.fresh.map((f) => f.id).join('、')}。` : '');
   el.replaceChildren(...(news && !location.hash.startsWith('#/ai') ? [h('div', { class: 'banner' }, news, h('a', { href: '#/ai' }, '「AI とモデル」で確かめる'))] : []), ...(v && v.changed ? [h('div', { class: 'banner' }, '進行役のコードが更新されました（git pull のあと）。画面と動きを新しくするには、ターミナルで studio serve を止めて起動し直してください。実行中の回はそのまま続きます。')] : []));
-}
-
-// ---- the project sidebar (open or closed, remembered; on a narrow window it floats and closes after a choice) ----
-
-const SIDE_KEY = 'studio.side';
-const narrow = () => window.innerWidth < 900;
-function setSide(open, remember = true) {
-  if (remember) localStorage.setItem(SIDE_KEY, open ? 'open' : 'closed');
-  document.body.classList.toggle('side-closed', !open);
-  document.getElementById('side-toggle').setAttribute('aria-expanded', String(open));
-}
-const titleOf = (p) => (p.project && p.project.title) || p.name;
-/** The mark that matters when switching: running, waiting for the person, stopped, done. */
-function sideMark(p) {
-  const r = p.runs[0];
-  if (p.define === 'running') return ['●', 's-running', '案件定義の草案を作成中'];
-  if (p.define === 'ready') return ['?', 's-waiting', '草案の承認待ち'];
-  if (!r) return ['○', 's-new', '実行なし'];
-  if (r.status === 'running') return ['●', 's-running', `実行中${r.activeRole ? '・' + roleName(r.activeRole) : ''}`];
-  if (r.status === 'waiting') return ['?', 's-waiting', '質問の答え待ち'];
-  if (r.status === 'done') return ['✓', 's-done', '完了'];
-  if (r.status.startsWith('aborted:')) { const why = r.status.slice(8); return ['!', why === 'safety' ? 's-safety' : 's-aborted', REASON[why] || '打ち切り']; }
-  return ['○', 's-stopped', STATUS[r.status] || r.status];
-}
-async function renderSide() {
-  const side = document.getElementById('side');
-  let list;
-  try { list = (await api('GET', '/api/projects')).projects; } catch { return; }
-  const m = location.hash.match(/^#\/(?:p|r)\/([^/]+)/);
-  const current = m ? decodeURIComponent(m[1]) : null;
-  list.sort((a, b) => titleOf(a).localeCompare(titleOf(b), 'ja'));
-  side.replaceChildren(
-    h('div', { class: 'side-head' }, h('span', {}, 'プロジェクト'), h('a', { href: '#/new', title: '新しいプロジェクト' }, '＋ 新規')),
-    h('nav', { class: 'side-list' }, list.length ? list.map((p) => {
-      const [mark, cls, text] = sideMark(p);
-      return h('a', { href: `#/p/${enc(p.name)}`, class: p.name === current ? 'cur' : null, title: p.workdir },
-        h('span', { class: `mark ${cls}` }, mark), h('span', { class: 'side-name' }, titleOf(p), h('span', { class: 'side-sub' }, text)));
-    }) : h('p', { class: 'small muted' }, 'まだありません')),
-    h('div', { class: 'side-foot' }, h('a', { href: '#/' }, 'すべてのプロジェクト'), h('a', { href: '#/import' }, 'フォルダを取り込む'), h('a', { href: '#/ai' }, 'AI とモデル'), h('a', { href: '#/skills' }, 'スキル'), h('a', { href: '#/vms' }, 'VM')));
-}
-function initSide() {
-  const saved = localStorage.getItem(SIDE_KEY);
-  setSide(narrow() ? false : saved ? saved === 'open' : true, false);
-  document.getElementById('side-toggle').addEventListener('click', () => setSide(document.body.classList.contains('side-closed'), !narrow()));
-  document.getElementById('side').addEventListener('click', (e) => { if (narrow() && e.target.closest('a')) setSide(false, false); });
-  setInterval(renderSide, 10000);
 }
 
 // ---- the project's name (the folder name stays; only the name shown changes) ----

@@ -32,15 +32,15 @@ test('a work folder can be anywhere sensible, existing ones are used in place; n
     assert.deepEqual(at(want), { workdir: want, existing: false }); // empty (Finder's file does not count)
     fs.writeFileSync(path.join(want, 'main.swift'), '');
     assert.deepEqual(at(want), { workdir: want, existing: true }); // the person's own folder, used in place
-    assert.throws(() => at(want, { emptyOnly: true }), /not empty/); // but never as the destination of a copy
-    assert.throws(() => at('Projects/X'), /absolute/);
-    assert.throws(() => at(path.join(h, 'nope', 'X')), /does not exist/);
+    assert.throws(() => at(want, { emptyOnly: true }), /空ではありません/); // but never as the destination of a copy
+    assert.throws(() => at('Projects/X'), /絶対パス/);
+    assert.throws(() => at(path.join(h, 'nope', 'X')), /場所がありません/);
     for (const bad of [h, path.dirname(h), path.join(h, 'Library', 'X'), path.join(h, '.claude', 'X'), path.join(h, '.ssh', 'k'), '/usr/local/x', '/System/x/y', path.join(root, 'b-studio-runs', 'x')]) {
-      if (fs.existsSync(path.dirname(bad))) assert.throws(() => at(bad), /not a place|records/, bad);
+      if (fs.existsSync(path.dirname(bad))) assert.throws(() => at(bad), /作業フォルダにできません/, bad);
     }
     // one folder, one project
     createProject(root, { name: 'first', folder: want, spec: 's', criteria: CRIT, options: {} });
-    assert.throws(() => at(want), /another project \(first\)/);
+    assert.throws(() => at(want), /別のプロジェクト（first）/);
   } finally { done(); }
 });
 
@@ -56,7 +56,7 @@ test('a project made in its own folder keeps its records under the projects root
     assert.equal(snapshotsRootOf(p.runsRoot, p.workdir), path.join(root, 'hello-studio-snapshots'));
     assert.ok(fs.existsSync(folder));
     assert.equal(listProjects(root)[0]!.workdir, folder); // the list finds it from the records
-    assert.throws(() => createBlank(root, 'hello', {}), /already exists/);
+    assert.throws(() => createBlank(root, 'hello', {}), /もうあります/);
     // the old rule for records made from the command line still holds
     assert.equal(snapshotsRootOf('/x/other-runs', '/x/app'), '/x/app-studio-snapshots');
   } finally { done(); }
@@ -70,7 +70,7 @@ test('the name shown changes; the fixed key, folders and records do not', () => 
   assert.equal(t.title, '色補正ツール'); assert.equal(t.name, 'wish'); assert.equal(t.workdir, p.workdir);
   assert.equal(readProject(p.runsRoot)!.title, '色補正ツール');
   assert.equal(setTitle(p.runsRoot, 'wish').title, undefined); // back to the key: no separate name
-  for (const bad of ['', '  ', 'a\nb', 'x'.repeat(61)]) assert.throws(() => setTitle(p.runsRoot, bad), /one line/);
+  for (const bad of ['', '  ', 'a\nb', 'x'.repeat(61)]) assert.throws(() => setTitle(p.runsRoot, bad), /1行/);
 });
 
 test('the interviewer starts from what the person wrote; approving puts the draft away', () => {
@@ -130,7 +130,7 @@ test('an imported copy can go to a chosen empty folder, never inside the source'
   const { h, root, done } = home();
   try {
     const src = path.join(h, 'Projects', 'App'); fs.mkdirSync(src, { recursive: true }); fs.writeFileSync(path.join(src, 'a.txt'), 'a');
-    await assert.rejects(importFolder(root, { name: 'app', source: src, folder: path.join(src, 'copy') }), /inside the source/);
+    await assert.rejects(importFolder(root, { name: 'app', source: src, folder: path.join(src, 'copy') }), /元のフォルダの中/);
     const dest = path.join(h, 'Work', 'App'); fs.mkdirSync(dest, { recursive: true });
     const r = await importFolder(root, { name: 'app', source: src, folder: dest, title: 'アプリ' });
     assert.equal(r.project.workdir, dest); assert.equal(r.project.title, 'アプリ');

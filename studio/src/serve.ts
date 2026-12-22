@@ -15,8 +15,11 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
-  readState, resumeArgs, runBrief, runFiles, tail, type GuiRun, type NewProject,
+  readState, resumeArgs, roleModels, runBrief, runFiles, tail, type GuiRun, type NewProject, type ProjectBrief,
 } from './projects.ts';
+import { readLook, saveLook } from './look.ts';
+import { attentionOf, payInfo } from './overview.ts';
+import { modelCatalog } from './models.ts';
 import { rolesArgs, rolesFor } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
@@ -102,15 +105,15 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   };
 
   const runsRootOf = (name: unknown) => {
-    if (typeof name !== 'string' || !SAFE.test(name)) throw new HttpError(400, 'bad project name');
+    if (typeof name !== 'string' || !SAFE.test(name)) throw new HttpError(400, 'プロジェクトの名前が正しくありません');
     const r = path.join(root, `${name}-studio-runs`);
-    if (!fs.existsSync(r)) throw new HttpError(404, 'no such project');
+    if (!fs.existsSync(r)) throw new HttpError(404, 'そのプロジェクトはありません');
     return r;
   };
   const runRootOf = (name: unknown, id: unknown) => {
-    if (typeof id !== 'string' || !SAFE.test(id)) throw new HttpError(400, 'bad run id');
+    if (typeof id !== 'string' || !SAFE.test(id)) throw new HttpError(400, '実行の番号が正しくありません');
     const r = path.join(runsRootOf(name), 'runs', id);
-    if (!fs.existsSync(r)) throw new HttpError(404, 'no such run');
+    if (!fs.existsSync(r)) throw new HttpError(404, 'その実行はありません');
     return r;
   };
   const busy = (runsRoot: string) => {
@@ -141,7 +144,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     try { return isAlive((JSON.parse(fs.readFileSync(gui, 'utf8')) as GuiRun).pid); } catch { return false; }
   };
   const spawnTracked = (gui: string, args: string[], log: string, fresh = false): GuiRun => {
-    if (alive(gui)) throw new HttpError(409, 'that is already running');
+    if (alive(gui)) throw new HttpError(409, 'もう動いています');
     fs.mkdirSync(path.dirname(gui), { recursive: true });
     if (fresh) fs.rmSync(log, { force: true });
     const pid = spawner(args, log);
@@ -172,6 +175,13 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     for (const pb of listProjects(root)) if (pb.project?.options.vm) (m[pb.project.options.vm] ??= []).push(pb.name);
     return m;
   };
+  /** What the running role is doing, in its own words or from its last step. */
+  const nowOf = (p: ProjectBrief): string | null => {
+    const r = p.runs.find((x) => x.status === 'running');
+    if (!r?.active) return null;
+    const a = runActivity(path.join(p.runsRoot, 'runs', r.id), p.workdir, true).summary;
+    return a.intent ?? a.now?.text ?? null;
+  };
   const anyRunGoing = () => listProjects(root).some((pb) => pb.runs.some((r) => r.status === 'running'));
   const scriptSpawner = o.scriptSpawner ?? realScriptSpawner;
 
@@ -186,20 +196,34 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
 
   const api: Record<string, (q: URLSearchParams, body: any) => unknown | Promise<unknown>> = {
     ...setupApi({ root, alive, spawnTracked, scriptSpawner, fail: (code, m) => new HttpError(code, m), ...(o.cliStatus ? { status: o.cliStatus } : {}) }),
-    // Each project with what the sidebar marks: its newest run, and the definition draft being written or waiting for approval.
-    'GET /api/projects': () => ({
-      root,
-      projects: listProjects(root).map((p) => ({ ...p, define: alive(defineGui(p.runsRoot)) ? 'running' : fs.existsSync(path.join(defineDraft(p.runsRoot), 'spec.md')) ? 'ready' : null })),
-    }),
+    // Everything the sidebar and the overview show: how each project looks, what is running (role, model, what it is
+    // doing), and what waits for the person.
+    'GET /api/projects': () => {
+      const roles = rolesFor(root);
+      return {
+        root,
+        projects: listProjects(root).map((p) => {
+          const look = readLook(p.runsRoot);
+          return {
+            ...p, look, attention: attentionOf(p, look), pay: payInfo(roles, p.project?.options), now: nowOf(p),
+            define: alive(defineGui(p.runsRoot)) ? 'running' : fs.existsSync(path.join(defineDraft(p.runsRoot), 'spec.md')) ? 'ready' : null,
+          };
+        }),
+      };
+    },
+    'POST /api/project-look': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      try { return saveLook(runsRoot, { color: b?.color, icon: b?.icon, pinned: b?.pinned, seen: b?.seen }); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    },
     'GET /api/defaults': () => {
       const roles = rolesFor(root);
-      return { root, options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: listSkills(root).filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: { build: roles.build.model, coder: roles.coder?.model ?? null, audit: roles.audit.model } };
+      return { root, models: modelCatalog().models.map((m) => ({ id: m.id, label: m.label, vendor: m.vendor, price: m.price })), pay: payInfo(roles), options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: listSkills(root).filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: { build: roles.build.model, coder: roles.coder?.model ?? null, audit: roles.audit.model } };
     },
     'GET /api/run': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const g = fs.existsSync(guiFile(runRoot)) ? (JSON.parse(fs.readFileSync(guiFile(runRoot), 'utf8')) as GuiRun) : null;
       return {
-        brief: runBrief(runRoot), state: readState(runRoot), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
+        brief: runBrief(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), pay: payInfo(rolesFor(root), readProject(runsRootOf(q.get('project')))?.options), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
         status: fs.existsSync(path.join(runRoot, 'STATUS.md')) ? fs.readFileSync(path.join(runRoot, 'STATUS.md'), 'utf8') : null,
         log: g ? tail(g.log) : null, stoppable: !!g && isAlive(g.pid),
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
@@ -215,7 +239,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'GET /api/activity-detail': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const d = activityDetail(runRoot, q.get('log') ?? '', q.get('ref') ?? '');
-      if (!d) throw new HttpError(404, 'no such step in that log');
+      if (!d) throw new HttpError(404, 'その記録は見つかりませんでした');
       return d;
     },
     'GET /api/council': (q) => {
@@ -225,7 +249,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'GET /api/shot': (q) => {
       const s = readState(runRootOf(q.get('project'), q.get('id')));
       const shot = newestShot(s?.config.workdir ?? null);
-      if (!shot) throw new HttpError(404, 'no screenshot yet');
+      if (!shot) throw new HttpError(404, 'まだ画面の写しがありません');
       return new Binary(fs.readFileSync(shot.file), 'image/png');
     },
     'GET /api/file': (q) => {
@@ -244,10 +268,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/dispatch': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
       const p = readProject(runsRoot);
-      if (!p) throw new HttpError(400, 'this folder was not created here');
-      if (busy(runsRoot) || dispatching(runsRoot)) throw new HttpError(409, 'a run or a dispatcher of this project is already running');
+      if (!p) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
+      if (busy(runsRoot) || dispatching(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行か振り分け役が動いています。終わってから、もう一度試してください');
       const req = typeof b?.request === 'string' ? b.request.trim() : '';
-      if (req.length > 20_000) throw new HttpError(400, 'the request is too long');
+      if (req.length > 20_000) throw new HttpError(400, '依頼が長すぎます（2万文字まで）');
       if (req) fs.writeFileSync(requestFile(runsRoot), req + '\n'); else fs.rmSync(requestFile(runsRoot), { force: true });
       fs.rmSync(proposalFile(runsRoot), { force: true });
       const cap = b?.maxCostUsd === undefined ? p.options.maxCostUsd : checkOptions({ ...p.options, maxCostUsd: b.maxCostUsd }).maxCostUsd;
@@ -266,15 +290,15 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/start': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
       const p = readProject(runsRoot);
-      if (!p) throw new HttpError(400, 'this folder was not created here; resume its runs instead');
-      if (busy(runsRoot) || dispatching(runsRoot)) throw new HttpError(409, 'a run or a dispatcher of this project is already running');
+      if (!p) throw new HttpError(400, 'コマンドで始めたプロジェクトです。新しい実行は始められませんが、途中の実行は再開できます');
+      if (busy(runsRoot) || dispatching(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行か振り分け役が動いています。終わってから、もう一度試してください');
       const cap = b?.maxCostUsd === undefined ? p.options.maxCostUsd : checkOptions({ ...p.options, maxCostUsd: b.maxCostUsd }).maxCostUsd;
       let choice;
       if (b?.useTeam === true) {
         const prop = readProposal(runsRoot);
-        if (!prop?.team || prop.problems.length) throw new HttpError(409, 'there is no usable team proposal; ask the dispatcher again or start without it');
+        if (!prop?.team || prop.problems.length) throw new HttpError(409, '使える提案がありません。もう一度提案させるか、提案を使わずに始めてください');
         const now = fs.existsSync(requestFile(runsRoot)) ? fs.readFileSync(requestFile(runsRoot), 'utf8').trim() : null;
-        if ((now || null) !== (prop.request || null)) throw new HttpError(409, 'the request changed after the proposal; ask the dispatcher again');
+        if ((now || null) !== (prop.request || null)) throw new HttpError(409, '提案のあとに依頼が変わりました。もう一度提案させてください');
         choice = { team: prop.team, teamFile: proposalFile(runsRoot), requestFile: prop.request ? requestFile(runsRoot) : null };
       }
       gitGate(runsRoot);
@@ -285,17 +309,17 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/resume': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
-      if (!s) throw new HttpError(400, 'this run has no saved state to resume');
-      if (s.final) throw new HttpError(409, 'this run has finished; start a new one');
-      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
+      if (!s) throw new HttpError(400, '保存された状態がないため、再開できません');
+      if (s.final) throw new HttpError(409, 'この実行は終わっています。新しい実行を始めてください');
+      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       gitGate(path.dirname(path.dirname(runRoot)));
       return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
     },
     'POST /api/answer': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
-      if (!s?.waiting) throw new HttpError(409, 'this run is not waiting for answers');
-      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
+      if (!s?.waiting) throw new HttpError(409, 'この実行は答えを待っていません');
+      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       gitGate(path.dirname(path.dirname(runRoot)));
       const answers = Array.isArray(b?.answers) ? (b.answers as Answer[]).filter((x) => x && typeof x.id === 'string') : [];
       const text = renderAnswers(parseQuestions(s.waiting.questions), answers.map((x) => ({
@@ -314,16 +338,16 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(b?.project, b?.id);
       const runsRoot = path.dirname(path.dirname(runRoot));
       const p = readProject(runsRoot);
-      if (!p || p.options.playbook !== 'inspect') throw new HttpError(400, 'this is not an inspection project');
-      if (busy(runsRoot)) throw new HttpError(409, 'a run of this project is already running');
+      if (!p) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
+      if (busy(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       let plan;
       try { plan = prepareFix(runRoot); } catch (e) { throw new HttpError(409, (e as Error).message); }
-      if (fs.existsSync(path.join(runsRoot, 'runs', plan.runId))) throw new HttpError(409, `the fix run ${plan.runId} already exists; open it to resume it`);
+      if (fs.existsSync(path.join(runsRoot, 'runs', plan.runId))) throw new HttpError(409, `修正の実行 ${plan.runId} がもうあります。そちらを開いて続けてください`);
       // Fix what was inspected: the work folder must still be at that version, with nothing uncommitted.
       let head = '';
       try { head = headOf(p.workdir); } catch { /* no commit */ }
-      if (head !== plan.baseCommit) throw new HttpError(409, `the work folder is no longer at the inspected version (${plan.baseCommit.slice(0, 8)}); fix it in a new inspection`);
-      if (!isClean(p.workdir)) throw new HttpError(409, 'the work folder has uncommitted changes; commit or remove them first');
+      if (head !== plan.baseCommit) throw new HttpError(409, `作業フォルダが、点検した版（${plan.baseCommit.slice(0, 8)}）から変わっています。もう一度点検してから直してください`);
+      if (!isClean(p.workdir)) throw new HttpError(409, '作業フォルダに未コミットの変更があります。コミットするか、元に戻してから始めてください');
       gitGate(runsRoot);
       skillGate(p);
       const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
@@ -343,8 +367,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/next': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
       const p = readProject(runsRoot);
-      if (!p) throw new HttpError(400, 'this folder was not created here');
-      if (busy(runsRoot) || dispatching(runsRoot) || alive(defineGui(runsRoot))) throw new HttpError(409, 'a run of this project is already running');
+      if (!p) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
+      if (busy(runsRoot) || dispatching(runsRoot) || alive(defineGui(runsRoot))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       const chk = checkNextRun(b?.proposal, loadCatalog(), p);
       if (!chk.next) throw new HttpError(400, chk.problems.join('; '));
       const n = chk.next;
@@ -352,7 +376,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         fs.mkdirSync(defineDir(runsRoot), { recursive: true });
         const req = path.join(defineDir(runsRoot), 'request.md');
         fs.writeFileSync(req, `# ${n.title}\n\n${n.request}\n`);
-        if (n.maxCostUsd > 5) throw new HttpError(400, 'a definition draft is capped at 5 dollars');
+        if (n.maxCostUsd > 5) throw new HttpError(400, '草案づくりの上限は5ドルまでです');
         const g = spawnTracked(defineGui(runsRoot), ['define', ...rolesArgs(root), '--project', runsRoot, '--request', req, '--max-cost', String(n.maxCostUsd)], path.join(defineDir(runsRoot), 'console.log'));
         return { define: true, ...g };
       }
@@ -365,7 +389,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     // ---- project settings, import, a project from a wish ----
     'POST /api/project-options': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
-      if (busy(runsRoot)) throw new HttpError(409, 'a run of this project is going; change the settings when it has stopped');
+      if (busy(runsRoot)) throw new HttpError(409, '実行中は設定を変えられません。止まってから変えてください');
       try { return updateOptions(runsRoot, b?.options ?? {}); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
     'GET /api/import-check': async (q) => {
@@ -410,7 +434,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/git-ack': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
       const p = readProject(runsRoot);
-      if (!p?.inPlace) throw new HttpError(400, 'this project does not work in a folder of its own');
+      if (!p?.inPlace) throw new HttpError(400, 'このプロジェクトは、元のフォルダをそのまま使ってはいません');
       const c = gitState(p);
       if (c.blocking.length) throw new HttpError(409, c.blocking.join(' '));
       if (b?.fingerprint !== c.fingerprint) throw new HttpError(409, '確かめた後に作業フォルダの状態が変わりました。もう一度確かめてください');
@@ -429,9 +453,9 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'POST /api/define-approve': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
-      if (busy(runsRoot)) throw new HttpError(409, 'a run of this project is going');
+      if (busy(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       let crit: unknown;
-      try { crit = typeof b?.criteria === 'string' ? JSON.parse(b.criteria) : b?.criteria; } catch { throw new HttpError(400, 'the criteria are not valid JSON'); }
+      try { crit = typeof b?.criteria === 'string' ? JSON.parse(b.criteria) : b?.criteria; } catch { throw new HttpError(400, '合格基準が JSON として読めません'); }
       try { approveDefinition(runsRoot, b?.spec, crit); } catch (e) { throw new HttpError(400, (e as Error).message); }
       appendChat(runsRoot, { at: new Date().toISOString(), from: 'studio', text: '仕様と合格基準を承認しました。次は「新規構築」で作れます。' });
       return { ok: true };
@@ -445,16 +469,16 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'POST /api/chat': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
-      if (!readProject(runsRoot)) throw new HttpError(400, 'this folder was not created here');
+      if (!readProject(runsRoot)) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
       const text = typeof b?.text === 'string' ? b.text.trim() : '';
-      if (!text || text.length > MAX_MESSAGE) throw new HttpError(400, `write 1 to ${MAX_MESSAGE} characters`);
-      if (alive(chatGui(runsRoot))) throw new HttpError(409, 'the concierge is still answering the last message');
+      if (!text || text.length > MAX_MESSAGE) throw new HttpError(400, `1〜${MAX_MESSAGE}文字で書いてください`);
+      if (alive(chatGui(runsRoot))) throw new HttpError(409, '窓口役が前のメッセージに答えています');
       const at = new Date().toISOString();
       let toRun: string | undefined;
       if (b?.toRun === true) {
         const dir = path.join(runsRoot, 'runs');
         const going = fs.existsSync(dir) ? fs.readdirSync(dir).find((id) => runBrief(path.join(dir, id)).status === 'running') : undefined;
-        if (!going) throw new HttpError(409, 'no run is going');
+        if (!going) throw new HttpError(409, '動いている実行がありません');
         noteToRun(path.join(dir, going), text, at);
         toRun = going;
       }
@@ -471,10 +495,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'POST /api/transcripts-import': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
-      if (!readProject(runsRoot)) throw new HttpError(400, 'this folder was not created here');
+      if (!readProject(runsRoot)) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
       const source = sourceOf(runsRoot) ?? (typeof b?.source === 'string' ? b.source : '');
-      if (!source || !path.isAbsolute(source)) throw new HttpError(400, 'which folder were these conversations about?');
-      if (alive(historyGui(runsRoot))) throw new HttpError(409, 'the summarizer is still working');
+      if (!source || !path.isAbsolute(source)) throw new HttpError(400, 'どのフォルダについての会話かを書いてください');
+      if (alive(historyGui(runsRoot))) throw new HttpError(409, '要約役がまだ動いています');
       const items = Array.isArray(b?.items) ? b.items.filter((x: any) => (x?.kind === 'claude' || x?.kind === 'codex') && typeof x.id === 'string') : [];
       let copied: string[];
       try { copied = copyTranscripts(runsRoot, source, items); } catch (e) { throw new HttpError(400, (e as Error).message); }
@@ -498,14 +522,14 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'GET /api/vm-log': (q) => {
       const name = q.get('name') ?? '';
-      if (!SAFE.test(name)) throw new HttpError(400, 'bad VM name');
+      if (!SAFE.test(name)) throw new HttpError(400, 'VM の名前が正しくありません');
       return { log: fs.existsSync(vmLogFile(name)) ? tail(vmLogFile(name), 80) : null, running: alive(path.join(vmJobsDir(), `${name}.json`)) };
     },
     'POST /api/vm-prepare': (_q, b) => {
       let c;
       try { c = prepareCommand(STUDIO_DIR, b?.name, b?.recipe, b?.reuse === true); } catch (e) { throw new HttpError(400, (e as Error).message); }
       const gui = path.join(vmJobsDir(), `${b.name}.json`);
-      if (alive(gui)) throw new HttpError(409, 'that VM is being prepared already');
+      if (alive(gui)) throw new HttpError(409, 'その VM は準備中です');
       fs.mkdirSync(vmJobsDir(), { recursive: true });
       const pid = scriptSpawner(c.cmd, c.args, c.env, path.join(vmJobsDir(), `${b.name}.console.log`));
       const g: GuiRun = { pid, startedAt: new Date().toISOString(), log: vmLogFile(b.name), action: 'start' };
@@ -520,8 +544,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/preflight': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
       const p = readProject(runsRoot);
-      if (!p) throw new HttpError(400, 'this folder was not created here');
-      if (busy(runsRoot) || alive(preflightGui(runsRoot))) throw new HttpError(409, 'a run or a preflight of this project is going');
+      if (!p) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
+      if (busy(runsRoot) || alive(preflightGui(runsRoot))) throw new HttpError(409, 'このプロジェクトの実行か事前確認が動いています');
       const o = p.options;
       const args = ['preflight', '--all-roles', ...rolesArgs(root), '--workdir', p.workdir, '--runs-root', path.join(runsRoot, 'preflight'), '--id', `pf-${Date.now().toString(36)}`,
         ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t])];
@@ -540,15 +564,15 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/recheck': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
-      if (!s) throw new HttpError(400, 'this run has no saved state');
-      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'a run of this project is already running');
+      if (!s) throw new HttpError(400, '保存された状態がありません');
+      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       const r = recheckSafety(openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot)), claudeAdapter, new Date().toISOString());
       return { cleared: r.cleared, message: r.message };
     },
     'POST /api/stop': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       const g = fs.existsSync(guiFile(runRoot)) ? (JSON.parse(fs.readFileSync(guiFile(runRoot), 'utf8')) as GuiRun) : null;
-      if (!g || !isAlive(g.pid)) throw new HttpError(409, 'no running process that this screen started; a run started from a terminal is stopped there');
+      if (!g || !isAlive(g.pid)) throw new HttpError(409, 'この画面から始めた実行ではないため、ここでは止められません。ターミナルで始めた実行は、ターミナルで止めてください');
       process.kill(g.pid, 'SIGTERM'); // the loop stops its CLI too and saves its state; the same run can be resumed
       return { stopped: g.pid };
     },
@@ -567,19 +591,19 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app\.js|panels\.js|setup\.js|style\.css)$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|panels|setup|watch|project)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];
-      if (!h) throw new HttpError(404, 'not found');
+      if (!h) throw new HttpError(404, '見つかりません');
       let body: unknown = null;
       if (req.method === 'POST') {
-        if (req.headers['x-studio-token'] !== token) throw new HttpError(403, 'missing or wrong token');
+        if (req.headers['x-studio-token'] !== token) throw new HttpError(403, '画面が古くなっています。ページを読み込み直してください');
         const origin = req.headers.origin;
         if (origin && !allowedHosts().some((x) => origin === `http://${x}`)) throw new HttpError(403, 'wrong origin');
         const chunks: Buffer[] = []; let size = 0;
-        for await (const c of req) { size += (c as Buffer).length; if (size > 1_000_000) throw new HttpError(413, 'too large'); chunks.push(c as Buffer); }
-        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new HttpError(400, 'body is not JSON'); }
+        for await (const c of req) { size += (c as Buffer).length; if (size > 1_000_000) throw new HttpError(413, '送る内容が大きすぎます'); chunks.push(c as Buffer); }
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new HttpError(400, '送られた内容を読めませんでした'); }
       }
       const out = await h(url.searchParams, body);
       if (out instanceof Binary) return send(200, out.data, out.type);

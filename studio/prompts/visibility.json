@@ -9,6 +9,7 @@
     "review": ["spec", "prevVersion"],
     "audit": ["spec", "criteria", "prevVersion", "prevFindings", "changedFiles", "builderReport"],
     "council": ["spec", "criteria", "prevAudit", "reports"],
+    "dissent": ["spec", "criteria", "prevAudit"],
     "chair": ["spec", "criteria", "prevAudit", "reports"]
   }
 }

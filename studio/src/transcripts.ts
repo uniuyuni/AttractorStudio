@@ -108,14 +108,14 @@ export function sessionText(t: TranscriptInfo): string {
 
 /** Copies the chosen sessions (by id, looked up again here: the GUI never sends a path) into history/raw/. */
 export function copyTranscripts(runsRoot: string, source: string, chosen: { kind: TranscriptKind; id: string }[], home = os.homedir()): string[] {
-  if (!chosen.length || chosen.length > MAX_SELECTED) throw new Error(`choose 1 to ${MAX_SELECTED} conversations`);
+  if (!chosen.length || chosen.length > MAX_SELECTED) throw new Error(`会話を1〜${MAX_SELECTED}件選んでください`);
   const all = listTranscripts(source, home);
   const raw = path.join(historyDir(runsRoot), 'raw');
   fs.rmSync(raw, { recursive: true, force: true });
   fs.mkdirSync(raw, { recursive: true });
   return chosen.map((c) => {
     const t = all.find((x) => x.kind === c.kind && x.id === c.id);
-    if (!t) throw new Error(`no such conversation for this project: ${c.kind} ${c.id}`);
+    if (!t) throw new Error(`その会話は見つかりませんでした: ${c.kind} ${c.id}`);
     const out = path.join(raw, `${t.kind}-${t.id.replace(/[^A-Za-z0-9._-]/g, '_')}.md`);
     fs.writeFileSync(out, sessionText(t));
     return out;
