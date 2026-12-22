@@ -27,7 +27,7 @@ async function projectView(show, name, tab = '') {
   ];
   flash = null;
   const running = p.runs.find((r) => r.status === 'running');
-  const body = !p.managed || tab === '' ? await projectNow(name, p, running) : tab === 'start' ? await projectStart(name, p, !!running) : [await settingsCard(name, p, !!running), await historyCard(name)];
+  const body = !p.managed || tab === '' ? await projectNow(name, p, running) : tab === 'start' ? await projectStart(name, p, !!running) : [await settingsCard(name, p, !!running), await projectRulesCard(name), await historyCard(name)];
   show(head, body);
   return running || p.define === 'running' ? 5000 : 10000;
 }

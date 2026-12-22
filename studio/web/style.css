@@ -217,3 +217,4 @@ a.button { padding: 7px 16px; border-radius: 8px; font-weight: 600; border: 1px 
 .member.dissent { background: color-mix(in srgb, var(--warn) 6%, var(--card)); }
 .project-card > .row + .row { margin: 8px 0; }
 .project-card .passes { height: 28px; } .project-card .passes > span { max-height: 28px; }
+#rule-editor { scroll-margin-top: 5rem; }

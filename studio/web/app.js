@@ -367,6 +367,7 @@ async function runView(show, name, id, tab = '') {
     !running && b.active ? h('p', { class: 'small warn' }, `${roleName(b.active.role)}（${modelName(b.active.model)}）の途中で止まりました。`) : null,
     costBar(b.costUsd, b.maxCostUsd), passes(b.passHistory, b.criteria),
     h('div', { class: 'small muted' }, [s?.config ? pbName(s.config.playbook || 'build') : null, s ? `役が動いた時間 ${mins(s.elapsedMs)}` : null, `最終更新 ${ago(b.lastActivity)}`, paid ? '費用は、API ならいくらかの目安です（サブスクなので請求はありません）' : null].filter(Boolean).join(' ・ ')),
+    d.rules?.length ? h('div', { class: 'small muted' }, `この実行に渡したルール: ${d.rules.map((r) => r.split('@')[0]).join('、')}`) : null,
     s?.kept?.length ? h('p', { class: 'small warn' }, `作業フォルダを戻す前に、そのときの中身を残しました（あなたが途中で直したものも入っています）: ${s.kept.map((k) => k.ref).join('、')}（git checkout <名前> -- . で取り出せます）`) : null,
     s?.skipped?.length ? h('p', { class: 'small warn' }, `事前確認が通らず、外した役があります: ${s.skipped.map((k) => `${roleName(k.role)}（${modelName(k.model)}、${k.round ? k.round + '巡' : '開始前'}）`).join('、')}。ほかの役はそのまま進めました。`) : null,
     after ? null : msg);
@@ -512,7 +513,8 @@ async function newView(show) {
       h('p', { class: 'small muted' }, '「完了」の意味です。監査役が1項目ずつ、確かめ方に書いた方法で判定します。必須の項目がすべて合格すると完了です。要望を書いたときは空でも構いません（聞き取り役が書きます）。'),
       h('table', { class: 'crit' }, h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, '内容'), h('th', {}, '確かめ方'), h('th', {}, '必須'), h('th'))), rows),
       h('button', { onclick: () => addRow() }, '行を追加')),
-    h('div', { class: 'card' }, h('label', {}, 'プロジェクトの決まり'), f.rules),
+    h('div', { class: 'card' }, h('label', {}, 'プロジェクトの決まり'), f.rules,
+      h('p', { class: 'small muted' }, '言語ごとの書き方やフォルダ構成は、', h('a', { href: '#/rules' }, 'ルール'), 'の画面で共通に決められます。作ったあと、プロジェクトの設定で変えることもできます。')),
     h('div', { class: 'card' }, h('h2', {}, '進め方'),
       h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
       h('div', { class: 'two' }, h('div', {}, h('label', {}, '設計（作る役）のモデル'), f.build), h('div', {}, h('label', {}, 'コーディングのモデル'), f.coder)),
@@ -551,6 +553,7 @@ async function render(auto = false) {
     else if (parts[0] === 'import') again = await importView(shown);
     else if (parts[0] === 'vms') again = await vmsView(shown);
     else if (parts[0] === 'ai') again = await aiView(shown);
+    else if (parts[0] === 'rules') again = await rulesView(shown);
     else if (parts[0] === 'skills') again = await skillsView(shown);
     else if (parts[0] === 'p' && parts[1]) again = await projectView(shown, parts[1], parts[2]);
     else if (parts[0] === 'r' && parts[1] && parts[2]) again = await runView(shown, parts[1], parts[2], parts[3]);

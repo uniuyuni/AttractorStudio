@@ -90,7 +90,9 @@ The dispatcher (`studio dispatch`, or the GUI's "今回の進め方" card) reads
 
 ## Rules and skills (three layers)
 
-Every role prompt is framed with: (1) `rules/fixed.md`, the same for every role and project, changed only by a person; (2) the project rules given with `loop --rules FILE`; (3) the skills named per role in `config/roles.json` (`skills/<name>.md`). The CLIs run with their own settings, memories and skills switched off, so this is the only way such material reaches a role. The versions in force are stored with the run (`loop/context.json`) and in the ledger. The improver can edit the role instructions only; for the other layers it writes `suggestions`, which are shown to the person and never applied.
+Every role prompt is framed with: (1) `rules/fixed.md`, the same for every role and project, changed only by a person; (2) the person's rules (below); (3) the skills named per role in `config/roles.json` (`skills/<name>.md`). The CLIs run with their own settings, memories and skills switched off, so this is the only way such material reaches a role. The versions in force are stored with the run (`loop/context.json`) and in the ledger. The improver can edit the role instructions only; for the other layers it writes `suggestions`, which are shown to the person and never applied.
+
+**The person's rules** (`src/rules.ts`, page "ルール" and each project's settings): coding conventions and folder structure, one Markdown file per subject, with `globs` in its head saying which files it is about (the form of rulesync and Claude Code). Shared rules are in `<projects root>/rules/`, a project's own in `<records>/project/rules/` (the same name replaces the shared one), its free notes in `<records>/project/rules.md`. A run gets a rule when its work folder has matching files (all of them while the folder has no source yet); a project can set one to always or never. `rules/library/` holds samples for Swift, Python, TypeScript and Kotlin/Android, used only once the person adds them. Inspections do not get the rules.
 
 ## Hand-over (STATUS.md)
 

@@ -78,7 +78,7 @@ export function loadState(d: RunDir): LoopState | null {
 }
 
 /** The rules and skills in force for a run; stored with the run so a resume uses the same text. */
-export interface LoopContext { fixed: string; projectRules: string | null; skills: { build: Skill[]; audit: Skill[] } }
+export interface LoopContext { fixed: string; projectRules: string | null; skills: { build: Skill[]; audit: Skill[] }; /** The person's rules in it, as name@version (see rules.ts). */ rules?: string[] }
 const contextPath = (d: RunDir) => path.join(loopDir(d), 'context.json');
 export function loadContext(d: RunDir): LoopContext {
   if (fs.existsSync(contextPath(d))) return JSON.parse(fs.readFileSync(contextPath(d), 'utf8')) as LoopContext;

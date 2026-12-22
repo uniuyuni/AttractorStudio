@@ -15,7 +15,7 @@ import path from 'node:path';
 import { rolesArgs } from './roles.ts';
 import { execFileSync } from 'node:child_process';
 import { CATALOG_DIR, loadCatalog, playbook as activePlaybook, type Catalog, type Playbook } from './catalog.ts';
-import { inputsDir, readState, skillArgs, type Project } from './projects.ts';
+import { inputsDir, readState, ruleArgs, skillArgs, type Project } from './projects.ts';
 import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
 
@@ -107,8 +107,7 @@ export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c:
     if (o.codeReview) a.push('--code-review');
     if (o.council === false) a.push('--no-council');
   }
-  const rules = path.join(inputsDir(p.runsRoot), 'rules.md');
-  if (fs.existsSync(rules)) a.push('--rules', rules);
+  a.push(...ruleArgs(p));
   if (o.buildModel) a.push('--build-model', o.buildModel);
   if (o.coderModel && !o.singleBuilder) a.push('--coder-model', o.coderModel);
   if (o.auditModel) a.push('--audit-model', o.auditModel);

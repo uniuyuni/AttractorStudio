@@ -20,6 +20,7 @@ import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
 import { clisOf, loadRoles } from './roles.ts';
 import { frame, loadFixedRules, loadSkill } from './context.ts';
+import { composeRules, parseChoices, pickRules, readRules, workFiles } from './rules.ts';
 import { LENSES, planLens, stageLens, type LensName } from './lens.ts';
 import { checkAnswerKey } from './inspect.ts';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +55,7 @@ const USAGE = `usage:
   studio loop --workdir DIR --spec F --criteria F --model M [--build-model M] [--audit-model M]
               [--auth A] [--build-auth A] [--audit-auth A] [--max-rounds 3] [--max-cost 15] [--timeout-min 45]
               [--total-min N] [--runs-root DIR] [--id ID] [--ledger F] [--roles F] [--rules F]
+              [--rules-shared DIR] [--rules-own DIR] [--rule-choice NAME=always|never]...   (the person's rules per language, see src/rules.ts)
               [--coder-model M] [--single-builder]  (by default the build is split: --build-model is the lead who plans,
               the coder writes the code, an independent review follows, the coder answers it; --single-builder = one builder does all)
               [--no-council]  (by default a council meets when the work is stuck: see src/council.ts)
@@ -120,7 +122,7 @@ const USAGE = `usage:
 
 const OPTIONS = {
   cli: { type: 'string' }, auth: { type: 'string' },
-  ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' },
+  ledger: { type: 'string' }, roles: { type: 'string' }, rules: { type: 'string' }, 'rules-shared': { type: 'string' }, 'rules-own': { type: 'string' }, 'rule-choice': { type: 'string', multiple: true },
   'spec-review': { type: 'boolean' }, 'code-review': { type: 'boolean' },
   root: { type: 'string' }, port: { type: 'string' }, name: { type: 'string' }, from: { type: 'string' },
   'all-roles': { type: 'boolean' }, lens: { type: 'string' }, target: { type: 'string' }, context: { type: 'string', multiple: true }, step: { type: 'string' }, run: { type: 'string', multiple: true },
@@ -343,8 +345,12 @@ async function main(): Promise<number> {
       };
       const forBuild = own(v['skill-build']); const forAudit = own(v['skill-audit']);
       const skillDir = forBuild.readable ?? forAudit.readable;
+      const free = v.rules ? fs.readFileSync(path.resolve(v.rules), 'utf8') : null;
+      const from = (d: string | undefined) => (d ? readRules(path.resolve(d)) : []);
+      const rules = composeRules(pickRules(from(v['rules-shared']), from(v['rules-own']), parseChoices(v['rule-choice'] ?? []), workFiles(workdir)), free);
+      if (rules.used.length) console.log(`rules: ${rules.used.join(', ')}`);
       const context = {
-        fixed: loadFixedRules(), projectRules: v.rules ? fs.readFileSync(path.resolve(v.rules), 'utf8') : null,
+        fixed: loadFixedRules(), projectRules: rules.text, rules: rules.used,
         skills: { build: [...roles.skills.build.map((n) => loadSkill(n)), ...forBuild.skills], audit: [...roles.skills.audit.map((n) => loadSkill(n)), ...forAudit.skills] },
       };
       createLoop({

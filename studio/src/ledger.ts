@@ -30,7 +30,7 @@ export interface LedgerEntry {
     /** Hash of prompts/*.md: tells runs under different instruction texts apart. */
     promptsSha: string;
     /** Versions of the fixed rules, the project rules and the skills in force (absent for runs before these existed). */
-    context?: { fixedSha: string; rulesSha: string | null; skills: { build: string[]; audit: string[] } };
+    context?: { fixedSha: string; rulesSha: string | null; rules?: string[]; skills: { build: string[]; audit: string[] } };
     /** The playbook the run started with (absent for runs before playbooks existed = build). */
     playbook?: string;
     /** Moves between playbooks during the run, "from->to: reason". */
@@ -123,6 +123,6 @@ export function ledgerFromRunDir(runRoot: string, prompts?: string): LedgerEntry
   const last = lastFile ? (JSON.parse(fs.readFileSync(path.join(runRoot, lastFile), 'utf8')) as Audit) : null;
   const ctxFile = path.join(loop, 'context.json');
   const c = fs.existsSync(ctxFile) ? JSON.parse(fs.readFileSync(ctxFile, 'utf8')) : null;
-  const context = c ? contextVersion(c.fixed, c.projectRules, c.skills) : undefined;
+  const context = c ? contextVersion(c.fixed, c.projectRules, c.skills, c.rules) : undefined;
   return buildLedgerEntry(s, criteria, last, fs.readFileSync(path.join(loop, 'spec.md'), 'utf8'), prompts ?? promptsSha(), context);
 }

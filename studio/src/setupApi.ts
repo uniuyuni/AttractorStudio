@@ -13,13 +13,15 @@ import { CLI_IDS, cliFor, modelCatalog, modelInfo, VENDORS, type Vendor } from '
 import { clisOf, councilModels, loadPresets, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, saveRoles, usePreset, type RolesChoice } from './roles.ts';
 import type { ScriptSpawner } from './serve.ts';
 import { approveSkill, fetchSkills, importFound, importSkill, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
-import { listProjects, tail, type GuiRun } from './projects.ts';
+import { inputsDir, listProjects, readProject, tail, updateOptions, type GuiRun, type Project } from './projects.ts';
+import { composeRules, freeRulesFile, libraryRules, localRules, ownRulesDir, pickRules, readLocalRule, readRules, removeRule, ruleNotes, saveRule, sharedRulesDir, workFiles, type Rule } from './rules.ts';
 
 export interface SetupContext {
   root: string;
   alive: (gui: string) => boolean;
   spawnTracked: (gui: string, args: string[], log: string, fresh?: boolean) => GuiRun;
   scriptSpawner: ScriptSpawner;
+  runsRootOf: (project: unknown) => string;
   fail: (code: number, message: string) => Error;
   /** Test seam: asking the real CLIs is slow and depends on the machine. */
   status?: () => Promise<CliStatus[]>;
@@ -35,6 +37,10 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
   const vendorId = (v: unknown): Vendor => { const id = VENDORS.find((x) => x === v); if (!id) throw c.fail(400, 'その会社は知りません'); return id; };
   /** A refusal the person can act on, not a server error. */
   const told = async <T>(f: () => T | Promise<T>): Promise<T> => { try { return await f(); } catch (e) { throw c.fail(400, (e as Error).message); } };
+
+  const projectOf = (name: unknown): Project => { const p = readProject(c.runsRootOf(name)); if (!p) throw c.fail(400, 'コマンドで始めたプロジェクトのルールは、ここでは変えられません'); return p; };
+  const rulesDirOf = (b: any) => (b?.project ? ownRulesDir(projectOf(b.project).runsRoot) : sharedRulesDir(root));
+  const ruleView = (r: Rule) => ({ name: r.name, description: r.description, globs: r.globs, sources: r.sources, body: r.body, text: r.text, notes: ruleNotes(r) });
 
   /** The last confinement check of one CLI with one billing. */
   const check = (cli: string, auth: string) => {
@@ -128,6 +134,35 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       return c.spawnTracked(path.join(guidanceDir(root), `${v}.gui.json`), ['guidance-refresh', '--vendor', v, '--root', root, ...rolesArgs(root)], path.join(guidanceDir(root), `${v}.log`), true);
     },
     'POST /api/guidance-decide': (_q, b) => told(() => { decideDraft(root, vendorId(b?.vendor), b?.accept === true, typeof b?.text === 'string' ? b.text : undefined); return { ok: true }; }),
+    // ---- the person's rules: shared, and one project's ----
+    'GET /api/rules': () => {
+      const shared = readRules(sharedRulesDir(root)).map(ruleView);
+      return { shared, library: libraryRules().map((r) => ({ ...ruleView(r), added: shared.some((s) => s.name === r.name) })) };
+    },
+    'GET /api/rules-local': () => ({ found: localRules() }),
+    'GET /api/rule-local': (q) => told(() => ({ text: readLocalRule(q.get('place'), q.get('file')) })),
+    'GET /api/project-rules': (q) => {
+      const p = projectOf(q.get('project'));
+      const free = fs.existsSync(freeRulesFile(p.runsRoot)) ? fs.readFileSync(freeRulesFile(p.runsRoot), 'utf8') : '';
+      const picked = pickRules(readRules(sharedRulesDir(root)), readRules(ownRulesDir(p.runsRoot)), p.options.rules ?? {}, workFiles(p.workdir));
+      return { free, rules: picked.map((r) => ({ ...ruleView(r), layer: r.layer, replaces: r.replaces, choice: r.choice, used: r.used, why: r.why })), chars: composeRules(picked, free).text?.length ?? 0 };
+    },
+    // Without `project` the shared rules are meant. A run already going keeps the text it started with.
+    'POST /api/rule-save': (_q, b) => told(() => ruleView(saveRule(rulesDirOf(b), b?.name, b?.text, b?.replace === true))),
+    'POST /api/rule-remove': (_q, b) => told(() => { removeRule(rulesDirOf(b), b?.name); return { ok: true }; }),
+    'POST /api/rule-choice': (_q, b) => told(() => {
+      const p = projectOf(b?.project);
+      const { [String(b?.name)]: _old, ...rest } = p.options.rules ?? {};
+      updateOptions(p.runsRoot, { rules: b?.choice === 'auto' ? rest : { ...rest, [String(b?.name)]: b?.choice } });
+      return { ok: true };
+    }),
+    'POST /api/project-rules': (_q, b) => told(() => {
+      const p = projectOf(b?.project);
+      const text = typeof b?.text === 'string' ? b.text.trim() : '';
+      if (text.length > 20_000) throw new Error('長すぎます（上限 20000文字）');
+      if (text) { fs.mkdirSync(inputsDir(p.runsRoot), { recursive: true }); fs.writeFileSync(freeRulesFile(p.runsRoot), text + '\n'); } else fs.rmSync(freeRulesFile(p.runsRoot), { force: true });
+      return { ok: true };
+    }),
     // ---- the skill library ----
     'GET /api/skills': () => {
       const used: Record<string, string[]> = {};

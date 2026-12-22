@@ -4,6 +4,7 @@
  * Records folders without `project.json` (runs started from the command line) are listed too, for monitoring and resuming.
  * Everything here is plain file I/O; starting processes lives in serve.ts.
  */
+import { freeRulesFile, ownRulesDir, RULE_NAME, sharedRulesDir, type RuleChoice } from './rules.ts';
 import { TOOLKITS } from './toolkits.ts';
 import { checkAnswerKey, type AnswerKey } from './inspect.ts';
 import fs from 'node:fs';
@@ -49,6 +50,8 @@ export interface ProjectOptions {
   testCmd?: string;
   /** Approved skills of the person's library (skillLibrary.ts) for the makers and for the auditor. */
   skills?: { build: string[]; audit: string[] };
+  /** Rules (rules.ts) this project always or never uses; the others go by the files in the work folder. */
+  rules?: Record<string, RuleChoice>;
 }
 
 export interface Project {
@@ -91,6 +94,7 @@ export function chooseWorkdir(root: string, name: string, folder?: string, opts:
   const realRoot = fs.realpathSync(root);
   if (!folder) {
     const w = path.join(realRoot, name);
+    if (['rules', 'skills', 'guidance'].includes(name)) throw new Error(`この名前は studio が使っています。別の名前にしてください: ${name}`);
     if (fs.existsSync(w)) throw new Error(`もうあります: ${w}`);
     return { workdir: w, existing: false };
   }
@@ -151,6 +155,8 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   const skillList = (l: unknown) => Array.isArray(l) && l.length <= 10 && l.every((n) => typeof n === 'string' && SKILL_NAME.test(n));
   if (d.skills !== undefined && !(skillList(d.skills?.build) && skillList(d.skills?.audit))) errs.push('スキルの選び方が正しくありません（役ごとに10個まで）');
   else if (d.skills) { if (d.skills.build.length + d.skills.audit.length) d.skills = { build: [...d.skills.build], audit: [...d.skills.audit] }; else delete d.skills; }
+  if (d.rules !== undefined && !(d.rules && typeof d.rules === 'object' && Object.entries(d.rules).every(([n, c]) => RULE_NAME.test(n) && (c === 'always' || c === 'never')))) errs.push('ルールの選び方が正しくありません');
+  else if (d.rules && !Object.keys(d.rules).length) delete d.rules;
   if (errs.length) throw new Error(errs.join('; '));
   return d;
 }
@@ -367,6 +373,13 @@ export function skillArgs(p: Project): string[] {
   return s ? ['--skills-root', path.dirname(p.runsRoot), ...s.build.flatMap((n) => ['--skill-build', n]), ...s.audit.flatMap((n) => ['--skill-audit', n])] : [];
 }
 
+/** The person's rules (see rules.ts). Which of them a run gets is decided when it starts, from its work folder. */
+export function ruleArgs(p: Project): string[] {
+  const free = freeRulesFile(p.runsRoot);
+  return ['--rules-shared', sharedRulesDir(path.dirname(p.runsRoot)), '--rules-own', ownRulesDir(p.runsRoot),
+    ...Object.entries(p.options.rules ?? {}).flatMap(([n, c]) => ['--rule-choice', `${n}=${c}`]), ...(fs.existsSync(free) ? ['--rules', free] : [])];
+}
+
 /** An inspection: the request and the answer key live in the records folder, where no role can read them. */
 function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
   const o = p.options;
@@ -386,8 +399,7 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
     '--request', plan.request, '--spec', plan.spec, '--criteria', plan.criteria, '--max-cost', String(maxCostUsd), '--compare-base',
     '--code-review']; // a fix to existing code always gets an independent review (what the change makes grow, among others)
-  const rules = path.join(inputsDir(p.runsRoot), 'rules.md');
-  if (fs.existsSync(rules)) a.push('--rules', rules);
+  a.push(...ruleArgs(p));
   if (o.coderModel) a.push('--coder-model', o.coderModel);
   if (o.auditModel) a.push('--audit-model', o.auditModel);
   a.push(...toolArgs(o));
@@ -406,8 +418,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   const a = ['loop', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
     '--spec', path.join(inputsDir(p.runsRoot), 'spec.md'), '--criteria', path.join(inputsDir(p.runsRoot), 'criteria.json'),
     '--max-cost', String(maxCostUsd ?? o.maxCostUsd), '--max-rounds', String(o.maxRounds)];
-  const rules = path.join(inputsDir(p.runsRoot), 'rules.md');
-  if (fs.existsSync(rules)) a.push('--rules', rules);
+  a.push(...ruleArgs(p));
   a.push(...modelArgs(o));
   if (o.singleBuilder) a.push('--single-builder');
   if (o.specReview) a.push('--spec-review');

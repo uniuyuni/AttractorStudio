@@ -27,7 +27,7 @@ import { activityDetail, newestShot, runActivity } from './activity.ts';
 import { councilViews } from './councilView.ts';
 import { recheckSafety } from './recheck.ts';
 import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
-import { answersPath } from './loop.ts';
+import { answersPath, type LoopContext } from './loop.ts';
 import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
 import { prepareFix } from './fixFromInspection.ts';
@@ -194,7 +194,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   };
 
   const api: Record<string, (q: URLSearchParams, body: any) => unknown | Promise<unknown>> = {
-    ...setupApi({ root, alive, spawnTracked, scriptSpawner, fail: (code, m) => new HttpError(code, m), ...(o.cliStatus ? { status: o.cliStatus } : {}) }),
+    ...setupApi({ root, alive, spawnTracked, scriptSpawner, runsRootOf, fail: (code, m) => new HttpError(code, m), ...(o.cliStatus ? { status: o.cliStatus } : {}) }),
     // Everything the sidebar and the overview show: how each project looks, what is running (role, model, what it is
     // doing), and what waits for the person.
     'GET /api/projects': () => {
@@ -227,6 +227,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
+        rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
         explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null),
       };
     },
@@ -603,7 +604,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app|panels|setup|watch|project)\.js$|^\/style\.css$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];
