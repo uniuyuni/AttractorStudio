@@ -124,6 +124,6 @@ itself, next to the confinement. Choosing the tool set `android` for a project i
   helper `.studio-android/device` (install, start, shot, ui, tap, swipe, type, log, test ...). It gets no shell in the phone.
 - The phone is a new, empty virtual device for each role, started at its first request and deleted afterwards. Your own
   virtual devices, your adb and connected phones are not touched.
-- It has no network: the emulator runs under a sandbox rule that refuses every outgoing connection, and it is used only
+- It has no network: the emulator is started with both its networks restricted, and it is used only
   after a check from inside it has shown that this Mac cannot be reached (`src/android.ts`, `walled`).
 - Needs from Android Studio: the emulator and one phone system image. `studio android-check` tries all of it, free.

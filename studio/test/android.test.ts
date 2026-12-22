@@ -79,14 +79,16 @@ const make = (calls: string[][], o: Parameters<typeof fakeHost>[1] = {}, sdk: st
   return { wd, home, broker: new AndroidBroker({ workdir: wd, logFile: path.join(tmp(), 'vm', 'a.log'), host: fakeHost(calls, o), pollMs: 10, sdk, home }) };
 };
 
-test('AndroidBroker: starts at the first request, under the network rule, on a device of its own, and leaves nothing behind', async () => {
+test('AndroidBroker: starts at the first request, cut off from the network, on a device of its own, and leaves nothing behind', async () => {
   const calls: string[][] = []; const { wd, home, broker } = make(calls);
   await broker.start();
   assert.equal(calls.length, 0, 'no emulator until the role asks for it');
   const sh = (...a: string[]) => new Promise<{ code: number; out: string }>((done) => execFile('bash', [path.join(wd, ANDROID_DIR, 'device'), ...a], (err, stdout) => done({ code: err ? Number(err.code) : 0, out: stdout })));
   assert.deepEqual(await sh('ping'), { code: 0, out: 'ok\n' });
   const started = calls.find((c) => c[0] === 'start')!;
-  assert.equal(started[started.indexOf('sandbox-exec') + 2], WALL);
+  assert.deepEqual(started.slice(-WALL.length), WALL);
+  assert.equal(WALL.filter((a) => a === 'restrict=y').length, 2, 'wired and Wi-Fi');
+  assert.ok(started.some((a) => /^ANDROID_ADB_SERVER_PORT=156\d\d$/.test(a)), 'it announces itself to our adb server, not the person\'s');
   assert.ok(started.includes('-no-window') && started.some((a) => a.startsWith(`ANDROID_AVD_HOME=${home}/tmp-`)));
   for (const c of calls.filter((x) => x[0] === 'env')) assert.ok(c.includes('-P') && c.includes('ADB_LOCAL_TRANSPORT_MAX_PORT=5553'), 'never the person\'s adb server');
   assert.equal((await sh('shot', 'first')).code, 0);

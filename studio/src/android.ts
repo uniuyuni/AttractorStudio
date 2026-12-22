@@ -6,8 +6,8 @@
  * deleted afterwards; the person's own virtual devices are never used, since they may hold accounts and data.
  *
  * Network: an emulator normally reaches the internet, and this Mac's own local services at 10.0.2.2. It is started
- * under a macOS sandbox rule that refuses every connection it tries to open, and before the first action a check from
- * inside the device proves that (see `walled`); without the proof the emulator is not used. The broker talks to it
+ * with both of its networks cut off from everything (WALL), and before the first action a check from inside the device
+ * proves that (see `walled`); without the proof the emulator is not used. The broker talks to it
  * through an adb server of its own, on its own port, so the person's adb and devices are left alone.
  */
 import fs from 'node:fs';
@@ -19,8 +19,8 @@ import { copyPlain } from './safeFs.ts';
 
 export const ANDROID_DIR = '.studio-android';
 const WIDTH = 720; const HEIGHT = 1600; const DENSITY = 320;
-/** Refuses every connection the emulator opens, name lookups included. It can still be connected to (adb). */
-export const WALL = '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(deny network-outbound (literal "/private/var/run/mDNSResponder"))';
+/** The emulator's own network, wired and Wi-Fi, with nothing behind it. Airplane mode alone does not close it. */
+export const WALL = ['-network-user-mode-options', 'restrict=y', '-wifi-user-mode-options', 'restrict=y'];
 
 /** The Android SDK of this Mac: where Android Studio puts it, unless the environment says otherwise. */
 export function findSdk(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string | null {
@@ -235,8 +235,9 @@ export class AndroidBroker extends Broker {
     // The small shell around the emulator ends it, and deletes the device, also when the studio itself dies.
     const watch = 'studio=$1; dir=$2; shift 2; "$@" & e=$!; while kill -0 "$studio" 2>/dev/null && kill -0 "$e" 2>/dev/null; do sleep 2; done; kill "$e" 2>/dev/null; kill -0 "$studio" 2>/dev/null || { "$ADB" -P "$ADB_PORT" kill-server; sleep 3; rm -rf "$dir"; }';
     this.stopEmulator = this.host.start('env', [`ANDROID_AVD_HOME=${dir}`, `ANDROID_SDK_ROOT=${this.sdk}`, `ANDROID_HOME=${this.sdk}`,
-      `ADB=${path.join(this.sdk, 'platform-tools/adb')}`, `ADB_PORT=${this.port + 10_000}`, 'bash', '-c', watch, 'studio-phone', String(process.pid), dir,
-      'sandbox-exec', '-p', WALL, emulator, '-avd', 'studio', '-port', String(this.port), '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot'], this.logFile);
+      `ADB=${path.join(this.sdk, 'platform-tools/adb')}`, `ADB_PORT=${this.port + 10_000}`, `ANDROID_ADB_SERVER_PORT=${this.port + 10_000}`, 'bash', '-c', watch, 'studio-phone', String(process.pid), dir,
+      // Drawn in software: slower than the Mac's graphics, but it needs nothing from the Mac's screen.
+      emulator, '-avd', 'studio', '-port', String(this.port), '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-gpu', 'swiftshader_indirect', ...WALL], this.logFile);
     this.log(`starting ${image.api} ${image.tag} on port ${this.port}`);
     let tries = 0;
     const up = await this.until(150, async () => {
