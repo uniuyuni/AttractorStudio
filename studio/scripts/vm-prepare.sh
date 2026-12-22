@@ -9,8 +9,9 @@
 # PREP_SCRIPT may be several scripts joined by commas; they run in that order, and the first that fails ends it.
 # Each script's "# Holds: ..." line goes into ~/STUDIO-VM.md in the VM, where the roles read what is installed.
 # GOLD=NAME starts from another VM than studio-gui-base (a copy shares its unchanged blocks and takes no time).
+# DISK_GB=N makes the VM's disk N GB large when it is smaller (it takes that room on the Mac only as it fills).
 #
-# Usage: [REPLACE=1|REUSE=1] [SHARE...=HOST_DIR] [GOLD=NAME] scripts/vm-prepare.sh NAME PREP_SCRIPT[,PREP_SCRIPT...] [LOG_DIR]   (LOG_DIR default ~/Prototype/AttractorStudio/vm-logs;
+# Usage: [REPLACE=1|REUSE=1] [SHARE...=HOST_DIR] [GOLD=NAME] [DISK_GB=N] scripts/vm-prepare.sh NAME PREP_SCRIPT[,PREP_SCRIPT...] [LOG_DIR]   (LOG_DIR default ~/Prototype/AttractorStudio/vm-logs;
 #   REPLACE=1 deletes an existing VM of that name first; REUSE=1 reruns the script in it)
 #   e.g. scripts/vm-prepare.sh studio-gui-color trials/color-enhancer/vm-prepare.sh
 set -euo pipefail
@@ -34,6 +35,7 @@ if "$TART" list --quiet 2>/dev/null | grep -qx "$NAME"; then
 else
   "$TART" clone "$GOLD" "$NAME"
 fi
+[ -z "${DISK_GB:-}" ] || "$TART" set "$NAME" --disk-size "$DISK_GB" || echo "(the disk stays as it is; it can only grow)"
 # SHARE=PATH, SHARE_ANDROID=PATH, SHARE_PROJECT=PATH: lend the VM a host folder, read-only, only for this install (seen in
 # the VM as host, android and project in "/Volumes/My Shared Files").
 # The roles later get copies of NAME, which are started without it.
@@ -44,6 +46,7 @@ for _ in $(seq 90); do IP=$("$TART" ip "$NAME" 2>/dev/null || true); [ -n "$IP" 
 for _ in $(seq 60); do ssh "${SSH_OPTS[@]}" "admin@$IP" true 2>/dev/null && break; sleep 2; done
 echo "VM $NAME is up at $IP"
 vm() { ssh "${SSH_OPTS[@]}" "admin@$IP" "$@"; }
+[ -z "${DISK_GB:-}" ] || vm "echo admin | sudo -S -p '' diskutil apfs resizeContainer disk0s2 0" || echo "(macOS already uses the whole disk, or could not grow; the free space below decides)"
 
 echo "== opening the network for the install"
 # The firewall is switched on by a boot-time job that may run after SSH is already up:

@@ -166,6 +166,7 @@ test('VMs: leftovers are told apart from the base and project VMs; only a stoppe
   assert.equal(prepareCommand('/s', 'studio-dev', 'dev', false, { xcodePath: () => '/Applications/Xcode.app/Contents/Developer', sdk: null }).args[2],
     '/s/trials/quadfinder/vm-prepare-xcode.sh,/s/trials/color-enhancer/vm-prepare.sh,/s/scripts/vm-node.sh');
   for (const r of RECIPES) for (const f of r.scripts) assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8'), /^# Holds: |swift-clt|Command Line Tools/m);
+  assert.equal(prepareCommand('/s', 'studio-dev', 'dev', false, { xcodePath: () => '/Applications/Xcode.app/Contents/Developer', sdk: null }).env.DISK_GB, '70');
   const an = prepareCommand('/s', 'studio-dev', 'android', true, { sdk: '/sdk' });
   assert.deepEqual([an.env, an.args[2]], [{ REUSE: '1', SHARE_ANDROID: '/sdk' }, '/s/scripts/vm-android.sh']);
   assert.throws(() => prepareCommand('/s', 'studio-dev', 'android', true, { sdk: null }), /Android SDK がありません/);
