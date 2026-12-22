@@ -4,9 +4,9 @@
 # formats Kivy needs, checks Metal, lists Kivy's bundled GL libraries, and tries a
 # tiny Kivy app on ANGLE with SDL pointed at those libraries. Deletes the clone.
 #
-# Usage: scripts/vm-gl-diag.sh OUT_DIR [VM_NAME (default studio-gui-color)]
+# Usage: scripts/vm-gl-diag.sh OUT_DIR [VM_NAME (default studio-dev)]
 set -uo pipefail
-OUT=${1:?OUT_DIR}; GOLD=${2:-studio-gui-color}
+OUT=${1:?OUT_DIR}; GOLD=${2:-studio-dev}
 HERE=$(cd "$(dirname "$0")" && pwd)
 DIR="$HOME/.studio-vm"
 TART="$DIR/tart-2.43.0/tart.app/Contents/MacOS/tart"

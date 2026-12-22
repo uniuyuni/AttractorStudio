@@ -58,18 +58,9 @@ the busy indicator, the Git lookups behind it) but not the problem.
 In the confinement only 194 of QuadFinder's 374 tests run: the others write straight into the system temp folder,
 which the confinement refuses (TMPDIR does not move it). The person chose to run the tests in the VM instead.
 
-1. Make the VM once (no model, no cost; downloads the Command Line Tools into the VM):
-   `scripts/vm-prepare.sh studio-swift trials/quadfinder/vm-prepare.sh` - it must end with `SELF-CHECK OK`.
-2. Give the project the VM: `QF_VM=studio-swift trials/quadfinder/prepare-a.sh` (changes nothing in the work folder;
+1. Make the VM `studio-dev` once, from the VM page (「全部入り」; it holds Xcode with XCTest). It must end with `SELF-CHECK OK`.
+2. Give the project the VM: `QF_VM=studio-dev trials/quadfinder/prepare-a.sh` (changes nothing in the work folder;
    it refreshes the project's settings).
 3. Restart `studio serve`, open the finished inspection run (quadfinder-a-4) and press 「修正を始める」 twice with a cap.
    The fix run (`quadfinder-a-4-fix`) builds and runs the whole suite in a throwaway copy of the VM; the auditor gets
    the inspected version as `.base/` and runs the suite on both.
-
-If step 1 ends with `no such module 'XCTest'`: the Command Line Tools have Swift Testing but not XCTest. Copy the
-Xcode of this Mac into the same VM (no Apple ID, no download; the VM sees the Xcode folder read-only and only while
-the script runs; it needs about the size of Xcode.app free in the VM's disk):
-
-    SHARE="$(dirname "$(dirname "$(xcode-select -p)")")" REUSE=1 scripts/vm-prepare.sh studio-swift trials/quadfinder/vm-prepare-xcode.sh
-
-It must end with `SELF-CHECK OK ... with Xcode`.

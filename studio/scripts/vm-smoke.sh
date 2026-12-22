@@ -4,7 +4,7 @@
 # VM through the same helper (.studio-vm/vm) the roles get.
 #
 # Usage: scripts/vm-smoke.sh VM_NAME APP_DIR OUT_DIR
-#   e.g. scripts/vm-smoke.sh studio-gui-color ~/Prototype/AttractorStudio/deliverables/color-enhancer/color-enhancer-claude-baseline ~/Prototype/AttractorStudio/vm-logs/smoke
+#   e.g. scripts/vm-smoke.sh studio-dev ~/Prototype/AttractorStudio/deliverables/color-enhancer/color-enhancer-claude-baseline ~/Prototype/AttractorStudio/vm-logs/smoke
 # APP_DIR is copied (without .venv and .git), never changed.
 set -uo pipefail
 VM_NAME=${1:?VM_NAME}; APP=${2:?APP_DIR}; OUT=${3:?OUT_DIR}
