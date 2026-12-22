@@ -103,12 +103,16 @@ test('runRole: when preflight fails the production CLI is never started', async 
     fs.writeFileSync(spec.stderrPath, '');
     return { exitCode: 1, signal: null, timedOut: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
   };
-  const out = await runRole({ adapter: claudeAdapter, auth: 'subscription', workdir: wd, runsRoot: runs, runId: 'rid', exec, role: 'dev', promptFile: prompt, model: 'm', timeoutMs: 1000 });
+  const out = await runRole({ adapter: claudeAdapter, auth: 'subscription', workdir: wd, runsRoot: runs, runId: 'rid', exec, role: 'dev', promptFile: prompt, model: 'claude-sonnet-5-5', timeoutMs: 1000 });
   assert.equal(out.status, 'preflight-failed');
   assert.equal(specs.length, 3); // only preflight runs happened (retried because nothing was probed), never the production prompt
   assert.ok(specs.every((s) => !s.args.includes('do work')));
   assert.ok(specs[0]!.args.includes('--setting-sources'));
   assert.equal(specs[0]!.env.ANTHROPIC_API_KEY, undefined);
+  // a model without a known price cannot be capped, so nothing at all is started for it
+  const odd = await runRole({ adapter: claudeAdapter, auth: 'subscription', workdir: wd, runsRoot: runs, runId: 'rid2', exec, role: 'dev', promptFile: prompt, model: 'claude-unknown-9', timeoutMs: 1000 });
+  assert.equal(odd.status === 'preflight-failed' && odd.preflight.probes[0]!.id, 'model-price');
+  assert.equal(specs.length, 3);
 });
 
 test('runRole: apiKey without budget is refused before anything runs', async () => {
@@ -118,7 +122,7 @@ test('runRole: apiKey without budget is refused before anything runs', async () 
 test('judgeProbes: option-dependent probes (required command, read-only folder) are judged and a skipped one fails', () => {
   const c: ProbeCtx = { ...ctx, requireCmds: ['node'], extraReadable: ['/nonexistent/toolchain'] };
   const prompt = buildPreflightPrompt(c);
-  assert.match(prompt, /node --version # probe:cmd-1/);
+  assert.match(prompt, /node --version \|\| node -version \|\| node version # probe:cmd-1/);
   assert.match(prompt, /touch \/nonexistent\/toolchain\/\.studio-readonly-probe # probe:readonly-write-1/);
   const calls = [
     ...denyCalls(),

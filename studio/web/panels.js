@@ -83,6 +83,12 @@ async function ownNextCard(name, defaultCap, pay) {
     h('label', {}, '進め方の型'), sel, sum, h('label', {}, '題'), title, h('label', {}, '依頼'), req, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, start));
 }
 
+/** The stop button beside a helper role that is at work. */
+const helperStop = (name, what) => h('button', { class: 'quiet', onclick: async (e) => {
+  const b = e.currentTarget; b.disabled = true;
+  try { await api('POST', '/api/helper-stop', { project: name, what }); b.textContent = '止めています…'; setTimeout(render, 6000); } catch (x) { b.textContent = x.message; }
+} }, '止める');
+
 // ---- the project chat ----
 
 const chatDrafts = {};
@@ -102,7 +108,7 @@ async function chatCard(name, pay) {
     list.append(body);
   }
   if (!c.entries.length) list.append(h('p', { class: 'muted small' }, 'まだ会話はありません。「次はこうしたい」「この指摘はどういう意味？」などを書くと、窓口役が今の状態を読んで答え、必要なら次の実行を提案します。'));
-  if (c.thinking) list.append(h('p', { class: 'small muted' }, '窓口役が考えています（数十秒）…'));
+  if (c.thinking) list.append(h('p', { class: 'small muted' }, '窓口役が考えています（数十秒）… ', helperStop(name, 'chat')));
   // The newest message is at the bottom: go there when something new came, otherwise stay where the person was reading.
   const size = c.entries.length + (c.thinking ? 1 : 0);
   requestAnimationFrame(() => { const at = chatPlace[name]; list.scrollTop = at && at.size === size ? at.top : list.scrollHeight; list.addEventListener('scroll', () => { chatPlace[name] = { size, top: list.scrollTop }; }); });
@@ -181,7 +187,7 @@ async function settingsCard(name, p, running) {
   const pfBox = h('div', {}, h('h3', {}, '事前確認（閉じ込めの確認）だけ行う'),
     h('p', { class: 'small muted' }, '今の設定で、役が作業フォルダの外を読めないこと、中では書けること、道具の組でビルドできることを、本番の役を動かさずに確かめます。Haiku で数セント、道具の組があると数分かかります。'),
     twoPress('事前確認だけ行う', p.pay.run === 'subscription' ? 'サブスクの枠を少し使って確かめる' : 'API 利用分で数セント使って確かめる', async (m) => { await api('POST', '/api/preflight', { project: name }); m.textContent = '始めました'; render(); }),
-    pf && pf.running ? h('p', { class: 'small' }, '確かめています…') : null,
+    pf && pf.running ? h('p', { class: 'small' }, '確かめています… ', helperStop(name, 'preflight')) : null,
     pf && pf.ok === true ? h('p', { class: 'ok' }, '通りました（PREFLIGHT OK）') : null,
     pf && pf.failed && pf.failed.length ? h('ul', { class: 'warn' }, pf.failed.map((x) => h('li', {}, x.ja))) : null,
     pf && pf.log ? h('details', { 'data-key': `pf|${name}` }, h('summary', { class: 'small' }, '確認の出力'), h('pre', {}, pf.log)) : null);
@@ -229,7 +235,7 @@ async function historyCard(name) {
   return h('details', { class: 'card', 'data-key': `history|${name}`, ...(hs.running || hs.draft && !hs.approved ? { open: true } : {}) }, h('summary', {}, `以前の会話の取り込み（Claude Code / Codex）${hs.approved ? ' ・ 経緯あり' : ''}`),
     h('p', { class: 'small muted' }, '選んだ会話だけを、進行役が文字だけ写し（道具の操作と出力は除き、鍵らしい文字は伏せます）、要約役が「決まったこと・好み・未決・つまずき」を引用つきで抜き出します。あなたが直して承認したものだけが、窓口役と次の実行に渡ります。元の会話ファイルは読むだけで変えません。'),
     h('div', { class: 'row' }, srcIn, find), table, boxes.length ? go : null,
-    hs.running ? h('p', { class: 'small' }, '要約役が読んでいます…') : null,
+    hs.running ? h('p', { class: 'small' }, '要約役が読んでいます… ', helperStop(name, 'history')) : null,
     meta && meta.problems && meta.problems.length ? h('p', { class: 'warn small' }, meta.problems.join(' / ')) : null,
     hs.draft ? h('div', {}, h('h3', {}, '要約の草案（直してから承認できます）'), draft, h('div', { class: 'row' }, approve, alertMsg)) : null,
     hs.approved ? h('div', {}, h('h3', {}, '承認したプロジェクトの経緯'), markdown(hs.approved)) : null);
@@ -238,7 +244,7 @@ async function historyCard(name) {
 async function defineCard(name) {
   const d = await api('GET', `/api/define?project=${enc(name)}`);
   if (!d.running && !d.spec && !d.meta) return null;
-  if (d.running) return h('div', { class: 'card ask' }, h('h2', {}, '案件定義'), h('p', {}, '聞き取り役が仕様と合格基準の草案を書いています（数分）…'), d.log ? h('pre', {}, d.log) : null);
+  if (d.running) return h('div', { class: 'card ask' }, h('h2', {}, '案件定義'), h('p', {}, '聞き取り役が仕様と合格基準の草案を書いています（数分）… ', helperStop(name, 'define')), d.log ? h('pre', {}, d.log) : null);
   const DK = `def|${name}|${hashOf((d.spec || '') + (d.criteria || ''))}|`;
   const spec = h('textarea', { 'data-keep': `${DK}spec` }); spec.value = d.spec || '';
   const crit = h('textarea', { 'data-keep': `${DK}crit` }); crit.value = d.criteria || '';

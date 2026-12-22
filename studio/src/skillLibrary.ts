@@ -43,13 +43,16 @@ export function skillHead(text: string): { name: string; description: string } {
   return { name: field('name'), description: field('description') };
 }
 
+/** Never read, never part of what is approved, and never copied for a run. */
+const NOT_PART = new Set(['.git', '.DS_Store', 'node_modules', '__pycache__']);
+
 /** Every file of a skill folder. Links are refused: they could point at anything. */
 function treeOf(dir: string): { path: string; data: Buffer }[] {
   const out: { path: string; data: Buffer }[] = [];
   let bytes = 0;
   const walk = (d: string) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (['.git', '.DS_Store', 'node_modules', '__pycache__'].includes(e.name)) continue;
+      if (NOT_PART.has(e.name)) continue;
       const f = path.join(d, e.name);
       if (e.isSymbolicLink()) throw new Error(`リンクを含むスキルは取り込めません: ${path.relative(dir, f)}`);
       if (e.isDirectory()) { walk(f); continue; }
@@ -257,7 +260,7 @@ export function skillsForRun(root: string, names: string[], runDir: string): { s
     if (s.inline) { skills.push({ name, text: fs.readFileSync(path.join(dirOf(root, name), 'SKILL.md'), 'utf8').replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim() }); continue; }
     readable = path.join(runDir, 'skills');
     const to = path.join(readable, name);
-    if (!fs.existsSync(to)) fs.cpSync(dirOf(root, name), to, { recursive: true });
+    if (!fs.existsSync(to)) fs.cpSync(dirOf(root, name), to, { recursive: true, filter: (f) => !NOT_PART.has(path.basename(f)) });
     skills.push({ name, text: `${s.description}\n\nWhen this fits your work, read \`${to}/SKILL.md\` first and follow it. The files it names are beside it (read-only).` });
   }
   return { skills, readable, skipped };

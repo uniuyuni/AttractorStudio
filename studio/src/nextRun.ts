@@ -9,6 +9,7 @@
  * Playbooks for an existing project (catalog settings.existing) bring their own specification and criteria from
  * catalog/specs/ when the project has none, and a file rule (settings.guard) that the studio checks before every audit.
  */
+import { REOPENABLE } from './loopState.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { rolesArgs } from './roles.ts';
@@ -188,7 +189,7 @@ export function nextSteps(runRoot: string, p: Project, c: Catalog = loadCatalog(
   const out: NextRun[] = [];
   const pb = s.config.playbook ?? 'build';
   const reason = s.final.reason;
-  if (reason === 'preflight-failed' || reason === 'safety') return out; // the environment comes first: see the explanation
+  if (reason === 'safety' || (reason && REOPENABLE.has(reason))) return out; // the environment comes first: see the explanation
   if (!isInspection(pb)) {
     const open = openWork(runRoot);
     if ((open.items.length || open.findings.length) && can.has('quick-fix')) {

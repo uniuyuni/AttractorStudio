@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { allStatus, cliStatus, loginCommand, storeKey, type CliStatus } from './accounts.ts';
-import { PROBE_JA } from './explain.ts';
+import { probeJa } from './explain.ts';
 import { olderThan } from './bins.ts';
 import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
 import { catalogDraft, decideCatalog, ignoreModels, modelNews, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
@@ -43,7 +43,7 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
     const text = fs.existsSync(log) ? tail(log, 60) : null;
     return {
       running, log: text, ok: running || !text ? null : /^PREFLIGHT OK$/m.test(text), at: text ? fs.statSync(log).mtimeMs : null,
-      failed: (text ?? '').split('\n').filter((l) => l.startsWith('FAIL')).map((l) => { const id = l.split(/\s+/)[1] ?? ''; return { id, ja: PROBE_JA[id] ?? id }; }),
+      failed: (text ?? '').split('\n').filter((l) => l.startsWith('FAIL')).map((l) => { const id = l.split(/\s+/)[1] ?? ''; return { id, ja: probeJa(id) }; }),
     };
   };
   const loginLog = (cli: string) => path.join(aiDir(cli), 'login.log');

@@ -81,7 +81,8 @@ test('the GUI answers only its own host, needs the token for changes, and never 
     const stop = await call('POST', '/api/stop', { project: 'hello', id: 'hello-1' });
     assert.equal(stop.code, 200);
     await new Promise((r) => setTimeout(r, 300));
-    assert.equal((await call('GET', '/api/run?project=hello&id=hello-1')).data.brief.status, 'new'); // stopped before it saved any state
+    const gone = (await call('GET', '/api/run?project=hello&id=hello-1')).data; // stopped before it saved any state: it says so
+    assert.equal(gone.brief.status, 'stopped'); assert.match(gone.explain.title, /始まる前に/);
   } finally { server.close(); }
 });
 

@@ -104,7 +104,7 @@ const MAX_RESULT_TAIL = 3000;
 export function clipResult(t: string): string {
   return t.length <= MAX_RESULT_HEAD + MAX_RESULT_TAIL ? t : `${t.slice(0, MAX_RESULT_HEAD)}\n[... ${t.length - MAX_RESULT_HEAD - MAX_RESULT_TAIL} characters left out ...]\n${t.slice(-MAX_RESULT_TAIL)}`;
 }
-const MAX_FINAL_TEXT = 20000;
+const MAX_FINAL_TEXT = 200_000; // the sections the loop reads (questions, requests) stand at the end of a report
 const num = (v: unknown): number => (typeof v === 'number' ? v : 0);
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' ? v : null);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);

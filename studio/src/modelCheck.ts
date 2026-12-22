@@ -122,7 +122,11 @@ const ignoredFile = () => file('model-ignored.json');
 const draftFile = () => file('models.draft.json');
 const readJson = <T>(f: string): T | null => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) as T; } catch { return null; } };
 const writeJson = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); fs.writeFileSync(f, JSON.stringify(v, null, 2) + '\n'); };
-export const saveCheck = (c: ModelCheck) => writeJson(checkFile(), c);
+/** A vendor that could not be asked this time keeps the list of the last time it could, with the reason beside it. */
+export function saveCheck(c: ModelCheck): void {
+  const last = readJson<ModelCheck>(checkFile());
+  writeJson(checkFile(), { ...c, vendors: c.vendors.map((v) => { const o = v.ok ? null : last?.vendors.find((x) => x.vendor === v.vendor); return o?.ids.length ? { ...v, ids: o.ids, retiring: o.retiring } : v; }) });
+}
 
 /** The last check against the list in use now. */
 export function modelNews(): ModelNews {

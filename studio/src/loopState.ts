@@ -74,6 +74,8 @@ export interface RunSummary {
   costUsd: number;
   costBasis: string | null;
   endReason: string;
+  /** The CLI did not end normally (time limit, stopped, spend cap, error): its report may be cut or missing. */
+  failed?: boolean;
   /** Out-of-workdir attempts the log shows (personal areas and system paths). */
   outsideAttempts: number;
   /** Of those, the ones that were NOT refused. Must be 0. */
@@ -107,7 +109,11 @@ export interface Attempt {
   runs: RunSummary[];
 }
 
-export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'preflight-failed' | 'safety' | 'workdir-changed';
+export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'inspection-failed' | 'preflight-failed' | 'safety' | 'workdir-changed';
+/** Stops that came before the work itself went wrong: once the cause is gone, the same run goes on where it was. */
+export const REOPENABLE = new Set<string>(['preflight-failed', 'workdir-changed', 'inspection-failed']);
+/** A step with this run is done and need not be paid for again on a resume. */
+export const reusable = (r: RunSummary): boolean => r.escapes === 0 && r.secretsClean && !r.failed && r.endReason !== 'timeout' && r.endReason !== 'no-result';
 export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
 
 export interface SafetyRecheck { at: string; stop: Final; records: { recordPath: string; escapesBefore: string[]; escapesAfter: string[] }[] }
@@ -130,12 +136,16 @@ export interface LoopState {
   learnLog?: string[];
   /** Safety stops that a re-check with a corrected detector found to be false alarms (see recheck.ts). */
   rechecks?: SafetyRecheck[];
-  /** Commits the studio made in the work folder (a restore keeps anything else first). */
-  studioCommits?: string[];
   /** The branch the run started on; a switch during the run stops it. null = the folder was not on a branch. */
   branch?: string | null;
-  /** Work kept under refs/studio/kept/* before a restore, because the studio had not made it itself. */
+  /** What was in the folder before each restore, kept under refs/studio/kept/*. */
   kept?: { ref: string; at: string; why: string }[];
+  /** Advisory roles (reviews, research, council seats) that were left out because their preflight failed. */
+  skipped?: { role: RoleName; model: string; round: number; attempt: number; note: string; at: string }[];
+  /** Stops the person took up again with the same run (REOPENABLE). */
+  reopened?: Final[];
+  /** Logs of roles that were cut off without a record and whose estimated cost is already in the total. */
+  bookedLogs?: string[];
   schema: 1;
   runId: string;
   createdAt: string;

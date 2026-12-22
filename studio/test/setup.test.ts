@@ -176,6 +176,6 @@ test('the settings pages\' API: choose models, check a CLI, and a run refuses a 
 test('the page\'s scripts share one scope without declaring a name twice', () => {
   const web = path.join(import.meta.dirname, '../web');
   const order = [...fs.readFileSync(path.join(web, 'index.html'), 'utf8').matchAll(/src="\/?([\w-]+\.js)"/g)].map((m) => m[1]!);
-  assert.equal(order.length, 3);
+  assert.deepEqual([...order].sort(), fs.readdirSync(web).filter((f) => f.endsWith('.js')).sort()); // none forgotten in the page
   assert.doesNotThrow(() => new vm.Script(order.map((f) => fs.readFileSync(path.join(web, f), 'utf8')).join('\n')));
 });

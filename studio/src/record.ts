@@ -1,6 +1,7 @@
 import os from 'node:os';
 import type { AuthMode, ParsedLog, TokenUsage } from './types.ts';
 import { findDenied, findOutsideAttempts, type DeniedOp, type OutsideAttempt } from './outsideOps.ts';
+import { estimateUsd } from './models.ts';
 import type { SecretFinding } from './secrets.ts';
 
 export interface RunRecord {
@@ -17,7 +18,7 @@ export interface RunRecord {
   turns: number | null;
   tokens: TokenUsage;
   costUsd: number | null;
-  /** 'list' = list-price equivalent, not necessarily money charged (subscription). */
+  /** 'list' = list-price equivalent, not necessarily money charged (subscription). 'estimate' = from token counts, no bill came. */
   costBasis: string | null;
   endReason: string;
   isError: boolean;
@@ -68,8 +69,8 @@ export function buildRecord(log: ParsedLog, ctx: RecordContext): RunRecord {
     durationMs: Math.max(log.result?.durationMs ?? 0, ctx.wallMs ?? 0) || null, // the CLI's own figure can leave out time spent waiting for subagents
     turns: log.result?.turns ?? null,
     tokens: log.tokens,
-    costUsd: log.result?.costUsd ?? null,
-    costBasis: log.result?.costBasis ?? null,
+    costUsd: log.result?.costUsd ?? estimateUsd(log.models[0], log.tokens),
+    costBasis: log.result?.costBasis ?? (log.result?.costUsd == null ? 'estimate' : null),
     endReason: endReasonOf(log, ctx.timedOut),
     isError: log.result?.isError ?? true,
     toolCalls: log.toolCalls.length,

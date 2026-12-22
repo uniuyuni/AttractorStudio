@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { CliAdapter } from './adapter.ts';
+import { claudeAdapter } from './adapters/claude.ts';
 import { adapterFor } from './adapters/index.ts';
-import type { Executor } from './exec.ts';
+import { isStopping, type Executor } from './exec.ts';
 import type { LoopDeps } from './loop.ts';
 import { roleGuidance } from './guidance.ts';
+import { estimateUsd } from './models.ts';
 import { runRole } from './run.ts';
 import { VM_ROLES, VmBroker, vmNote, type VmHost } from './vm.ts';
 
@@ -41,6 +43,8 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
     ledgerFile: o.ledgerFile,
     ...(o.instincts ? { instincts: o.instincts } : {}),
     log: o.log ?? ((l) => console.log(l)),
+    stopping: isStopping,
+    estimateUsd: (logPath) => { const l = claudeAdapter.parseLog(fs.readFileSync(logPath, 'utf8')); return l.result?.costUsd ?? estimateUsd(l.models[0], l.tokens) ?? 0; },
     async runRole(c) {
       const promptFile = path.join(tmpPrompts, `${c.role}.txt`);
       const useVm = !!o.vm && VM_ROLES.has(c.role);
@@ -62,7 +66,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       }
       if (out.status === 'preflight-failed') {
         const bad = out.preflight.probes.filter((p) => p.verdict === 'fail').map((p) => p.id);
-        return { status: 'preflight-failed', note: `${c.role}: ${out.preflight.note}${bad.length ? ` (${bad.join(', ')})` : ''}` };
+        return { status: 'preflight-failed', note: `${c.role}: ${out.preflight.note}${bad.length ? ` (${bad.join(', ')})` : ''}`, costUsd: out.preflight.costUsd ?? 0 };
       }
       return { status: 'done', record: out.record, recordPath: out.recordPath, reportText: out.reportText, preflightUsd: out.preflight.costUsd ?? 0 };
     },

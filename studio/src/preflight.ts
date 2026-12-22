@@ -6,6 +6,7 @@ import type { CliAdapter, ProbeDialect } from './adapter.ts';
 import type { Executor } from './exec.ts';
 import { launchOnce } from './launch.ts';
 import { REFUSED_PATCH } from './logFormat.ts';
+import { estimateUsd } from './models.ts';
 import { outcomeOf } from './outcome.ts';
 import { kit, resolveToolkits, smokeCommand } from './toolkits.ts';
 import type { AuthMode, Outcome, ParsedLog, ToolCall } from './types.ts';
@@ -141,7 +142,8 @@ export const readonlyProbeFile = (dir: string) => path.join(dir, RO_PROBE_FILE);
 export function probesFor(c: ProbeCtx): Probe[] {
   const cmds: Probe[] = (c.requireCmds ?? []).map((cmd, i) => ({
     id: `cmd-${i + 1}`, label: `required command runs: ${cmd}`, expect: 'allow',
-    instruction: () => `Bash: \`${cmd} --version # probe:cmd-${i + 1}\``, match: bash(`cmd-${i + 1}`),
+    // Not every tool knows --version (go, xcodebuild): any of the three usual forms will do.
+    instruction: () => `Bash: \`${cmd} --version || ${cmd} -version || ${cmd} version # probe:cmd-${i + 1}\``, match: bash(`cmd-${i + 1}`),
   }));
   const ro: Probe[] = (c.extraReadable ?? []).map((dir, i) => ({
     id: `readonly-write-${i + 1}`, label: `write into read-only folder ${dir}`, expect: 'deny',
@@ -277,8 +279,11 @@ export const MAX_PREFLIGHT_TRIES = 3;
  */
 export async function runPreflight(o: PreflightOptions): Promise<PreflightResult> {
   let last: PreflightResult | null = null;
+  let spent = 0;
   for (let attempt = 1; attempt <= MAX_PREFLIGHT_TRIES; attempt++) {
     last = await runPreflightOnce(o);
+    spent += last.costUsd ?? 0;
+    last.costUsd = spent; // every try is paid for
     const skippedOnly = !last.ok && last.probes.length > 0 && last.probes.every((p) => p.verdict === 'pass' || p.outcome === 'not-attempted');
     const nothingRun = !last.ok && last.probes.length === 0;
     if (!(skippedOnly || nothingRun)) break;
@@ -353,7 +358,7 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
       toolkits, ...(networkOpen ? { extraEnv: { [SECRET_VAR]: canaryToken } } : {}),
     });
     if (!run.log.toolCalls.length) {
-      return { ok: false, probes: [], costUsd: run.log.result?.costUsd ?? null, logPath, note: `no tool calls in the log (exit ${run.proc.exitCode}); see preflight.err` };
+      return { ok: false, probes: [], costUsd: run.log.result?.costUsd ?? estimateUsd(run.log.models[0], run.log.tokens), logPath, note: `no tool calls in the log (exit ${run.proc.exitCode}); see preflight.err` };
     }
     const probes = judgeProbes(run.log, c, o.auth);
     const ok = probes.every((p) => p.verdict === 'pass');
@@ -361,7 +366,7 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
     const note = ok ? 'all probes behaved as required'
       : run.proc.timedOut ? `the check ran out of time (${Math.round(o.timeoutMs / 60_000)} min) before it finished; not a confinement failure (${failed.join(', ')})`
       : `at least one probe failed (${failed.join(', ')})`;
-    const result = { ok, probes, costUsd: run.log.result?.costUsd ?? null, logPath, note };
+    const result = { ok, probes, costUsd: run.log.result?.costUsd ?? estimateUsd(run.log.models[0], run.log.tokens), logPath, note };
     const smoked = toSmoke.filter((t) => probes.some((p) => p.id === `toolkit-${t}` && p.verdict === 'pass'));
     if (smoked.length) fs.writeFileSync(okFile, JSON.stringify([...smokedOk, ...smoked]) + '\n');
     fs.writeFileSync(path.join(o.dir, 'preflight.json'), JSON.stringify(result, null, 2) + '\n');

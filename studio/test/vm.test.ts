@@ -46,6 +46,7 @@ function fakeHost(calls: string[][]): VmHost {
       if (bin === 'ssh') {
         const cmd = args[args.length - 1]!;
         if (cmd.includes('echo up')) return { code: 0, out: 'up\n' };
+        if (cmd.includes('pfctl -s info')) return { code: 0, out: 'Status: Enabled for 0 days\n' };
         if (cmd.includes('screencapture')) return { code: 0, out: ' pixelWidth: 2048\n pixelHeight: 1536\n0, 0, 1024, 768\n' };
         return { code: 0, out: 'ran\n' };
       }

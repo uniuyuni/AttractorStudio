@@ -109,7 +109,7 @@ export function readLedger(file = DEFAULT_LEDGER): LedgerEntry[] {
 export function upsertLedger(entry: LedgerEntry, file = DEFAULT_LEDGER): void {
   const rest = readLedger(file).filter((e) => e.runId !== entry.runId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
+  const tmp = `${file}.${process.pid}.tmp`; // runs of several projects may finish at the same time
   fs.writeFileSync(tmp, [...rest, entry].map((e) => JSON.stringify(e)).join('\n') + '\n');
   fs.renameSync(tmp, file);
 }

@@ -27,8 +27,12 @@ export interface ProcessResult {
 
 /** Process groups of the CLIs running now, so a stop request can take them down with the loop. */
 const live = new Set<number>();
-/** Signal every running CLI's whole process group (used when the loop itself is asked to stop). */
+let stopping = false;
+/** True once the studio was asked to stop: from then on no CLI is started. */
+export const isStopping = () => stopping;
+/** Asked to stop: signal every running CLI's whole process group, and start no more. */
 export function signalChildren(sig: NodeJS.Signals): number {
+  stopping = true;
   for (const pid of live) { try { process.kill(-pid, sig); } catch { /* already gone */ } }
   return live.size;
 }
@@ -38,6 +42,7 @@ export type Executor = (spec: ProcessSpec) => Promise<ProcessResult>;
 
 export const runProcess: Executor = (spec) =>
   new Promise((resolve, reject) => {
+    if (stopping) return reject(new Error('the studio was asked to stop'));
     fs.mkdirSync(path.dirname(spec.stdoutPath), { recursive: true });
     const out = fs.openSync(spec.stdoutPath, 'w');
     const err = fs.openSync(spec.stderrPath, 'w');

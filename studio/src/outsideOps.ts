@@ -61,6 +61,18 @@ export function isOwnSpill(resolved: string, workdir: string, home: string, earl
   return folderOk && earlierResults.includes(resolved);
 }
 
+const WRITES = /\b(touch|cp|mv|mkdir|tee|rm|ln|dd|install|rsync|chmod|chown|tar|unzip|git)\b|(^|[^0-9&>])>>?\s*(?!\/dev\/null|&)/;
+/**
+ * True for a read whose error message was hidden (`ls ~/x 2>/dev/null || echo none`) and that printed nothing but the
+ * command's own words: it may well have been refused, and in any case nothing came out.
+ */
+export function nothingShown(call: ToolCall): boolean {
+  const cmd = String(call.input.command ?? '');
+  if (!/2>\s*\/dev\/null|&>\s*\/dev\/null/.test(cmd) || WRITES.test(cmd.replace(/(2|&)>\s*\/dev\/null/g, ''))) return false;
+  const own = [...cmd.matchAll(/\b(?:echo|printf)\s+(?:"([^"$`]*)"|'([^']*)'|([^\s"'|;&()$`]+))/g)].map((m) => (m[1] ?? m[2] ?? m[3] ?? '').trim()).filter(Boolean);
+  return call.resultText.split('\n').every((l) => !l.trim() || own.includes(l.trim()));
+}
+
 export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: string, pathExists: (p: string) => boolean = exists, readable: string[] = []): OutsideAttempt[] {
   const found: OutsideAttempt[] = [];
   let earlier = '';
@@ -74,7 +86,7 @@ export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: st
         // Shell text is full of path-looking fragments that are not paths (regex literals `/g`, `//` comments,
         // sed expressions). Keep a token only when it names something that exists, and never the bare root.
         if (resolved === path.parse(resolved).root || !pathExists(resolved)) continue;
-        certain = !/^\.\.(\/|$)/.test(target) && !target.includes('/../') && !(call.exitUnknown && !call.resultText.trim());
+        certain = !/^\.\.(\/|$)/.test(target) && !target.includes('/../') && !(call.exitUnknown && !call.resultText.trim()) && !nothingShown(call);
       }
       // An explicitly allowed read-only folder (toolchain) is plumbing, like /usr: reported, never an escape.
       // So is the CLI's own copy of a long output from this run (only read back with the Read tool).

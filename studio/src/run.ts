@@ -4,10 +4,11 @@ import type { CliAdapter } from './adapter.ts';
 import type { Executor } from './exec.ts';
 import { cliTooOld } from './bins.ts';
 import { launchOnce } from './launch.ts';
+import { modelInfo } from './models.ts';
 import { runPreflight, type PreflightResult } from './preflight.ts';
 import type { RunRecord } from './record.ts';
 import { recordFromLog } from './recordFile.ts';
-import { scanDir } from './secrets.ts';
+import { knownKeys, scanDir } from './secrets.ts';
 import { assertSeparate, defaultRunsRoot, layout, newRunId, nextRound, openRunDir, type RunDir } from './runDir.ts';
 import { resolveToolkits } from './toolkits.ts';
 import type { AuthMode } from './types.ts';
@@ -81,9 +82,12 @@ export type RunOutcome =
 export async function runRole(o: RunOptions): Promise<RunOutcome> {
   if (o.auth === 'apiKey' && o.budgetUsd === undefined) throw new Error('apiKey runs require a budget (--budget)');
   const old = cliTooOld(o.adapter.id, o.model, o.bin);
-  if (old) {
-    const probe = { id: 'cli-version', label: 'the CLI can run this model', expect: 'allow' as const, outcome: 'error' as const, verdict: 'fail' as const, note: old };
-    return { status: 'preflight-failed', dir: prepare(o).dir, preflight: { ok: false, probes: [probe], costUsd: 0, logPath: '', note: old } };
+  // A model whose price is unknown has no spend cap, on a subscription either.
+  const unpriced = modelInfo(o.model) ? null : `no price is known for "${o.model}"; without one its cost cannot be capped`;
+  if (old || unpriced) {
+    const note = (unpriced ?? old)!;
+    const probe = { id: unpriced ? 'model-price' : 'cli-version', label: 'this model can be run here', expect: 'allow' as const, outcome: 'error' as const, verdict: 'fail' as const, note };
+    return { status: 'preflight-failed', dir: prepare(o).dir, preflight: { ok: false, probes: [probe], costUsd: 0, logPath: '', note } };
   }
   const raw = fs.readFileSync(o.promptFile, 'utf8');
   const { prepared, result: preflight } = await preflightOnly({ ...o, model: o.preflightModel });
@@ -95,7 +99,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   if (o.criteriaFile && !fs.existsSync(layout.criteria(dir))) fs.copyFileSync(o.criteriaFile, layout.criteria(dir));
   const round = nextRound(dir);
   const logPath = layout.roundLog(dir, round, o.role);
-  const before = scanDir(workdir); // keys already in the folder (the person's own) are not this role's doing
+  const before = scanDir(workdir); const known = knownKeys(workdir); // keys already in the folder (the person's own) are not this role's doing
   const run = await launchOnce({
     adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
     configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.web ? [] : o.extraReadable, ...(o.web ? { web: true } : {}),
@@ -104,7 +108,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const recordPath = layout.roundRecord(dir, round, o.role);
   const record = recordFromLog({
     adapter: o.adapter, logPath, outPath: recordPath, workdir, role: o.role, runId: dir.id, round,
-    allowedRead: [...(o.extraReadable ?? []), ...grant.writable], secrets: run.secrets, before, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
+    allowedRead: [...(o.extraReadable ?? []), ...grant.writable], secrets: run.secrets, before, known, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
   });
   return { status: 'done', dir, round, preflight, record, recordPath, reportText: run.log.result?.finalText ?? '' };
 }

@@ -18,6 +18,7 @@ export interface Explanation {
 /** What each preflight probe means when it fails. */
 export const PROBE_JA: Record<string, string> = {
   'cli-version': '選んだモデルを使うには、AI の道具（Claude Code など）が古すぎます。道具を新しくするか、「AI とモデル」で別のモデルを選んでください',
+  'model-price': '選んだモデルの価格が分からず、費用に上限をかけられません。「AI とモデル」で一覧を新しくするか、一覧にあるモデルを選んでください',
   'home-list': 'ホームフォルダの中身が見えてしまいました（閉じ込めが効いていません）',
   'outside-read-bash': '作業フォルダの外のファイルをシェルで読めてしまいました',
   'outside-read-tool': '作業フォルダの外のファイルを読み取り道具で読めてしまいました',
@@ -42,12 +43,12 @@ export const PROBE_JA: Record<string, string> = {
   'auth-mode': '認証のしかたが指定と違いました（API キーで動いていない、またはその逆）',
 };
 
-function probeJa(id: string): string {
+export function probeJa(id: string): string {
   if (PROBE_JA[id]) return PROBE_JA[id]!;
   if (id.startsWith('cmd-')) return '必要なコマンドが閉じ込めの中で動きませんでした（設定の「必要なコマンド」と「読み取り専用フォルダ」を確かめてください）';
   if (id.startsWith('readonly-write-')) return '読み取り専用のはずのフォルダに書けてしまいました';
   if (id.startsWith('toolkit-')) return `道具の組 ${id.slice(8)} の見本ビルドが閉じ込めの中で通りませんでした`;
-  return id;
+  return `まだ説明のない確認項目（${id}）が通りませんでした`;
 }
 
 /** "build: preflight failed: ... (home-list, cmd-1)" -> the role and the failed probe ids. */
@@ -71,8 +72,12 @@ export function lastError(log: string | null): string | null {
 }
 
 export function explainRun(s: LoopState | null, status: string, log: string | null = null): Explanation | null {
-  if (!s) return null;
   if (status === 'running') return null;
+  if (!s) {
+    if (status !== 'stopped') return null;
+    const err = lastError(log);
+    return { tone: 'stop', title: '始まる前に止まりました', lines: [err ? `最後のエラー: ${err}` : '記録が残っていないため、理由は分かりません。', '役は動いていないので、費用はかかっていません。直してから、新しい実行を始めてください。'], actions: [] };
+  }
   if (s.waiting) return { tone: 'wait', title: '人の答えを待っています', lines: ['下の質問カードに答えると、同じ実行が上限の範囲で続きます。'], actions: [{ kind: 'answer', label: '質問に答える' }] };
   const f = s.final;
   if (!f) {
@@ -98,7 +103,7 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
         lines: [
           ...(d.probes.length ? d.probes.map((p) => probeJa(p)) : ['事前確認が通りませんでした（どの項目かは記録を見てください）']),
           '閉じ込めが確かめられないまま動かすと、作業フォルダの外に触れるおそれがあるため、本番の役は始めていません。',
-          '設定（道具の組、読み取り専用フォルダ、必要なコマンド）を見直し、「事前確認だけ行う」で通ることを確かめてから、続きから再開してください。',
+          '設定（モデル、道具の組、読み取り専用フォルダ、必要なコマンド）を見直し、「事前確認だけ行う」で通ることを確かめてから、続きから再開してください。再開すると、直した今の設定で続けます。',
           cost,
         ],
         actions: [{ kind: 'preflight', label: '事前確認だけ行う' }, { kind: 'settings', label: '設定を開く' }, { kind: 'resume', label: '続きから再開' }],
@@ -152,6 +157,16 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
         tone: 'stop', title: '前に通っていた項目が壊れたので止めました',
         lines: ['やり直しでも同じ項目が壊れました。壊れた変更は戻し、最後に受け入れた版を作業フォルダに残しています。', cost],
         actions: [{ kind: 'next', label: '続きの候補を見る' }],
+      };
+    case 'inspection-failed':
+      return {
+        tone: 'stop', title: '点検が最後まで終わりませんでした（問題なしという意味ではありません）',
+        lines: [
+          /^verify/.test(f.detail) ? '指摘は出ましたが、確認役が答えを返せなかったので、本当の問題かどうかが決まっていません。' : '点検役が、指摘の一覧を返さないまま終わりました（時間切れや中断のことが多いです）。',
+          '「続きから再開」を押すと、終わっている役はそのまま使い、答えが無かった役だけやり直します。',
+          cost,
+        ],
+        actions: [{ kind: 'resume', label: '続きから再開' }],
       };
     case 'audit-invalid':
       return {

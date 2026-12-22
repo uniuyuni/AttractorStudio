@@ -75,10 +75,12 @@ const clip = (t: string) => (t.length > MAX ? t.slice(0, MAX) + '\n[...cut]' : t
 
 export interface CouncilContext { triggers: Trigger[]; question: string; spec: string; criteria: Criteria; audit: Audit | null; reports: string }
 
+const auditText = (a: Audit | null) => (a ? '```json\n' + clip(JSON.stringify(a, null, 2)) + '\n```' : '(no audit yet)');
+
 export function memberPrompt(c: CouncilContext): string {
   return renderTemplate(tpl('council-member'), {
     trigger: triggerText(c.triggers), question: c.question, spec: c.spec, criteria: renderCriteria(c.criteria),
-    audit: c.audit ? '```json\n' + clip(JSON.stringify(c.audit, null, 2)) + '\n```' : '(no audit yet)', reports: clip(c.reports.trim() || '(none)'),
+    audit: auditText(c.audit), reports: clip(c.reports.trim() || '(none)'),
   });
 }
 
@@ -96,12 +98,15 @@ const lettered = (answers: string[]) => answers.map((o, i) => `### Member ${Stri
 export function dissentPrompt(c: CouncilContext, finals: string[]): string {
   return renderTemplate(tpl('council-dissent'), {
     trigger: triggerText(c.triggers), question: c.question, spec: c.spec, criteria: renderCriteria(c.criteria),
-    audit: c.audit ? '```json\n' + clip(JSON.stringify(c.audit, null, 2)) + '\n```' : '(no audit yet)', answers: lettered(finals),
+    audit: auditText(c.audit), answers: lettered(finals),
   });
 }
 
 export function chairPrompt(c: CouncilContext, finals: string[], dissent: string): string {
-  return renderTemplate(tpl('council-chair'), { trigger: triggerText(c.triggers), question: c.question, spec: c.spec, answers: lettered(finals), dissent: clip(dissent) });
+  return renderTemplate(tpl('council-chair'), {
+    trigger: triggerText(c.triggers), question: c.question, spec: c.spec, criteria: renderCriteria(c.criteria), audit: auditText(c.audit), reports: clip(c.reports.trim() || '(none)'),
+    answers: lettered(finals), dissent: clip(dissent),
+  });
 }
 
 /** Appended to the round's task, so the lead, the coder and the fixer all work from the decision. */

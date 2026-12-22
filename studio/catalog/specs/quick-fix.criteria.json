@@ -19,6 +19,12 @@
       "required": true,
       "text": "Nothing outside the request changed in behaviour",
       "how": "Read the whole diff against the starting version; every change must serve the request or its test."
+    },
+    {
+      "id": "L1",
+      "required": true,
+      "text": "The change causes no new problem at a realistic size or when work runs at the same time",
+      "how": "From the diff, list what now happens more often or at once (processes started, calls, threads or tasks, file reads, memory, waiting). Nothing grows: say so and pass. Otherwise try it at a realistic size well past the example in the request, and with more parallel work than the machine has CPU cores, on the starting version (.base) and now. A screen the change touches must finish loading; when there is no VM to look at it, say what stays unchecked."
     }
   ]
 }

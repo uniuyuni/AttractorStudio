@@ -10,10 +10,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { webCapable } from './models.ts';
+import { isAlive, LOCK_NAME, lockState } from './runLock.ts';
 import { rolesArgs } from './roles.ts';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
 import { defaultRunsRoot } from './runDir.ts';
+import { maskSecrets } from './secrets.ts';
 import type { Team } from './dispatch.ts';
 
 export interface ProjectOptions {
@@ -211,15 +213,23 @@ export function adoptInspection(root: string, input: AdoptInspection, now = new 
 
 export function readProject(runsRoot: string): Project | null {
   const f = projectFile(runsRoot);
-  return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as Project) : null;
+  try { return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as Project) : null; } catch { return null; } // one broken file must not hide every project
 }
 
 /** What the GUI keeps next to a run it started (the process to stop, the log to show). */
 export interface GuiRun { pid: number; startedAt: string; log: string; action: 'start' | 'resume' }
 export const guiFile = (runRoot: string) => path.join(runRoot, 'gui.json');
 
-export function isAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
+export { isAlive };
+export function readGui(file: string): GuiRun | null {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) as GuiRun; } catch { return null; }
+}
+/** The process working on a run, or null. The loop's own note decides; the GUI's covers the moments before there is one. */
+export function runningPid(runRoot: string): number | null {
+  const lock = lockState(runRoot);
+  if (lock?.live) return lock.pid;
+  const gui = readGui(guiFile(runRoot));
+  return gui && isAlive(gui.pid) && (!lock || Date.parse(gui.startedAt) > lock.at) ? gui.pid : null;
 }
 
 export interface RunBrief {
@@ -275,6 +285,7 @@ function newestMtime(dir: string, depth = 2): number {
   let m = fs.statSync(dir).mtimeMs;
   if (depth === 0) return m;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === LOCK_NAME) continue; // touched all the time, whatever the run does
     const p = path.join(dir, e.name);
     m = Math.max(m, e.isDirectory() ? newestMtime(p, depth - 1) : fs.statSync(p).mtimeMs);
   }
@@ -301,11 +312,10 @@ export function readState(runRoot: string): LoopState | null {
 
 export function runBrief(runRoot: string): RunBrief {
   const s = readState(runRoot);
-  const gui = fs.existsSync(guiFile(runRoot)) ? (JSON.parse(fs.readFileSync(guiFile(runRoot), 'utf8')) as GuiRun) : null;
-  const running = !!gui && isAlive(gui.pid);
+  const running = runningPid(runRoot) !== null;
   let criteria: number | null = null;
   try { criteria = (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'criteria.json'), 'utf8')) as Criteria).items.length; } catch { /* not started */ }
-  const status = s?.final ? (s.final.kind === 'done' ? 'done' : `aborted:${s.final.reason}`) : running ? 'running' : s?.waiting ? 'waiting' : s ? 'stopped' : 'new';
+  const status = s?.final ? (s.final.kind === 'done' ? 'done' : `aborted:${s.final.reason}`) : running ? 'running' : s?.waiting ? 'waiting' : s || readGui(guiFile(runRoot)) ? 'stopped' : 'new'; // started from the GUI and gone without a state: it never got going
   const active = s?.final ? null : activeRole(runRoot, s);
   return {
     id: path.basename(runRoot), status, costUsd: s?.costUsd ?? 0, maxCostUsd: s?.config.limits.maxCostUsd ?? null,
@@ -362,9 +372,7 @@ function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
   if (fs.existsSync(key)) a.push('--expect', key);
   if (o.buildModel) a.push('--build-model', o.buildModel);
   if (o.auditModel) a.push('--audit-model', o.auditModel);
-  for (const d of o.allowRead) a.push('--allow-read', d);
-  for (const c of o.requireCmds) a.push('--require-cmd', c);
-  for (const t of o.toolkits ?? []) a.push('--toolkit', t);
+  a.push(...toolArgs(o));
   return a;
 }
 
@@ -378,9 +386,7 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   if (fs.existsSync(rules)) a.push('--rules', rules);
   if (o.coderModel) a.push('--coder-model', o.coderModel);
   if (o.auditModel) a.push('--audit-model', o.auditModel);
-  for (const d of o.allowRead) a.push('--allow-read', d);
-  for (const c of o.requireCmds) a.push('--require-cmd', c);
-  for (const t of o.toolkits ?? []) a.push('--toolkit', t);
+  a.push(...toolArgs(o));
   if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
   if (o.testCmd) a.push('--test-cmd', o.testCmd);
   return a;
@@ -398,16 +404,12 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
     '--max-cost', String(maxCostUsd ?? o.maxCostUsd), '--max-rounds', String(o.maxRounds)];
   const rules = path.join(inputsDir(p.runsRoot), 'rules.md');
   if (fs.existsSync(rules)) a.push('--rules', rules);
-  if (o.buildModel) a.push('--build-model', o.buildModel);
-  if (o.coderModel && !o.singleBuilder) a.push('--coder-model', o.coderModel);
-  if (o.auditModel) a.push('--audit-model', o.auditModel);
+  a.push(...modelArgs(o));
   if (o.singleBuilder) a.push('--single-builder');
   if (o.specReview) a.push('--spec-review');
   if (o.codeReview) a.push('--code-review');
   if (o.council === false) a.push('--no-council');
-  for (const d of o.allowRead) a.push('--allow-read', d);
-  for (const c of o.requireCmds) a.push('--require-cmd', c);
-  for (const t of o.toolkits ?? []) a.push('--toolkit', t);
+  a.push(...toolArgs(o));
   if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
   if (choice) {
     a.push('--playbook', choice.team.playbook, '--team', choice.teamFile);
@@ -445,10 +447,20 @@ export function createBlank(root: string, name: string, options: Partial<Project
   return p;
 }
 
-/** Resuming needs only where the run is: everything else was saved when it started. */
-export function resumeArgs(workdir: string, runsRoot: string, runId: string): string[] {
-  return ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId];
+/**
+ * Resuming needs only where the run is: everything else was saved when it started. A run that stopped before the work
+ * (a failed preflight) also gets the project's settings as they are now, because changing them is how it gets unstuck.
+ */
+export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
+  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId];
+  return settings ? [...a, '--new-settings', ...rolesArgs(path.dirname(runsRoot)), ...modelArgs(settings.options), ...toolArgs(settings.options)] : a;
 }
+const modelArgs = (o: ProjectOptions): string[] => [
+  ...(o.buildModel ? ['--build-model', o.buildModel] : []), ...(o.coderModel && !o.singleBuilder ? ['--coder-model', o.coderModel] : []), ...(o.auditModel ? ['--audit-model', o.auditModel] : []),
+];
+const toolArgs = (o: ProjectOptions): string[] => [
+  ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t]),
+];
 
 /** Files of a run the GUI may show: text only, inside the run folder, no hidden or log files. */
 export function readRunFile(runRoot: string, rel: string): string {
@@ -482,5 +494,5 @@ export function tail(file: string, lines = 200): string {
   const buf = Buffer.alloc(len);
   fs.readSync(fd, buf, 0, len, st.size - len);
   fs.closeSync(fd);
-  return buf.toString('utf8').split('\n').slice(-lines).join('\n');
+  return maskSecrets(buf.toString('utf8').split('\n').slice(-lines).join('\n'));
 }

@@ -7,31 +7,37 @@ import path from 'node:path';
 
 // No global/system config: no signing hooks, no user templates, no surprises from the user's setup.
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
-const IDENT = ['-c', 'user.name=studio', '-c', 'user.email=studio@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
+const IDENT = ['-c', 'user.name=studio', '-c', 'user.email=studio@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 
 /**
  * The person's own ignore file (core.excludesFile in their global config) still counts in a folder they work in, so files
- * they never commit (editor folders, local notes) do not end up in the studio's commits. Only that one setting is read.
+ * they never commit (editor folders, local notes) do not end up in the studio's commits. So does Git LFS when they have it
+ * set up: without its filters, large files would go into the history whole. Only these two settings are read.
  */
 let excludes: string[] | null = null;
-function userExcludes(): string[] {
+function userSettings(): string[] {
   if (excludes) return excludes;
   excludes = [];
   try {
     let f = execFileSync('git', ['config', '--global', '--get', 'core.excludesFile'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     if (f.startsWith('~/')) f = path.join(os.homedir(), f.slice(2));
-    if (f && fs.existsSync(f)) excludes = ['-c', `core.excludesFile=${f}`];
+    if (f && fs.existsSync(f)) excludes.push('-c', `core.excludesFile=${f}`);
   } catch { /* none set */ }
+  try {
+    if (execFileSync('git', ['config', '--global', '--get', 'filter.lfs.clean'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).includes('git-lfs')) {
+      excludes.push('-c', 'filter.lfs.clean=git-lfs clean -- %f', '-c', 'filter.lfs.smudge=git-lfs smudge -- %f', '-c', 'filter.lfs.process=git-lfs filter-process', '-c', 'filter.lfs.required=true');
+    }
+  } catch { /* no LFS */ }
   return excludes;
 }
 
 function git(cwd: string, args: string[], input?: Buffer): Buffer {
-  return execFileSync('git', [...IDENT, ...userExcludes(), ...args], { cwd, env: GIT_ENV, input, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+  return execFileSync('git', [...IDENT, ...userSettings(), ...args], { cwd, env: GIT_ENV, input, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
 }
 const text = (cwd: string, args: string[]) => git(cwd, args).toString('utf8').trim();
 
-/** Files the CLI itself drops into the workdir; never part of the deliverable. */
-const EXCLUDES = ['.claude/', 'audit.json', 'STATUS.md', 'STUDIO-STATUS.md', '.studio-tmp/', '.studio-vm/'];
+/** Files the CLI and the tests drop into the workdir; never part of the deliverable. */
+const EXCLUDES = ['.claude/', 'audit.json', 'STATUS.md', 'STUDIO-STATUS.md', '.studio-tmp/', '.studio-vm/', '__pycache__/', '.pytest_cache/', '.DS_Store'];
 
 /** Make `dir` the root of its own repository (even if it sits inside another one). */
 export function ensureRepo(dir: string): void {
@@ -57,13 +63,14 @@ export function restoreTo(dir: string, commit: string): void {
 }
 
 /**
- * Before putting the tree back to `commit`: if the folder holds anything the studio did not commit itself (changes, new
- * files, or a HEAD that is not one of `known`), keep it under refs/studio/kept/<name> without moving any branch, so a
- * restore never loses work. Get it back with `git checkout refs/studio/kept/<name> -- .` or `git log <ref>`.
+ * Before putting the tree back to `commit`: keep everything that is there now (later commits, changes, new files) under
+ * refs/studio/kept/<name> without moving any branch. A person may have edited the folder while a role worked, and those
+ * edits are then part of the studio's own commit, so nothing is left out. Null when there is nothing to lose.
+ * Get it back with `git checkout refs/studio/kept/<name> -- .` or `git log <ref>`.
  */
-export function keepBeforeRestore(dir: string, commit: string, known: string[], name: string): string | null {
+export function keepBeforeRestore(dir: string, commit: string, name: string): string | null {
   const head = headOf(dir);
-  if (isClean(dir) && (head === commit || known.includes(head))) return null;
+  if (isClean(dir) && head === commit) return null;
   git(dir, ['add', '-A']);
   const tree = text(dir, ['write-tree']);
   const kept = text(dir, ['commit-tree', tree, '-p', head, '-m', `studio: kept before restoring to ${commit.slice(0, 8)}`]);

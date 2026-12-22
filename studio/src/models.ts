@@ -74,6 +74,12 @@ export function priceOf(model: string): ModelInfo['price'] {
   return m.price;
 }
 
+/** What a run that ended without a bill (killed, timed out) cost by its token counts: at least this much. Null = unknown model. */
+export function estimateUsd(model: string | undefined, t: { input: number; output: number; cacheRead: number; cacheCreation: number }): number | null {
+  const p = model ? modelInfo(model.replace(/\[.*\]$/, '').replace(/-\d{8}$/, ''))?.price : undefined;
+  return p ? costUsd(p, { input: t.input + 1.25 * t.cacheCreation, cached: t.cacheRead, output: t.output }) : null; // writing the cache costs a quarter more
+}
+
 /** `input` is the part that was not cached. */
 export function costUsd(price: ModelInfo['price'], u: { input: number; cached: number; output: number }): number {
   return (u.input * price[0] + u.cached * price[1] + u.output * price[2]) / 1e6;

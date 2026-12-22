@@ -15,7 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
-  readState, resumeArgs, roleModels, runBrief, runFiles, tail, type GuiRun, type NewProject, type ProjectBrief,
+  readGui, readState, resumeArgs, roleModels, runBrief, runFiles, runningPid, tail, type GuiRun, type NewProject, type ProjectBrief,
 } from './projects.ts';
 import { readLook, saveLook } from './look.ts';
 import { attentionOf, payInfo } from './overview.ts';
@@ -32,7 +32,8 @@ import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
 import { prepareFix } from './fixFromInspection.ts';
 import { gitCheck, headOf, isClean } from './gitOps.ts';
-import { explainRun, PROBE_JA } from './explain.ts';
+import { explainRun, probeJa } from './explain.ts';
+import { REOPENABLE } from './loopState.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
 import { playbook } from './catalog.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
@@ -124,11 +125,12 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const dispatching = (runsRoot: string): GuiRun | null => {
     const f = dispatchGui(runsRoot);
     if (!fs.existsSync(f)) return null;
-    const g = JSON.parse(fs.readFileSync(f, 'utf8')) as GuiRun;
-    return isAlive(g.pid) ? g : null;
+    const g = readGui(f);
+    return g && isAlive(g.pid) ? g : null;
   };
-  const readProposal = (runsRoot: string): TeamProposal | null =>
-    fs.existsSync(proposalFile(runsRoot)) ? (JSON.parse(fs.readFileSync(proposalFile(runsRoot), 'utf8')) as TeamProposal) : null;
+  const readProposal = (runsRoot: string): TeamProposal | null => {
+    try { return JSON.parse(fs.readFileSync(proposalFile(runsRoot), 'utf8')) as TeamProposal; } catch { return null; }
+  };
   const launch = (runRoot: string, args: string[], action: GuiRun['action']) => {
     fs.mkdirSync(runRoot, { recursive: true });
     const log = path.join(runRoot, 'console.log');
@@ -139,10 +141,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   };
 
   /** A helper process the GUI started (chat, digest, define, preflight): one at a time, tracked by its gui.json. */
-  const alive = (gui: string) => {
-    if (!fs.existsSync(gui)) return false;
-    try { return isAlive((JSON.parse(fs.readFileSync(gui, 'utf8')) as GuiRun).pid); } catch { return false; }
-  };
+  const alive = (gui: string) => { const g = readGui(gui); return !!g && isAlive(g.pid); };
   const spawnTracked = (gui: string, args: string[], log: string, fresh = false): GuiRun => {
     if (alive(gui)) throw new HttpError(409, 'もう動いています');
     fs.mkdirSync(path.dirname(gui), { recursive: true });
@@ -221,11 +220,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'GET /api/run': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
-      const g = fs.existsSync(guiFile(runRoot)) ? (JSON.parse(fs.readFileSync(guiFile(runRoot), 'utf8')) as GuiRun) : null;
+      const g = readGui(guiFile(runRoot));
       return {
         brief: runBrief(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), pay: payInfo(rolesFor(root), readProject(runsRootOf(q.get('project')))?.options), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
         status: fs.existsSync(path.join(runRoot, 'STATUS.md')) ? fs.readFileSync(path.join(runRoot, 'STATUS.md'), 'utf8') : null,
-        log: g ? tail(g.log) : null, stoppable: !!g && isAlive(g.pid),
+        log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
         explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null),
@@ -310,10 +309,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
       if (!s) throw new HttpError(400, '保存された状態がないため、再開できません');
-      if (s.final) throw new HttpError(409, 'この実行は終わっています。新しい実行を始めてください');
+      if (s.final && !REOPENABLE.has(s.final.reason)) throw new HttpError(409, 'この実行は終わっています。新しい実行を始めてください');
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
-      gitGate(path.dirname(path.dirname(runRoot)));
-      return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
+      const runsRoot = path.dirname(path.dirname(runRoot));
+      gitGate(runsRoot);
+      return launch(runRoot, resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot), s.final?.reason === 'preflight-failed' ? readProject(runsRoot) : null), 'resume');
     },
     'POST /api/answer': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
@@ -460,6 +460,17 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       appendChat(runsRoot, { at: new Date().toISOString(), from: 'studio', text: '仕様と合格基準を承認しました。次は「新規構築」で作れます。' });
       return { ok: true };
     },
+    /** Stop a helper role of the project (they cost money too). It ends by itself after telling its CLI to stop. */
+    'POST /api/helper-stop': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      const files: Record<string, (r: string) => string> = { chat: chatGui, define: defineGui, dispatch: dispatchGui, history: historyGui, preflight: preflightGui };
+      const gui = Object.hasOwn(files, String(b?.what)) ? files[String(b.what)]!(runsRoot) : null;
+      if (!gui) throw new HttpError(400, 'その役は知りません');
+      if (!alive(gui)) throw new HttpError(409, 'もう動いていません');
+      const { pid } = readGui(gui)!;
+      process.kill(pid, 'SIGTERM');
+      return { stopped: pid };
+    },
     // ---- the project chat ----
     'GET /api/chat': (q) => {
       const runsRoot = runsRootOf(q.get('project'));
@@ -555,7 +566,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runsRoot = runsRootOf(q.get('project'));
       const log = path.join(runsRoot, 'preflight', 'console.log');
       const text = fs.existsSync(log) ? tail(log, 40) : null;
-      return { running: alive(preflightGui(runsRoot)), log: text, ok: text ? /PREFLIGHT OK/.test(text) && !alive(preflightGui(runsRoot)) : null, failed: (text ?? '').split('\n').filter((l) => l.startsWith('FAIL')).map((l) => { const id = l.split(/\s+/)[1] ?? ''; return { id, ja: PROBE_JA[id] ?? id }; }) };
+      return { running: alive(preflightGui(runsRoot)), log: text, ok: text ? /PREFLIGHT OK/.test(text) && !alive(preflightGui(runsRoot)) : null, failed: (text ?? '').split('\n').filter((l) => l.startsWith('FAIL')).map((l) => { const id = l.split(/\s+/)[1] ?? ''; return { id, ja: probeJa(id) }; }) };
     },
     'GET /api/version': () => {
       const now = studioHead();
@@ -571,10 +582,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'POST /api/stop': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
-      const g = fs.existsSync(guiFile(runRoot)) ? (JSON.parse(fs.readFileSync(guiFile(runRoot), 'utf8')) as GuiRun) : null;
-      if (!g || !isAlive(g.pid)) throw new HttpError(409, 'この画面から始めた実行ではないため、ここでは止められません。ターミナルで始めた実行は、ターミナルで止めてください');
-      process.kill(g.pid, 'SIGTERM'); // the loop stops its CLI too and saves its state; the same run can be resumed
-      return { stopped: g.pid };
+      const pid = runningPid(runRoot);
+      if (pid === null) throw new HttpError(409, 'この実行は、もう動いていません');
+      process.kill(pid, 'SIGTERM'); // the loop stops its CLI too and saves its state; the same run can be resumed
+      return { stopped: pid };
     },
   };
 

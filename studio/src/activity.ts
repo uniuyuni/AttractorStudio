@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonLog } from './logFormat.ts';
+import { maskSecrets } from './secrets.ts';
 
 export interface ActivityItem {
   kind: 'say' | 'read' | 'write' | 'run' | 'vm' | 'search' | 'agent' | 'other' | 'error' | 'done';
@@ -74,7 +75,7 @@ export interface Activity {
 const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
 const oneLine = (t: string) => t.replace(/\s+/g, ' ').trim();
 /** Never show anything shaped like a key, even on a local screen. */
-const mask = (t: string) => t.replace(/sk-ant-[A-Za-z0-9_-]{6,}/g, 'sk-ant-…').replace(/(api[_-]?key|token|secret)(["'=: ]+)[^\s"']{8,}/gi, '$1$2…');
+const mask = (t: string) => maskSecrets(t.replace(/sk-ant-[A-Za-z0-9_-]{6,}/g, 'sk-ant-…')); // a key cut short by the line length counts too
 
 function rel(p: unknown, workdir: string | null): string {
   const s = String(p ?? '');
@@ -326,7 +327,9 @@ export function newestShot(workdir: string | null): { file: string; at: number }
   for (const n of fs.readdirSync(dir)) {
     if (!/\.png$/i.test(n)) continue;
     const file = path.join(dir, n);
-    const at = fs.statSync(file).mtimeMs;
+    const st = fs.lstatSync(file);
+    if (!st.isFile()) continue; // a link could show a picture from outside the work folder
+    const at = st.mtimeMs;
     if (!best || at > best.at) best = { file, at };
   }
   return best;

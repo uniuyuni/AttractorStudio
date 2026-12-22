@@ -170,9 +170,10 @@ test('a restore never loses what the studio did not make: it is kept under refs/
   const base = commitAll(dir, 'base');
   fs.writeFileSync(path.join(dir, 'a.txt'), 'studio');
   const built = commitAll(dir, 'built');
-  assert.equal(keepBeforeRestore(dir, base, [base, built], 'x1'), null); // only the studio's own commit: nothing to keep
+  assert.equal(keepBeforeRestore(dir, built, 'x0'), null); // already there, nothing changed: nothing to keep
+  assert.equal(keepBeforeRestore(dir, base, 'x1'), 'refs/studio/kept/x1'); // an edit of the person may be inside this commit
   fs.writeFileSync(path.join(dir, 'mine.txt'), 'the person wrote this during the run');
-  const ref = keepBeforeRestore(dir, base, [base, built], 'x2');
+  const ref = keepBeforeRestore(dir, base, 'x2');
   assert.equal(ref, 'refs/studio/kept/x2');
   restoreTo(dir, base);
   assert.ok(!fs.existsSync(path.join(dir, 'mine.txt')));

@@ -9,6 +9,15 @@ You are the CHAIR of a council. Several members answered the question below inde
 ## Specification
 {{spec}}
 
+## Acceptance criteria
+{{criteria}}
+
+## The last audit
+{{audit}}
+
+## Reports of the round it judged
+{{reports}}
+
 ## The members' final answers (names hidden)
 {{answers}}
 

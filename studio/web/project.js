@@ -91,7 +91,7 @@ function dispatcherBox(name, p, t, running, cap) {
   request.addEventListener('input', () => { buildRequests[name] = request.value; });
   const ask = twoPress('進め方を提案させる', () => payAsk(p.pay.dispatch, '0.60', '提案させる'), async () => { await api('POST', '/api/dispatch', { project: name, request: request.value, maxCostUsd: Number(cap.value) }); render(); }, '', running || t.running);
   let result = null;
-  if (t.running) result = h('div', {}, h('p', { class: 'small s-running' }, '振り分け役が提案を作っています（1〜2分）…'), t.log ? h('pre', {}, t.log) : null);
+  if (t.running) result = h('div', {}, h('p', { class: 'small s-running' }, '振り分け役が提案を作っています（1〜2分）… ', helperStop(name, 'dispatch')), t.log ? h('pre', {}, t.log) : null);
   else if (prop) {
     const tm = prop.team;
     const pb = tm ? t.playbooks.find((x) => x.id === tm.playbook) || { name: tm.playbook, builder: 'split' } : null;

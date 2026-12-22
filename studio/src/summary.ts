@@ -43,7 +43,10 @@ export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit 
   if (!f) attention.push('the loop has not finished; resume it with the same run id');
   else if (f.kind === 'aborted') attention.push(`aborted (${f.reason}): ${f.detail}`);
   for (const r of remaining.filter((r) => r.required)) attention.push(`required item ${r.id} is ${r.verdict}`);
-  if (interrupted.length) attention.push(`${interrupted.length} role run(s) were cut off before they finished (${interrupted.join(', ')}): their cost is NOT in the total, so the bill is higher`);
+  const unbooked = interrupted.filter((n) => !s.bookedLogs?.includes(n));
+  if (unbooked.length) attention.push(`${unbooked.length} role run(s) were cut off before they finished (${unbooked.join(', ')}): their cost is NOT in the total, so the bill is higher`);
+  if (s.bookedLogs?.length) attention.push(`${s.bookedLogs.length} role run(s) were cut off before they finished (${s.bookedLogs.join(', ')}): their cost in the total is an estimate`);
+  for (const k of s.skipped ?? []) attention.push(`${k.role} (${k.model}) was left out in round ${k.round}: its preflight failed (${k.note})`);
   if (escapes) attention.push(`${escapes} outside-folder operation(s) were NOT refused: read the records first`);
   if (runs.some((r) => !r.secretsClean)) attention.push('a key-shaped string was found in a workdir or log: inspect the records');
   if (refutedClaims.length) attention.push(`the builder's report was refuted on: ${refutedClaims.join(' | ')}`);

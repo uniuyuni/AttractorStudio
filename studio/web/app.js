@@ -71,7 +71,7 @@ const ago = (t) => {
   return s < 90 ? `${Math.round(s)}秒前` : s < 5400 ? `${Math.round(s / 60)}分前` : s < 172800 ? `${Math.round(s / 3600)}時間前` : new Date(t).toLocaleString('ja-JP');
 };
 const STATUS = { done: '完了', running: '実行中', stopped: '途中で停止', waiting: '質問の答え待ち', new: '未開始' };
-const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が無効' };
+const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が無効', 'inspection-failed': '点検が終わらず停止' };
 function badge(status) {
   const [k, r] = status.split(':');
   const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
@@ -359,7 +359,8 @@ async function runView(show, name, id, tab = '') {
     !running && b.active ? h('p', { class: 'small warn' }, `${roleName(b.active.role)}（${modelName(b.active.model)}）の途中で止まりました。`) : null,
     costBar(b.costUsd, b.maxCostUsd), passes(b.passHistory, b.criteria),
     h('div', { class: 'small muted' }, [s?.config ? pbName(s.config.playbook || 'build') : null, s ? `役が動いた時間 ${mins(s.elapsedMs)}` : null, `最終更新 ${ago(b.lastActivity)}`, paid ? '費用は、API ならいくらかの目安です（サブスクなので請求はありません）' : null].filter(Boolean).join(' ・ ')),
-    s?.kept?.length ? h('p', { class: 'small warn' }, `作業フォルダを戻す前に、studio が作っていない変更を残しました: ${s.kept.map((k) => k.ref).join('、')}（git checkout <名前> -- . で取り出せます）`) : null,
+    s?.kept?.length ? h('p', { class: 'small warn' }, `作業フォルダを戻す前に、そのときの中身を残しました（あなたが途中で直したものも入っています）: ${s.kept.map((k) => k.ref).join('、')}（git checkout <名前> -- . で取り出せます）`) : null,
+    s?.skipped?.length ? h('p', { class: 'small warn' }, `事前確認が通らず、外した役があります: ${s.skipped.map((k) => `${roleName(k.role)}（${modelName(k.model)}、${k.round ? k.round + '巡' : '開始前'}）`).join('、')}。ほかの役はそのまま進めました。`) : null,
     after ? null : msg);
   // Opening the newest finished run is seeing it: it stops asking for attention.
   const mine = lastProjects.find((p) => p.name === name);

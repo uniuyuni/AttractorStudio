@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { adapterFor, getAdapter } from './adapters/index.ts';
 import { claudeAdapter } from './adapters/claude.ts';
-import { VENDORS, vendorOf, webCapable } from './models.ts';
+import { VENDORS, vendorOf, webCapable, type Billing } from './models.ts';
 import { recheckSafety } from './recheck.ts';
 import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, type EvalSet } from './evalRuns.ts';
 import { COMMON_INSTINCTS, projectInstinctsFile } from './instincts.ts';
@@ -15,7 +15,7 @@ import { runProcess, signalChildren } from './exec.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
-import { createLoop, learn, loadState, runLoop, saveState } from './loop.ts';
+import { createLoop, learn, loadState, reopen, runLoop, saveState } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
 import { clisOf, loadRoles } from './roles.ts';
@@ -31,10 +31,11 @@ import { defaultRunsRoot, newRunId, openRunDir, snapshotsRootOf } from './runDir
 import type { AuthMode } from './types.ts';
 import { serve } from './serve.ts';
 import { createProject } from './projects.ts';
-import { VM_DIR, VmBroker } from './vm.ts';
+import { discardVms, VM_DIR, VmBroker } from './vm.ts';
+import { holdRun } from './runLock.ts';
 import { escalation, loadCatalog, playbook } from './catalog.ts';
 import { dispatchTeam } from './dispatchRun.ts';
-import { headOf } from './gitOps.ts';
+import { commitAll, ensureRepo, headOf } from './gitOps.ts';
 import { isInspection } from './nextRun.ts';
 import { answerChat } from './chat.ts';
 import { refreshGuidance } from './guidanceRefresh.ts';
@@ -71,7 +72,7 @@ const USAGE = `usage:
               evidence, a verifier reproduces each in another copy, the person picks what to fix; nothing in DIR changes.
               --spec and --criteria are optional here. KEY.json lists known problems {schema:1, items:[{id, summary,
               files:[...], keywords:[...]}]}: kept in the run folder, never shown to a role, used to count found / missed)
-              (an existing --id resumes that run; models, auth and skills default to config/roles.json;
+              (an existing --id resumes that run, --new-settings with the models and tools given now if it stopped before the work; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
               (propose + review edits to prompts/; nothing is applied)
@@ -123,7 +124,7 @@ const OPTIONS = {
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
-  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
+  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, 'new-settings': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
@@ -148,6 +149,19 @@ function need<T>(v: T | undefined, name: string): T {
 function authOf(s: string): AuthMode {
   if (s !== 'subscription' && s !== 'apiKey') throw new Error('--auth must be subscription or apiKey');
   return s;
+}
+
+/** The version a change starts from; a folder without a commit gets its first one. */
+function startingVersion(workdir: string): string {
+  ensureRepo(workdir);
+  try { return headOf(workdir); } catch { return commitAll(workdir, 'studio: before round 1 (first commit)'); }
+}
+
+/** How council seats and the researcher are paid: as said for all roles, else as said for the lead or the auditor, else per vendor. */
+function councilBilling(v: Record<string, unknown>, auth: AuthMode, billing: Billing): Billing {
+  if (v.auth) return { anthropic: auth, openai: auth, google: auth };
+  const a = v['build-auth'] ?? v['audit-auth'];
+  return a ? { anthropic: authOf(a as string), openai: authOf(a as string), google: authOf(a as string) } : billing;
 }
 
 /** --allow-read: an existing folder, by real path. Never the home folder, an ancestor of it, or a whole volume. */
@@ -182,6 +196,11 @@ async function main(): Promise<number> {
   // --cli forces one CLI; otherwise it follows from the model.
   const pick = (model: string) => (v.cli ? getAdapter(v.cli) : adapterFor(model));
   const auth = authOf(v.auth ?? 'subscription');
+  // Every command that starts a role takes its CLI down with it (the loop and the VM broker end in their own way).
+  if (cmd !== 'loop' && cmd !== 'vm-broker') for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
+    if (!signalChildren('SIGTERM')) process.exit(130);
+    setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000);
+  });
   const common = { adapter: v.model ? pick(v.model) : getAdapter(v.cli ?? 'claude'), auth, exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']), toolkits: toolkitNames(v.toolkit) };
 
   /** The CLI and billing of one helper role: its own setting, or the vendor's when another model was named. */
@@ -262,12 +281,31 @@ async function main(): Promise<number> {
     const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
     const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
     const dir = openRunDir(runsRoot, v.id ?? newRunId());
+    const letGo = holdRun(dir.root); // from here on nobody else can start or resume this run
+    const roles = loadRoles(v.roles);
+    const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => {
+      const model = m ?? v.model ?? d.model;
+      return { model, auth: authOf(a ?? v.auth ?? (model === d.model ? d.auth : roles.billing[vendorOf(model)])) };
+    };
+    /** Who does what and with which tools: from the flags and config/roles.json. */
+    const staff = (single: boolean, singleModel?: string) => ({
+      build: single && singleModel === 'coder' ? role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) : role(v['build-model'], v['build-auth'], roles.build),
+      audit: role(v['audit-model'], v['audit-auth'], roles.audit),
+      billing: councilBilling(v, auth, roles.billing),
+      ...(roles.review && !v['audit-model'] ? { review: role(undefined, v['audit-auth'], roles.review) } : {}),
+      ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
+      requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
+    });
+    if (reopen(dir, (cfg) => {
+      // The person may have changed the settings that stopped it (a model, a tool set): the run takes the new ones.
+      if (!v['new-settings']) return;
+      const single = !cfg.coder;
+      const skills = (cfg.allowRead ?? []).filter((d) => d.startsWith(fs.realpathSync(dir.root) + path.sep));
+      delete cfg.review; delete cfg.toolkits;
+      Object.assign(cfg, staff(single, playbook(loadCatalog(), cfg.playbook ?? 'build').settings.builderModel), { allowRead: [...common.extraReadable, ...skills] });
+      if (cfg.council?.off !== true && roles.council) cfg.council = roles.council;
+    })) console.log('taken up again where it stopped');
     if (!loadState(dir)) {
-      const roles = loadRoles(v.roles);
-      const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => {
-        const model = m ?? v.model ?? d.model;
-        return { model, auth: authOf(a ?? v.auth ?? (model === d.model ? d.auth : roles.billing[vendorOf(model)])) };
-      };
       const cat = loadCatalog();
       const pb = playbook(cat, v.playbook ?? 'build');
       if (pb.settings.runner === 'draft') throw new Error(`the playbook "${pb.id}" makes a draft for the person; start it with: studio define --project RUNS_ROOT --request F`);
@@ -303,15 +341,12 @@ async function main(): Promise<number> {
         config: {
           workdir, snapshotsRoot: snapshotsRootOf(runsRoot, workdir), limits,
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
-          build: single && pb.settings.builderModel === 'coder' ? role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) : role(v['build-model'], v['build-auth'], roles.build),
-          audit: role(v['audit-model'], v['audit-auth'], roles.audit), cli: v.cli ?? 'auto', billing: v.auth ? { anthropic: auth, openai: auth, google: auth } : roles.billing,
-          ...(roles.review && !v['audit-model'] ? { review: role(undefined, v['audit-auth'], roles.review) } : {}),
-          ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
-          allowRead: [...common.extraReadable, ...(skillDir ? [fs.realpathSync(skillDir)] : [])], requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
+          ...staff(single, pb.settings.builderModel), cli: v.cli ?? 'auto',
+          allowRead: [...common.extraReadable, ...(skillDir ? [fs.realpathSync(skillDir)] : [])],
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
-          ...(v['compare-base'] ? { baseline: headOf(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}),
+          ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {
             to: esc.to, changedFilesOver: esc.changedFilesOver!, build: role(v['build-model'], v['build-auth'], roles.build),
@@ -327,16 +362,20 @@ async function main(): Promise<number> {
       fs.writeFileSync(path.join(dir.root, 'loop', 'expect.json'), JSON.stringify(key, null, 2) + '\n');
     }
     // A stop request (the GUI's stop button, Ctrl-C) takes the running CLI down too; the saved state lets the same --id resume.
+    // The loop then books what the role spent, saves and ends by itself; this only makes sure that it does end.
     for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
       const n = signalChildren('SIGTERM');
-      console.log(`STOPPED by ${sig} (${n} running CLI process group(s) told to stop); resume with the same --id`);
-      setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000).unref();
+      console.log(`STOPPING on ${sig} (${n} running CLI process group(s) told to stop); resume with the same --id`);
+      void discardVms().catch(() => undefined);
+      setTimeout(() => signalChildren('SIGKILL'), 5000).unref();
+      setTimeout(() => { letGo(); process.exit(130); }, 90_000).unref();
     });
     const vm = loadState(dir)?.config.vm;
     const toolkits = loadState(dir)?.config.toolkits ?? [];
     for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
     const instincts = { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS };
     const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    letGo();
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;

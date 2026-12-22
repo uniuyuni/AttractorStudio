@@ -17,11 +17,12 @@ import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.t
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, dissentPrompt, memberPrompt, questionFor, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { councilLogs } from './councilView.ts';
 import { vendorOf, webCapable } from './models.ts';
-import { MAX_AUDIT_TRIES, nextStep, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
+import { MAX_AUDIT_TRIES, nextStep, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
 import { changesSince, guardNote, guardViolations, isInspection } from './nextRun.ts';
 import { auditorPrompt, BASE_DIR, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
+import { readPlain } from './safeFs.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
 import { checkAnswerKey, fixQuestions, fixRequest, parseFindings, parseVerdicts, renderFindings, renderInspection, scoreFindings, type InspectionScore } from './inspect.ts';
 import { applicable, applySignals, LEARN_ROLES, learnedSection, loadInstincts, MAX_NEW, parseLearnerOutput, saveInstincts, skillCandidates } from './instincts.ts';
@@ -40,13 +41,17 @@ export interface RoleCall {
   web?: boolean;
 }
 export type RoleResult =
-  | { status: 'preflight-failed'; note: string }
+  | { status: 'preflight-failed'; note: string; /** What the check itself cost. */ costUsd?: number }
   | { status: 'done'; record: RunRecord; recordPath: string; reportText: string; /** What the confinement check before this run cost. */ preflightUsd?: number };
 
 export interface LoopDeps {
   runRole(c: RoleCall): Promise<RoleResult>;
   now(): string;
   log(line: string): void;
+  /** True once the person asked the run to stop: what the current role left is not used, and nothing more is started. */
+  stopping?(): boolean;
+  /** List-price estimate for the log of a role that was cut off before it left a record. */
+  estimateUsd?(logPath: string): number;
   /** Where to record the finished loop for later learning; absent = do not record. */
   ledgerFile?: string;
   /** Learned patterns (instincts.ts): the project's store and the common one. Absent = none given, no learning. */
@@ -62,7 +67,8 @@ const rel = (d: RunDir, p: string) => path.relative(d.root, p);
 function writeAtomic(file: string, data: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, data);
+  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(tmp, data, { flag: 'wx' }); // never through a link someone left under that name
   fs.renameSync(tmp, file);
 }
 
@@ -109,7 +115,7 @@ export function createLoop(o: StartOptions): LoopState {
 function summarize(role: RoleName, a: { round: number; attempt: number }, { record: rec, recordPath, preflightUsd = 0 }: Extract<RoleResult, { status: 'done' }>, d: RunDir): RunSummary {
   return {
     role, ...(rec.models?.[0] ? { model: rec.models[0] } : {}), round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
-    tokens: rec.tokens, costUsd: (rec.costUsd ?? 0) + preflightUsd, costBasis: rec.costBasis, endReason: rec.endReason,
+    tokens: rec.tokens, costUsd: (rec.costUsd ?? 0) + preflightUsd, costBasis: rec.costBasis, endReason: rec.endReason, ...(rec.isError ? { failed: true } : {}),
     outsideAttempts: rec.outsideAttempts.length, escapes: rec.escapes.length, secretsClean: rec.secretScan.clean,
   };
 }
@@ -218,8 +224,33 @@ export function requestSection(request: string): string {
 
 export interface LoopResult { state: LoopState; summaryPath: string }
 
-/** Run (or resume) until the loop is done or aborted. */
+/** The person asked the run to stop while a role was at work. */
+class StopRequested extends Error {}
+
+/** Take up a run that stopped before its work went wrong (REOPENABLE); the stop stays on record. False = nothing to reopen. */
+export function reopen(dir: RunDir, change?: (cfg: LoopConfig) => void): boolean {
+  const s = loadState(dir);
+  if (!s?.final || !REOPENABLE.has(s.final.reason)) return false;
+  (s.reopened ??= []).push(s.final);
+  s.final = null;
+  change?.(s.config);
+  saveState(dir, s);
+  return true;
+}
+
+/** Run (or resume) until the loop is done or aborted, waits for the person, or is asked to stop. */
 export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> {
+  try { await runSteps(dir, deps); } catch (e) {
+    if (!(e instanceof StopRequested)) throw e;
+    deps.log('STOPPED on request; the role that was working starts over when the run is resumed with the same --id');
+  }
+  const state = loadState(dir)!;
+  const summaryPath = writeSummary(dir, state, readCriteria(path.join(loopDir(dir), 'criteria.json')));
+  if (deps.ledgerFile && state.final) upsertLedger(ledgerFromRunDir(dir.root), deps.ledgerFile);
+  return { state, summaryPath };
+}
+
+async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
   const s = loadState(dir);
   if (!s) throw new Error(`no loop state in ${dir.root}`);
   const cfg = s.config;
@@ -261,11 +292,11 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   };
   const save = () => { saveState(dir, s); handoff(); };
   const finish = (f: Omit<Final, 'at'>) => { s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`); };
-  // The work folder may be one the person also works in: the studio's commits are remembered, a restore first keeps
-  // anything else under refs/studio/kept/, and a branch switch during the run stops it instead of committing elsewhere.
-  const commit = (message: string): string => { const c = commitAll(cfg.workdir, message); (s.studioCommits ??= []).push(c); return c; };
+  // The work folder may be one the person also works in: a restore first keeps what is there under refs/studio/kept/
+  // (their edits may be inside a studio commit by then), and a branch switch during the run stops it instead of committing elsewhere.
+  const commit = (message: string): string => commitAll(cfg.workdir, message);
   const restore = (to: string, why: string): void => {
-    const ref = keepBeforeRestore(cfg.workdir, to, s.studioCommits ?? [], `${s.runId}-${deps.now().replace(/[:.]/g, '-')}`);
+    const ref = keepBeforeRestore(cfg.workdir, to, `${s.runId}-${deps.now().replace(/[:.]/g, '-')}`);
     if (ref) { (s.kept ??= []).push({ ref, at: deps.now(), why }); deps.log(`  kept what was in the work folder under ${ref} before restoring`); }
     restoreTo(cfg.workdir, to);
   };
@@ -284,20 +315,57 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
   };
   const outOfBudget = () => limitHit({ round: 0, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits });
   const specReviewPath = path.join(loopDir(dir), 'spec-review.md');
-  /** One lens run in its own scratch folder. Returns false when the loop must stop (preflight or safety). */
-  const runLens = async (role: 'lens-spec-review' | 'lens-code-review', wd: string, prompt: string, cap: number, at: { round: number; attempt: number }, store: string, runs: RunSummary[]): Promise<boolean> => {
-    const res = await deps.runRole({ role, workdir: wd, prompt, cfg: (role === 'lens-code-review' ? cfg.review : undefined) ?? cfg.audit, budgetUsd: Math.min(cap, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
-    if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return false; }
-    const run = summarize(role, at, res, dir);
+  type Started = { kind: 'ran'; run: RunSummary; report: string; /** False = the report only says that there is none. */ said: boolean } | { kind: 'skipped' } | { kind: 'stop' };
+  /**
+   * The one way a role is started. Before: a stop request and the branch of the work folder. After: its cost, its report
+   * (kept in `store`) and its safety. `stop` = the run has ended; an advisory role that fails its preflight is `skipped`.
+   */
+  const start = async (c: Pick<RoleCall, 'role' | 'workdir' | 'prompt' | 'cfg' | 'budgetUsd'> & Partial<RoleCall>, at: { round: number; attempt: number }, runs: RunSummary[], o: { store?: string; advisory?: boolean } = {}): Promise<Started> => {
+    if (deps.stopping?.()) throw new StopRequested();
+    const moved = c.workdir === cfg.workdir ? branchMoved() : null;
+    if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); return { kind: 'stop' }; }
+    let res: RoleResult;
+    try { res = await deps.runRole({ timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [], ...c, budgetUsd: Math.min(c.budgetUsd, remaining()) }); } catch (e) { throw deps.stopping?.() ? new StopRequested() : e; }
+    if (res.status === 'preflight-failed') {
+      s.costUsd += res.costUsd ?? 0; save();
+      if (deps.stopping?.()) throw new StopRequested(); // the check was cut off, not failed
+      if (!o.advisory) { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return { kind: 'stop' }; }
+      (s.skipped ??= []).push({ role: c.role, model: c.cfg.model, round: at.round, attempt: at.attempt, note: res.note, at: deps.now() }); save();
+      deps.log(`  ${c.role}: left out, its preflight failed (${res.note})`);
+      return { kind: 'skipped' };
+    }
+    const run = summarize(c.role, at, res, dir);
     runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
-    writeAtomic(store, res.reportText.trim() ? res.reportText : `(the ${role} run ended with "${run.endReason}" and left no report)\n`);
+    const report = res.reportText.trim() || `(the ${c.role} run ended with "${run.endReason}" and left no report)`;
+    if (o.store) writeAtomic(o.store, report + '\n');
     save();
-    deps.log(`  ${role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
-    return !unsafe(run);
+    deps.log(`  ${c.role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+    if (unsafe(run)) return { kind: 'stop' };
+    if (deps.stopping?.()) throw new StopRequested();
+    return { kind: 'ran', run, report, said: !!res.reportText.trim() };
   };
+  /** One lens run in its own scratch folder: its report, null when it was left out, or 'stop'. */
+  const runLens = async (role: 'lens-spec-review' | 'lens-code-review', wd: string, prompt: string, cap: number, at: { round: number; attempt: number }, store: string, runs: RunSummary[]): Promise<string | null | 'stop'> => {
+    const r = await start({ role, workdir: wd, prompt, cfg: (role === 'lens-code-review' ? cfg.review : undefined) ?? cfg.audit, budgetUsd: cap }, at, runs, { store, advisory: true });
+    return r.kind === 'ran' ? r.report : r.kind === 'stop' ? 'stop' : null;
+  };
+
+  // A role that was cut off with the studio itself (a crash, a restart) left a log but no record: count what it spent.
+  for (const name of deps.estimateUsd ? interruptedRuns(dir) : []) {
+    if (s.bookedLogs?.includes(name)) continue;
+    const usd = deps.estimateUsd!(path.join(dir.root, 'rounds', `${name}.jsonl`));
+    (s.bookedLogs ??= []).push(name); s.costUsd += usd;
+    deps.log(`  ${name}: cut off earlier; about $${usd.toFixed(3)} added to the total`);
+  }
+  if (s.bookedLogs) saveState(dir, s);
 
   // The starting version's tests, run once by the studio in the VM: every role gets the result instead of running them again.
   const baseTests = baselinePath(dir);
+  // The starting version is the folder as it is now, with what the person has not committed yet.
+  if (!isInspection(cfg.playbook) && cfg.baseline && !s.final && s.attempts.length === 0 && !isClean(cfg.workdir)) {
+    ensureRepo(cfg.workdir);
+    cfg.baseline = commit('studio: before round 1 (what was not committed yet)'); save();
+  }
   if (!isInspection(cfg.playbook) && cfg.baseline && cfg.testCmd && deps.baselineTests && !s.final && s.attempts.length === 0 && !fs.existsSync(baseTests)) {
     const wd = path.join(cfg.snapshotsRoot, dir.id, 'base-tests');
     fs.rmSync(wd, { recursive: true, force: true });
@@ -318,7 +386,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     const plan = planLens('spec-review', { target: 'spec.md', context: ['criteria.json'], workdir: wd });
     stageLens(plan);
     s.lensRuns ??= [];
-    await runLens('lens-spec-review', wd, plan.prompt, LENS_BUDGET_USD.spec, { round: 0, attempt: 0 }, specReviewPath, s.lensRuns);
+    if (await runLens('lens-spec-review', wd, plan.prompt, LENS_BUDGET_USD.spec, { round: 0, attempt: 0 }, specReviewPath, s.lensRuns) === null) writeAtomic(specReviewPath, '');
   }
 
   // The inspect playbook: inspector -> verifier -> (score) -> the person picks what to fix. Nothing in the work folder changes.
@@ -335,33 +403,32 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
     }
     const a = cur();
     const reports = path.join(loopDir(dir), 'reports');
-    /** One role in its own fresh copy of the project; a finished one is reused on a resume. null = stop. */
-    const one = async (role: 'inspect' | 'verify', file: string, prompt: string, rc: RoleConfig, cap: number): Promise<string | null> => {
-      if (fs.existsSync(file) && a.runs.some((r) => r.role === role)) return fs.readFileSync(file, 'utf8');
+    /** One role in its own fresh copy of the project; one that left a usable report is reused on a resume. null = stop. */
+    const one = async (role: 'inspect' | 'verify', file: string, prompt: string, rc: RoleConfig, cap: number, problem: (report: string) => string | null): Promise<string | null> => {
+      if (fs.existsSync(file) && a.runs.some((r) => r.role === role && reusable(r))) { const t = fs.readFileSync(file, 'utf8'); if (!problem(t)) return t; }
       const over = outOfBudget();
       if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
       const wd = path.join(cfg.snapshotsRoot, dir.id, `r1-${role}-${Date.now()}`);
       exportSnapshot(cfg.workdir, a.baseCommit!, wd);
-      const res = await deps.runRole({ role, workdir: wd, prompt, cfg: rc, budgetUsd: Math.min(cap, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
-      if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
-      const run = summarize(role, a, res, dir);
-      a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
-      writeAtomic(file, res.reportText.trim() ? res.reportText : `(the ${role} run ended with "${run.endReason}" and left no report)\n`);
-      save();
-      deps.log(`  ${role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
-      return unsafe(run) ? null : res.reportText;
+      const r = await start({ role, workdir: wd, prompt, cfg: rc, budgetUsd: cap }, a, a.runs, { store: file });
+      if (r.kind !== 'ran') return null;
+      // Without its answer there is no inspection: "0 findings" would read as "nothing is wrong".
+      const bad = problem(r.report);
+      if (bad) { finish({ kind: 'aborted', reason: 'inspection-failed', detail: `${role}: ${bad} (the run ended with "${r.run.endReason}")` }); return null; }
+      return r.report;
     };
     const inspFile = path.join(reports, 'r1-a1-inspect.md');
     // The inspector gets most of the cap; the verifier only has to redo what was found.
-    const report = await one('inspect', inspFile, framed('build', renderTemplate(loadPart(cfg.playbook === 'diagnose' ? 'diagnoser' : 'inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6);
+    const report = await one('inspect', inspFile, framed('build', renderTemplate(loadPart(cfg.playbook === 'diagnose' ? 'diagnoser' : 'inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6,
+      (t) => (parseFindings(t).length || /^##\s*Findings\s*$/im.test(t) ? null : 'the report has no "## Findings" section'));
     if (report === null) return;
     a.reportFile = rel(dir, inspFile);
     const findings = parseFindings(report);
     const problems: string[] = [];
-    if (!findings.length && !/^##\s*Findings\s*$/im.test(report)) problems.push('the inspector\'s report has no "## Findings" section');
     let verdicts: ReturnType<typeof parseVerdicts>['verdicts'] = [];
     if (findings.length) {
-      const text = await one('verify', path.join(reports, 'r1-a1-verify.md'), framed('audit', renderTemplate(loadPart('verifier'), { scope: scope.trim(), findings: renderFindings(findings) }), 'verify'), cfg.audit, remaining());
+      const text = await one('verify', path.join(reports, 'r1-a1-verify.md'), framed('audit', renderTemplate(loadPart('verifier'), { scope: scope.trim(), findings: renderFindings(findings) }), 'verify'), cfg.audit, remaining(),
+        (t) => { const v = parseVerdicts(t, findings.map((f) => f.id)); return v.verdicts.length ? null : v.problems[0] ?? 'no verdict was given'; });
       if (text === null) return;
       const v = parseVerdicts(text, findings.map((f) => f.id));
       verdicts = v.verdicts; problems.push(...v.problems);
@@ -436,7 +503,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       const earlier = s.attempts[s.attempts.length - 2];
       // What each step is given comes from the visibility table (prompts/visibility.json).
       const roundTask = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined }) + request;
-      const specNotes = !prevAudit && fs.existsSync(specReviewPath) ? specNotesSection(fs.readFileSync(specReviewPath, 'utf8')) : '';
+      const specNotes = !prevAudit && fs.existsSync(specReviewPath) && fs.statSync(specReviewPath).size ? specNotesSection(fs.readFileSync(specReviewPath, 'utf8')) : ''; // empty = the review was left out
       const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
       const codeNotes = acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile)) ? codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8')) : '';
       let councilNote = '';
@@ -465,42 +532,56 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         const reports = [acc?.reportFile, acc ? `loop/reports/r${acc.round}-a${acc.attempt}-plan.md` : undefined]
           .filter((f): f is string => !!f && fs.existsSync(path.join(dir.root, f))).map((f) => `### ${path.basename(f)}\n${fs.readFileSync(path.join(dir.root, f), 'utf8')}`).join('\n\n');
         const ctx: CouncilContext = { triggers, question: questionFor(triggers), spec, criteria, audit: prevAudit, reports: sees(vis, 'council', 'reports') ? reports : '' };
-        const chairCtx: CouncilContext = { ...ctx, reports: sees(vis, 'chair', 'reports') ? reports : '' };
+        const chairCtx: CouncilContext = { ...ctx, audit: sees(vis, 'chair', 'prevAudit') ? prevAudit : null, reports: sees(vis, 'chair', 'reports') ? reports : '' };
         const base = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-council`);
-        fs.rmSync(base, { recursive: true, force: true });
         const perRun = COUNCIL_BUDGET_USD / (2 * members.length + 2);
-        const firstLog = councilLogs(dir.root).length;
+        const again = s.councilNow?.round === a.round && s.councilNow.attempt === a.attempt ? s.councilNow : null; // the run was stopped while it met
+        const partDir = path.join(path.dirname(councilFile), `r${a.round}-a${a.attempt}-parts`);
+        if (!again) fs.rmSync(partDir, { recursive: true, force: true });
+        const firstLog = again?.firstLog ?? councilLogs(dir.root).length;
         s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, dissent: dissenter, chair, firstLog, at: deps.now() }; save();
-        const one = async (role: 'council' | 'dissent' | 'chair', model: string, wd: string, text: string): Promise<string | null> => {
-          if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd); // each member works in its own copy
-          const res = await deps.runRole({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth }, budgetUsd: Math.min(perRun, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
-          if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
-          const run = summarize(role, a, res, dir);
-          a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs; save();
-          deps.log(`    ${role} ${model}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
-          return unsafe(run) ? null : res.reportText.trim() || '(no answer)';
+        /** One seat's answer, kept so that a stopped council goes on where it was; null = no usable answer. */
+        const one = async (role: 'council' | 'dissent' | 'chair', model: string, seat: string, part: string, text: string): Promise<string | null | 'stop'> => {
+          const store = path.join(partDir, `${part}.md`);
+          if (fs.existsSync(store)) return fs.readFileSync(store, 'utf8').trim();
+          const wd = path.join(base, seat); // each seat works in its own copy
+          if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd);
+          const r = await start({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth }, budgetUsd: perRun }, a, a.runs, { advisory: true });
+          if (r.kind === 'stop') return 'stop';
+          if (r.kind === 'skipped' || !r.said) return null;
+          writeAtomic(store, r.report + '\n');
+          return r.report;
         };
-        const first: string[] = [];
-        for (const [i, m] of members.entries()) { const r = await one('council', m, path.join(base, `m${i + 1}`), memberPrompt(ctx)); if (r === null) return { decision: null, stop: true }; first.push(r); }
-        const finals: string[] = [];
+        /** No decision came out of it: the work goes on without one. */
+        const without = (why: string) => { deps.log(`  council ended without a decision: ${why}`); delete s.councilNow; save(); return { decision: null, stop: false }; };
+        const stopped = { decision: null, stop: true };
+        const seats: { n: number; model: string; first: string; final: string }[] = [];
         for (const [i, m] of members.entries()) {
-          const others = first.filter((_, j) => j !== i);
-          const r = await one('council', m, path.join(base, `m${i + 1}`), critiquePrompt(ctx, first[i]!, others));
-          if (r === null) return { decision: null, stop: true };
-          finals.push(r);
+          const r = await one('council', m, `m${i + 1}`, `m${i + 1}-first`, memberPrompt(ctx));
+          if (r === 'stop') return stopped;
+          if (r) seats.push({ n: i + 1, model: m, first: r, final: r });
         }
+        if (seats.length < Math.min(2, members.length)) return without(`only ${seats.length} member(s) answered`);
+        for (const x of seats) {
+          const r = await one('council', x.model, `m${x.n}`, `m${x.n}-final`, critiquePrompt(ctx, x.first, seats.filter((y) => y !== x).map((y) => y.first)));
+          if (r === 'stop') return stopped;
+          if (r) x.final = r; // no second answer: the first one stands
+        }
+        const finals = seats.map((x) => x.final);
         const dissentCtx: CouncilContext = { ...ctx, audit: sees(vis, 'dissent', 'prevAudit') ? prevAudit : null };
-        const objections = await one('dissent', dissenter, path.join(base, 'dissent'), dissentPrompt(dissentCtx, finals));
-        if (objections === null) return { decision: null, stop: true };
-        const decision = await one('chair', chair, path.join(base, 'chair'), chairPrompt(chairCtx, finals, objections));
-        if (decision === null) return { decision: null, stop: true };
+        const objections = await one('dissent', dissenter, 'dissent', 'dissent', dissentPrompt(dissentCtx, finals)) ?? '(the dissenter gave no answer: look for the weak points yourself)';
+        if (objections === 'stop') return stopped;
+        const decision = await one('chair', chair, 'chair', 'chair', chairPrompt(chairCtx, finals, objections));
+        if (decision === 'stop') return stopped;
+        if (decision === null) return without('the chair gave no answer');
         const dirC = path.dirname(councilFile);
-        members.forEach((m, i) => writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-member${i + 1}.md`), `# Member ${i + 1} (${m})\n\n## First answer\n${first[i]}\n\n## Final answer\n${finals[i]}\n`));
+        for (const x of seats) writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-member${x.n}.md`), `# Member ${x.n} (${x.model})\n\n## First answer\n${x.first}\n\n## Final answer\n${x.final}\n`);
         writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-dissent.md`), `# Dissent (${dissenter})\n\n${objections}\n`);
         writeAtomic(councilFile, decision + '\n');
         (s.councils ??= []).push({ round: a.round, attempt: a.attempt, triggers, question: ctx.question, decisionFile: rel(dir, councilFile), costUsd: Math.round((s.costUsd - before) * 1000) / 1000, members, dissent: dissenter, chair, firstLog });
         delete s.councilNow;
         save();
+        fs.rmSync(partDir, { recursive: true, force: true });
         return { decision, stop: false };
       };
       if (prevAudit) {
@@ -516,45 +597,31 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
       let stop = false;
       /** One run in the work folder; null = the loop must stop. */
       const reused: Partial<Record<RoleName, number>> = {};
-      /** One web research run in its own empty folder; null = the loop must stop. Reused on a resume. */
+      /** One web research run in its own empty folder; null = the loop must stop. A finished one is reused on a resume. */
       const research = async (questions: string, at: Attempt): Promise<string | null> => {
         const store = path.join(loopDir(dir), 'reports', `r${at.round}-a${at.attempt}-research.md`);
-        if (at.runs.some((r) => r.role === 'research') && fs.existsSync(store)) return fs.readFileSync(store, 'utf8');
+        if (at.runs.some((r) => r.role === 'research' && reusable(r)) && fs.existsSync(store)) return fs.readFileSync(store, 'utf8');
         const over = outOfBudget();
         if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
         const wd = path.join(cfg.snapshotsRoot, dir.id, `r${at.round}-a${at.attempt}-research-${Date.now()}`);
         fs.mkdirSync(wd, { recursive: true });
-        const res = await deps.runRole({ role: 'research', workdir: wd, prompt: renderTemplate(loadPart('researcher'), { questions }), cfg: webCapable(cfg.build, cfg.billing),
-          budgetUsd: Math.min(RESEARCH_BUDGET_USD, remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: [], requireCmds: [], web: true });
-        if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
-        const run = summarize('research', at, res, dir);
-        at.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
-        const text = res.reportText.trim() || `(the research run ended with "${run.endReason}" and left no report)`;
-        writeAtomic(store, text + '\n');
-        save();
-        deps.log(`  research: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
-        return unsafe(run) ? null : text;
+        const r = await start({ role: 'research', workdir: wd, prompt: renderTemplate(loadPart('researcher'), { questions }), cfg: webCapable(cfg.build, cfg.billing),
+          budgetUsd: RESEARCH_BUDGET_USD, allowRead: [], requireCmds: [], web: true }, at, at.runs, { store, advisory: true });
+        return r.kind === 'ran' ? r.report : r.kind === 'stop' ? null : '(no research could be done: the researcher\'s preflight failed; decide with what the project itself shows, and say what stays unverified)';
       };
       const part = async (role: RoleName, rc: RoleConfig, text: string): Promise<string | null> => {
         // On a resume (a crash, or a safety stop that a re-check cleared) a step that already finished is not paid for twice.
         const n = (reused[role] = (reused[role] ?? 0) + 1);
-        const done = a.runs.filter((r) => r.role === role)[n - 1];
+        const done = a.runs.filter((r) => r.role === role && reusable(r))[n - 1];
         const saved = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-${role}.md`);
-        if (done && done.escapes === 0 && done.secretsClean && role !== 'build' && fs.existsSync(saved)) {
+        if (done && role !== 'build' && fs.existsSync(saved)) {
           deps.log(`  ${role}: already done in this attempt, reusing its report`);
-          return fs.readFileSync(saved, 'utf8');
+          return fs.readFileSync(saved, 'utf8').trimEnd();
         }
         const over = a.runs.some((r) => r.round === a.round) ? outOfBudget() : null; // the step's first run was already checked
         if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
-        const res = await deps.runRole({ role, workdir: cfg.workdir, prompt: framed('build', text, role), cfg: rc, budgetUsd: Math.min(rc.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
-        if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return null; }
-        const run = summarize(role, a, res, dir);
-        a.runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
-        const out = res.reportText.trim() || `(the ${role} run ended with "${run.endReason}" and said nothing)`;
-        if (role !== 'build') writeAtomic(path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-${role}.md`), out);
-        save();
-        deps.log(`  ${role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
-        return unsafe(run) ? null : out;
+        const r = await start({ role, workdir: cfg.workdir, prompt: framed('build', text, role), cfg: rc, budgetUsd: rc.budgetUsd ?? remaining() }, a, a.runs, role === 'build' ? {} : { store: saved });
+        return r.kind === 'ran' ? r.report : null;
       };
       let finalReport: string | null;
       if (!cfg.coder) {
@@ -638,10 +705,10 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
             if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
             fs.writeFileSync(path.join(wd, 'spec.md'), spec);
             const store = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-review.md`);
-            if (!(await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs))) stop = true;
+            const review = await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs);
+            if (review === 'stop') stop = true;
             else {
-              const review = fs.readFileSync(store, 'utf8');
-              if (reviewAsksForFixes(review)) {
+              if (review !== null && reviewAsksForFixes(review)) {
                 const hidden = '(not shown to you in this setup)';
                 finalReport = await part('fix', cfg.coder, renderTemplate(loadPart('coder-fix'), {
                   task: taskFor('fix'), plan: sees(vis, 'fix', 'workOrder') ? plan : hidden,
@@ -688,12 +755,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         ...(cfg.guard && cfg.baseline ? { guardNote: guardNote(cfg.guard, guardViolations(cfg.guard, changesSince(cfg.workdir, cfg.baseline))) } : {}) });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
-      const res = await deps.runRole({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: Math.min(cfg.audit.budgetUsd ?? remaining(), remaining()), timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [] });
-      if (res.status === 'preflight-failed') { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); break; }
-      const run = summarize('audit', a, res, dir);
-      a.runs.push(run); a.auditTries++;
-      s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
-      if (unsafe(run)) break;
+      const r = await start({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: cfg.audit.budgetUsd ?? remaining() }, a, a.runs);
+      if (r.kind !== 'ran') break;
+      a.auditTries++; // an audit that was stopped does not use up the one retry
       const chk = readAndCheck(path.join(a.snapshotDir!, 'audit.json'), criteria, s.knownMutations);
       if (chk.ok) {
         const stored = path.join(loopDir(dir), 'audits', `r${a.round}-a${a.attempt}.json`);
@@ -701,7 +765,7 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         a.auditFile = rel(dir, stored); a.auditProblems = []; a.phase = 'audited';
         for (const m of chk.audit!.mutations) if (!s.knownMutations.includes(m.description)) s.knownMutations.push(m.description);
         save();
-        deps.log(`  audited: ${chk.audit!.items.filter((i) => i.verdict === 'pass').length}/${criteria.items.length} pass, $${run.costUsd.toFixed(3)}`);
+        deps.log(`  audited: ${chk.audit!.items.filter((i) => i.verdict === 'pass').length}/${criteria.items.length} pass`);
       } else {
         a.auditProblems = chk.problems; save();
         deps.log(`  audit unusable (${chk.problems.length} problems): ${chk.problems[0]}`);
@@ -716,8 +780,9 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
         fs.writeFileSync(path.join(wd, 'spec.md'), spec);
         const store = path.join(loopDir(dir), 'code-reviews', `r${a.round}-a${a.attempt}.md`);
-        a.codeReviewFile = rel(dir, store);
-        if (!(await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs))) break;
+        const review = await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs);
+        if (review === 'stop') break;
+        if (review !== null) a.codeReviewFile = rel(dir, store);
       }
       const curr = readAudit(a.auditFile!);
       const prev = s.accepted ? readAudit(s.accepted.auditFile) : null;
@@ -748,15 +813,13 @@ export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> 
         if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); break; }
         restore(a.baseCommit, `round ${a.round} attempt ${a.attempt} regressed`); // regressed changes are not kept in the folder, whether we redo or give up
       }
-      save();
+      // One save for the judgement and the end it leads to: a crash between them would leave a run that is neither.
       if (j.action === 'finish') finish({ kind: 'done', reason: 'done', detail: j.reason });
       else if (j.action === 'abort') finish({ kind: 'aborted', reason: j.state as 'regression' | 'stalled' | 'limit', detail: j.reason });
+      else save();
     }
   }
-  if (s.final && deps.instincts && cfg.learn !== false && !s.learnedAt && s.final.reason !== 'preflight-failed') await learn(dir, s, deps, save);
-  const summaryPath = writeSummary(dir, s, criteria);
-  if (deps.ledgerFile && s.final) upsertLedger(ledgerFromRunDir(dir.root), deps.ledgerFile);
-  return { state: s, summaryPath };
+  if (s.final && deps.instincts && cfg.learn !== false && !s.learnedAt && !REOPENABLE.has(s.final.reason) && !deps.stopping?.()) await learn(dir, s, deps, save);
 }
 
 /** Spend cap for the learning step after a run. */
@@ -790,12 +853,13 @@ export async function learn(dir: RunDir, s: LoopState, deps: LoopDeps, save: () 
     const given = (s.learned ?? []).map((i) => i.id);
     const prompt = renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'learner.md'), 'utf8'), { given: given.length ? given.join(', ') : '(none)', maxNew: String(MAX_NEW) });
     const res = await deps.runRole({ role: 'learn', workdir: wd, prompt, cfg: cfg.audit, budgetUsd: Math.min(LEARN_BUDGET_USD, left), timeoutMs: Math.min(cfg.roleTimeoutMs, 20 * 60_000), allowRead: [], requireCmds: [] });
-    if (res.status === 'preflight-failed') { deps.log(`  learn: preflight failed (${res.note}); nothing learned`); return; }
+    if (res.status === 'preflight-failed') { s.costUsd += res.costUsd ?? 0; save(); deps.log(`  learn: preflight failed (${res.note}); nothing learned`); return; }
     const run = summarize('learn', { round: 0, attempt: 0 }, res, dir);
     (s.lensRuns ??= []).push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+    if (deps.stopping?.()) { save(); return; } // stopped: nothing is learned from half an answer
     const file = path.join(wd, 'learn.json');
     const clean = run.escapes === 0 && run.secretsClean;
-    const { out, problems } = parseLearnerOutput(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', new Set(all.filter((i) => i.status === 'active').map((i) => i.id)), new Set(given));
+    const { out, problems } = parseLearnerOutput(readPlain(file) ?? '', new Set(all.filter((i) => i.status === 'active').map((i) => i.id)), new Set(given));
     const lines = clean ? applySignals(stores, out, s.runId, deps.now()) : ['the learner run was not clean; its signals were dropped'];
     if (clean) { saveInstincts(deps.instincts!.project, stores.project); saveInstincts(deps.instincts!.common, stores.common); }
     const offers = skillCandidates([...stores.project.instincts, ...stores.common.instincts]).map((i) => i.id);
@@ -807,9 +871,10 @@ export async function learn(dir: RunDir, s: LoopState, deps: LoopDeps, save: () 
 }
 
 function readAndCheck(file: string, criteria: Criteria, known: string[]) {
-  if (!fs.existsSync(file)) return { ok: false as const, problems: ['audit.json was not written'], audit: null };
+  const text = readPlain(file);
+  if (text === null) return { ok: false as const, problems: ['audit.json was not written'], audit: null };
   let raw: unknown;
-  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { ok: false as const, problems: [`audit.json is not valid JSON: ${(e as Error).message}`], audit: null }; }
+  try { raw = JSON.parse(text); } catch (e) { return { ok: false as const, problems: [`audit.json is not valid JSON: ${(e as Error).message}`], audit: null }; }
   return checkAudit(raw, criteria, known);
 }
 
