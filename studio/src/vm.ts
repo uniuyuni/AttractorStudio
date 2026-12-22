@@ -225,7 +225,7 @@ export function vmNote(runtime?: string): string {
     '- The VM draws OpenGL in software (Apple Software Renderer, OpenGL 2.1): drawing is slower than on a real Mac and fine details may differ, so judge layout and behaviour here, not exact rendering.',
     '- `.studio-vm/vm click X Y [double|right]`, `move X Y`, `drag X1 Y1 X2 Y2`, `type TEXT`, `key NAME [cmd,shift,alt,ctrl]` (names as in cliclick: return, esc, tab, space, delete, arrow-left ...). Coordinates are screen points. These are real mouse and keyboard events and they do reach Kivy windows: drag has moved points on a Kivy curve in an earlier run. If a click seems to do nothing, take a screenshot, check the point against it, click the window once to focus it, and try again before you build any other way to send input.',
     '- `.studio-vm/vm reset` replaces the VM with a fresh copy.',
-    `In the VM: ${runtime?.trim() || 'what the project rules say was prepared for it'}. Nothing can be installed there. Tests that need no window run here as usual.`,
+    `In the VM: ${runtime?.trim() || 'what `.studio-vm/vm run \'cat ~/STUDIO-VM.md\'` lists'}. Nothing can be installed there. Tests that need no window run here as usual.`,
     'Check what you change on screen: start the app in the VM, take screenshots, operate it, and read them. In your report, name the screenshots you looked at and what they showed.',
   ].join('\n');
 }

@@ -9,7 +9,7 @@ import { answerChat, appendChat, checkReply, noteToRun, projectDigest, readChat,
 import { copyTranscripts, listTranscripts, messageOf, sessionText } from '../src/transcripts.ts';
 import { approveDefinition, approveHistory, digestHistory, draftDefinition, type Launch } from '../src/drafts.ts';
 import { checkSource, importFolder } from '../src/importFolder.ts';
-import { deleteLeftover, parseTartList, prepareCommand } from '../src/vmAdmin.ts';
+import { deleteLeftover, parseTartList, prepareCommand, RECIPES } from '../src/vmAdmin.ts';
 import { planRequest } from '../src/vm.ts';
 import { decisionsSection } from '../src/loop.ts';
 import { openRunDir } from '../src/runDir.ts';
@@ -163,6 +163,9 @@ test('VMs: leftovers are told apart from the base and project VMs; only a stoppe
   const c = prepareCommand('/s', 'studio-swift', 'swift-xcode', true, () => '/Applications/Xcode.app/Contents/Developer');
   assert.deepEqual(c.env, { REUSE: '1', SHARE: '/Applications/Xcode.app' });
   assert.equal(c.args[1], 'studio-swift');
+  assert.equal(prepareCommand('/s', 'studio-dev', 'dev', false, () => '/Applications/Xcode.app/Contents/Developer').args[2],
+    '/s/trials/quadfinder/vm-prepare-xcode.sh,/s/trials/color-enhancer/vm-prepare.sh,/s/scripts/vm-node.sh');
+  for (const r of RECIPES) for (const f of r.scripts) assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8'), /^# Holds: |swift-clt|Command Line Tools/m);
   assert.throws(() => prepareCommand('/s', 'studio-gui-base', 'swift-clt', false), /元の VM/);
   assert.throws(() => prepareCommand('/s', 'x', 'swift-xcode', false, () => '/Library/Developer/CommandLineTools'), /Xcode が選ばれていません/);
   const w = planRequest(['wait', 'tests', '300']);

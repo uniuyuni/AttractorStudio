@@ -7,6 +7,7 @@
 # VM only has Apple's software renderer (OpenGL 2.1), so the stock wheel can't open a
 # window there. Without that line SDL takes what the machine offers. This build lives
 # only in this VM; the app's own code and the person's Mac are untouched.
+# Holds: Python 3.11 at `~/venv/bin/python` with Kivy, NumPy, SciPy, Numba, Pillow and pytest
 set -euo pipefail
 export PATH=/opt/homebrew/bin:$PATH HOMEBREW_NO_AUTO_UPDATE=1
 

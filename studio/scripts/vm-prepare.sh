@@ -6,11 +6,15 @@
 # again and checked. The roles later get throwaway copies of NAME, which have no
 # network, so everything the app needs must be installed here.
 #
-# Usage: [REPLACE=1|REUSE=1] [SHARE=HOST_DIR] scripts/vm-prepare.sh NAME PREP_SCRIPT [LOG_DIR]   (LOG_DIR default ~/Prototype/AttractorStudio/vm-logs;
+# PREP_SCRIPT may be several scripts joined by commas; they run in that order, and the first that fails ends it.
+# Each script's "# Holds: ..." line goes into ~/STUDIO-VM.md in the VM, where the roles read what is installed.
+# GOLD=NAME starts from another VM than studio-gui-base (a copy shares its unchanged blocks and takes no time).
+#
+# Usage: [REPLACE=1|REUSE=1] [SHARE=HOST_DIR] [GOLD=NAME] scripts/vm-prepare.sh NAME PREP_SCRIPT[,PREP_SCRIPT...] [LOG_DIR]   (LOG_DIR default ~/Prototype/AttractorStudio/vm-logs;
 #   REPLACE=1 deletes an existing VM of that name first; REUSE=1 reruns the script in it)
 #   e.g. scripts/vm-prepare.sh studio-gui-color trials/color-enhancer/vm-prepare.sh
 set -euo pipefail
-NAME=${1:?NAME}; PREP=${2:?PREP_SCRIPT}
+NAME=${1:?NAME}; IFS=, read -r -a PREPS <<<"${2:?PREP_SCRIPT}"
 LOGDIR=${3:-$HOME/Prototype/AttractorStudio/vm-logs}
 GOLD=${GOLD:-studio-gui-base}
 DIR="$HOME/.studio-vm"
@@ -18,7 +22,8 @@ TART="$DIR/tart-2.43.0/tart.app/Contents/MacOS/tart"
 KEY="$DIR/id_ed25519"
 SSH_OPTS=(-i "$KEY" -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes)
 [ -x "$TART" ] || { echo "run scripts/vm-setup.sh first"; exit 1; }
-[ -f "$PREP" ] || { echo "no such file: $PREP"; exit 1; }
+for p in "${PREPS[@]}"; do [ -f "$p" ] || { echo "no such file: $p"; exit 1; }; done
+[ "$NAME" != "$GOLD" ] || { echo "$NAME would be made from itself"; exit 1; }
 mkdir -p "$LOGDIR"
 exec > >(tee "$LOGDIR/prepare-$NAME.log") 2>&1
 
@@ -48,11 +53,16 @@ done
 vm "echo admin | sudo -S -p '' pfctl -d" || true
 vm 'curl -sS -m 10 https://pypi.org -o /dev/null' || { echo "the network did not open; stopping"; exit 1; }
 echo "network: open"
-scp "${SSH_OPTS[@]}" "$PREP" "admin@$IP:prepare.sh"
-echo "== running $(basename "$PREP") in the VM"
-set +e
-vm 'bash -l ~/prepare.sh'; PREP_CODE=$?
-set -e
+PREP_CODE=0
+for p in "${PREPS[@]}"; do
+  echo "== running $p in the VM ($(vm "df -g / | awk 'NR==2 {print \$4}'") GB free)"
+  scp "${SSH_OPTS[@]}" "$p" "admin@$IP:prepare.sh"
+  set +e; vm 'bash -l ~/prepare.sh'; PREP_CODE=$?; set -e
+  [ "$PREP_CODE" = 0 ] || { echo "$p failed (exit $PREP_CODE)"; break; }
+  HOLDS=$(sed -n 's/^# Holds: /- /p' "$p" | head -1)
+  # Written through stdin, so nothing in the line is read by the VM's shell; a rerun does not add it twice.
+  [ -z "$HOLDS" ] || printf '%s\n' "$HOLDS" | vm 'touch ~/STUDIO-VM.md; IFS= read -r l; grep -qxF -- "$l" ~/STUDIO-VM.md || printf "%s\n" "$l" >> ~/STUDIO-VM.md'
+done
 echo "== closing the network"
 vm "echo admin | sudo -S -p '' pfctl -f /etc/pf.conf 2>/dev/null; echo admin | sudo -S -p '' pfctl -e 2>/dev/null; rm -f ~/prepare.sh" || true
 vm 'if curl -sS -m 6 https://example.com -o /dev/null 2>/dev/null; then echo "network: OPEN (bad)"; exit 1; else echo "network: blocked"; fi'

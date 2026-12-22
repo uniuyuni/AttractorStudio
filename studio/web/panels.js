@@ -154,7 +154,7 @@ async function settingsCard(name, p, running) {
     single: h('input', { type: 'checkbox', checked: o.singleBuilder }), council: h('input', { type: 'checkbox', checked: o.council !== false }), learn: h('input', { type: 'checkbox', checked: o.learn !== false }),
     specReview: h('input', { type: 'checkbox', checked: o.specReview }), codeReview: h('input', { type: 'checkbox', checked: o.codeReview }),
     allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
-    vm: h('input', { type: 'text', value: o.vm, placeholder: '例: studio-swift（空なら VM なし）' }), vmNote: h('textarea', { class: 'short', placeholder: 'VM に入っているもの（役に伝えます）' }),
+    vm: h('input', { type: 'text', value: o.vm, placeholder: '例: studio-dev（空なら VM なし）' }), vmNote: h('textarea', { class: 'short', placeholder: 'VM に入っているもの（役に伝えます）' }),
     testCmd: h('input', { type: 'text', value: o.testCmd || '', placeholder: '例: swift test --no-parallel（VM があるとき、元の版で1回だけ回して全役に渡します）' }),
   };
   f.allowRead.value = o.allowRead.join('\n'); f.vmNote.value = o.vmNote || '';
@@ -313,13 +313,13 @@ async function vmsView(show) {
   const rows = v.vms.map((r) => h('tr', {},
     h('td', {}, r.name), h('td', {}, KIND_JA[r.kind] || r.kind, r.usedBy.length ? h('div', { class: 'small muted' }, r.usedBy.join(', ')) : null), h('td', {}, r.state), h('td', { class: 'num' }, r.sizeGb === null ? '-' : `${r.sizeGb} GB`),
     h('td', {}, r.kind === 'leftover' ? twoPress('消す', `${r.name} を消す（元に戻せません）`, async () => { await api('POST', '/api/vm-delete', { name: r.name }); render(); }) : null)));
-  const name = h('input', { type: 'text', placeholder: '例: studio-swift' });
+  const name = h('input', { type: 'text', placeholder: '例: studio-dev' });
   const recipe = h('select', {}, v.recipes.map((r) => h('option', { value: r.id }, r.label)));
   const detail = h('p', { class: 'small muted' });
   const upd = () => { detail.textContent = (v.recipes.find((r) => r.id === recipe.value) || {}).detail || ''; };
   recipe.addEventListener('change', upd); upd();
   const reuse = h('input', { type: 'checkbox' });
-  const make = twoPress('作る', '作る（元の VM を写して入れます。数分〜20分）', async () => { await api('POST', '/api/vm-prepare', { name: name.value.trim(), recipe: recipe.value, reuse: reuse.checked }); vmLogsOpen.add(name.value.trim()); render(); });
+  const make = twoPress('作る', '作る（元の VM を写して入れます。数分〜30分）', async () => { await api('POST', '/api/vm-prepare', { name: name.value.trim(), recipe: recipe.value, reuse: reuse.checked }); vmLogsOpen.add(name.value.trim()); render(); });
   const logs = [];
   for (const n of new Set([...Object.keys(v.jobs || {}), ...vmLogsOpen])) {
     const l = await api('GET', `/api/vm-log?name=${enc(n)}`).catch(() => null);

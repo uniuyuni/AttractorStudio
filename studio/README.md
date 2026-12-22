@@ -106,8 +106,10 @@ For apps with windows (the confinement cannot open them, and widening it opens a
 
 1. `scripts/vm-setup.sh` once: Tart into `~/.studio-vm`, a golden macOS 15 VM `studio-gui-base` with no
    network (its own firewall), no host folders, and the screen-recording grant.
-2. `scripts/vm-prepare.sh NAME PREP_SCRIPT` once per project: a copy with the app's runtime installed; the
-   network is open only while PREP_SCRIPT runs.
+2. One VM for everything (`studio-dev`: Xcode, Python with Kivy, Node), from the page "VM" or with
+   `scripts/vm-prepare.sh NAME SCRIPT[,SCRIPT...]`: a copy with the runtimes installed; the network is open only while
+   the scripts run. A project that needs more gets a script of its own, added with `REUSE=1`. Runs never share a VM:
+   each role works in a throwaway copy.
 3. `studio loop ... --vm NAME --vm-note "what is in it"`: the build and audit roles each get a throwaway copy
    and the helper `.studio-vm/vm` (sync, run, shot, ui, click, type, key ...). Requests go through files in
    the workdir to a broker outside the sandbox (`src/vm.ts`), which only does those actions.

@@ -6,8 +6,12 @@
 # Why: the Command Line Tools have Swift Testing but not XCTest, and QuadFinder's tests use both.
 # Result: /Applications/Xcode.app in the VM, selected with xcode-select, licence accepted, and a self-check that
 # `swift test` runs a tiny package with both XCTest and Swift Testing.
+# Holds: Xcode with Swift, XCTest and Swift Testing (`swift build`, `swift test`, `xcodebuild`)
 set -euo pipefail
 
+if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+  echo "== Xcode is already in this VM; only checking it"
+else
 SRC="/Volumes/My Shared Files/host"
 [ -d "$SRC/Contents/Developer" ] || { echo "the host's Xcode is not shared at $SRC (run with SHARE=<path to Xcode.app>)"; exit 1; }
 echo "== Xcode to copy: $(defaults read "$SRC/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo '?')"
@@ -32,6 +36,7 @@ echo admin | sudo -S -p '' ditto "$SRC" /Applications/Xcode.app
 echo admin | sudo -S -p '' xcode-select -s /Applications/Xcode.app/Contents/Developer
 echo admin | sudo -S -p '' xcodebuild -license accept
 echo admin | sudo -S -p '' xcodebuild -runFirstLaunch || echo "(runFirstLaunch reported a problem; the self-check below decides)"
+fi
 xcode-select -p
 swift --version
 

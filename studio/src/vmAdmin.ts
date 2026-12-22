@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { TART_BIN } from './vm.ts';
 
 export interface VmRow { name: string; state: string; sizeGb: number | null; kind: 'golden' | 'project' | 'leftover' | 'temp' | 'other'; usedBy: string[] }
-export interface VmRecipe { id: string; label: string; script: string; detail: string; xcode?: boolean }
+export interface VmRecipe { id: string; label: string; /** Run in this order. */ scripts: string[]; detail: string; xcode?: boolean }
 
 export const GOLDEN = 'studio-gui-base';
 export const LEFTOVER_RE = /^tmp-studio-[a-z0-9]+-[a-z0-9]+$/;
@@ -19,9 +19,11 @@ export const VM_LOG_DIR = path.join(os.homedir(), 'Prototype', 'AttractorStudio'
 
 /** What a project VM can be made with (paths inside studio/). */
 export const RECIPES: VmRecipe[] = [
-  { id: 'swift-clt', label: 'Swift（コマンドラインツール）', script: 'trials/quadfinder/vm-prepare.sh', detail: 'Apple のコマンドラインツールを入れます。XCTest は入りません（Swift Testing は使えます）。' },
-  { id: 'swift-xcode', label: 'Swift と XCTest（この Mac の Xcode を写す）', script: 'trials/quadfinder/vm-prepare-xcode.sh', xcode: true, detail: 'この Mac の Xcode を読み取り専用で貸して VM に写します。数 GB の空きと 10〜20 分かかります。' },
-  { id: 'python-kivy', label: 'Python と Kivy', script: 'trials/color-enhancer/vm-prepare.sh', detail: '色補正の題材で使った Python の画面アプリ用です。' },
+  { id: 'dev', label: '全部入り（Swift と XCTest、Python と Kivy、Node）', scripts: ['trials/quadfinder/vm-prepare-xcode.sh', 'trials/color-enhancer/vm-prepare.sh', 'scripts/vm-node.sh'], xcode: true,
+    detail: 'ふつうはこれ1つで足ります。どのプロジェクトも同じ VM の使い捨ての写しを使うので、実行どうしは混ざりません。この Mac の Xcode を読み取り専用で貸して写します（30 分前後）。' },
+  { id: 'swift-clt', label: 'Swift（コマンドラインツール）', scripts: ['trials/quadfinder/vm-prepare.sh'], detail: 'Apple のコマンドラインツールを入れます。XCTest は入りません（Swift Testing は使えます）。' },
+  { id: 'swift-xcode', label: 'Swift と XCTest（この Mac の Xcode を写す）', scripts: ['trials/quadfinder/vm-prepare-xcode.sh'], xcode: true, detail: 'この Mac の Xcode を読み取り専用で貸して VM に写します。数 GB の空きと 10〜20 分かかります。' },
+  { id: 'python-kivy', label: 'Python と Kivy', scripts: ['trials/color-enhancer/vm-prepare.sh'], detail: '色補正の題材で使った Python の画面アプリ用です。' },
 ];
 
 export const tartAvailable = (tart = TART_BIN) => fs.existsSync(tart);
@@ -71,5 +73,5 @@ export function prepareCommand(studioDir: string, name: string, recipeId: string
     if (!app.endsWith('.app')) throw new Error(`この Mac で Xcode が選ばれていません（xcode-select -p は ${dev}）。先に Xcode を入れてください`);
     env.SHARE = app;
   }
-  return { cmd: 'bash', args: [path.join(studioDir, 'scripts', 'vm-prepare.sh'), name, path.join(studioDir, r.script)], env };
+  return { cmd: 'bash', args: [path.join(studioDir, 'scripts', 'vm-prepare.sh'), name, r.scripts.map((s) => path.join(studioDir, s)).join(',')], env };
 }
