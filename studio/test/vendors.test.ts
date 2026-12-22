@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { agyAdapter, agySettings } from '../src/adapters/agy.ts';
+import { agyAdapter, agySettings, agySlug } from '../src/adapters/agy.ts';
 import { codexAdapter, codexSettings } from '../src/adapters/codex.ts';
 import { parseClaudeLog } from '../src/adapters/claude.ts';
 import { adapterFor } from '../src/adapters/index.ts';
@@ -13,7 +13,7 @@ import { bodyProblem, startGateway, usageOf } from '../src/gateway.ts';
 import { launchOnce } from '../src/launch.ts';
 import { commonLog, unwrapShell } from '../src/logFormat.ts';
 import { cliFor, costUsd, modelCatalog, priceOf, vendorOf, webCapable } from '../src/models.ts';
-import { clisOf, loadPresets, loadRoles, parseRoles, rolesArgs, rolesFor, saveRoles } from '../src/roles.ts';
+import { clisOf, loadRoles, parseRoles, rolesArgs, rolesFor, saveRoles } from '../src/roles.ts';
 import type { ConfinementSpec } from '../src/types.ts';
 
 const spec = (o: Partial<ConfinementSpec> = {}): ConfinementSpec => ({ workdir: '/Users/x/w', extraWritable: [], env: {}, configDir: '/Users/x/rec/config', auth: 'apiKey', ...o }) as ConfinementSpec;
@@ -28,15 +28,8 @@ test('the CLI follows from the model', () => {
   assert.throws(() => priceOf('gpt-99'), /no price is known/);
 });
 
-test('every listed model has a price and a vendor, and every preset uses only listed models', () => {
+test('every listed model has a price and a vendor', () => {
   for (const m of modelCatalog().models) { assert.equal(vendorOf(m.id), m.vendor, m.id); assert.ok(m.price.length === 3 && m.price.every((n) => n > 0), m.id); }
-  for (const p of loadPresets()) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'roles-'));
-    const { council, ...models } = p.roles as any;
-    const r = saveRoles(root, { preset: p.id, billing: loadRoles().billing, models, council });
-    assert.equal(r.preset, p.id);
-    assert.deepEqual(rolesFor(root).council, council);
-  }
 });
 
 test('a role follows its vendor\'s billing, and the choice is passed on only once the person made one', () => {
@@ -166,6 +159,12 @@ test('Antigravity settings: its sandbox on, nothing outside, and no command is e
   assert.equal(s.allowNonWorkspaceAccess, false);
   assert.ok(!s.permissions.allow.some((r: string) => r.startsWith('command(')));
   assert.ok(s.permissions.deny.includes('unsandboxed(*)') && s.permissions.deny.includes('read_url(*)'));
+});
+
+test('Antigravity is told the model with its effort, the only form it knows', () => {
+  assert.deepEqual(['gemini-helium', 'gemini-4-neon-xhigh'].map(agySlug), ['gemini-helium-high', 'gemini-4-neon-xhigh']);
+  const a = agyAdapter.buildCommand({ bin: 'agy', prompt: 'P', model: 'gemini-helium', workdir: '/w', spec: spec({ auth: 'subscription' }) } as any).args;
+  assert.equal(a[a.indexOf('--model') + 1], 'gemini-helium-high');
 });
 
 test('Antigravity with an API key: an empty home, model calls through the gateway, and never the real key', async () => {

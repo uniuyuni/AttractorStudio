@@ -14,10 +14,11 @@ const dateOf = (t) => new Date(t).toLocaleString('ja-JP', { dateStyle: 'medium',
 let aiDraft = null;
 const guideDrafts = {};
 
-function modelSelect(catalog, value, onpick) {
+/** `off(m)` = why this model cannot be used now, or ''. It stays selectable: the billing may be changed afterwards. */
+function modelSelect(catalog, value, onpick, off = () => '') {
   const known = catalog.models.some((m) => m.id === value);
-  const s = h('select', {}, known ? null : h('option', { value }, value || '（なし）'),
-    Object.keys(VENDOR_JA).map((v) => h('optgroup', { label: VENDOR_JA[v] }, catalog.models.filter((m) => m.vendor === v).map((m) => h('option', { value: m.id }, `${m.label}（$${m.price[0]} / $${m.price[2]}）`)))));
+  const s = h('select', {}, known ? null : h('option', { value }, value || '監査と同じモデル'),
+    Object.keys(VENDOR_JA).map((v) => h('optgroup', { label: VENDOR_JA[v] }, catalog.models.filter((m) => m.vendor === v).map((m) => h('option', { value: m.id }, `${m.label}（$${m.price[0]} / $${m.price[2]}）${off(m)}`)))));
   s.value = value;
   s.addEventListener('change', () => onpick(s.value));
   return s;
@@ -32,17 +33,15 @@ function checkMark(c) {
 }
 
 function assignCard(d) {
-  if (!aiDraft) aiDraft = { preset: d.preset, billing: { ...d.billing }, models: { ...d.models }, council: d.council ? { ...d.council, members: [...d.council.members] } : null, dirty: false };
+  const copy = (c) => ({ billing: { ...c.billing }, models: { ...c.models }, council: c.council ? { ...c.council, members: [...c.council.members] } : null });
+  const saved = (id) => d.presets.find((p) => p.id === id);
+  // `preset`: the saved combination the table was loaded from. `edited`: the table no longer equals it. `dirty`: it differs from what is in use.
+  if (!aiDraft) aiDraft = { ...copy(d), preset: saved(d.preset) ? d.preset : null, edited: false, dirty: false, name: '' };
   const a = aiDraft;
-  const touch = (f) => { f(); a.preset = null; a.dirty = true; render(); };
-  const presets = d.presets.map((p) => {
-    const r = h('input', { type: 'radio', name: 'preset', checked: a.preset === p.id });
-    r.addEventListener('change', () => {
-      const { council, ...models } = p.roles;
-      a.preset = p.id; a.models = { ...models }; a.council = { ...council, members: [...council.members] }; a.dirty = true; render();
-    });
-    return h('label', { class: 'option' }, r, h('span', {}, h('b', {}, p.label), h('div', { class: 'small muted plain' }, p.summary)));
-  });
+  const from = saved(a.preset);
+  const touch = (f) => { f(); a.edited = true; a.dirty = true; render(); };
+  const off = (m) => (a.billing[m.vendor] === 'subscription' && d.offered[m.vendor] && !d.offered[m.vendor].includes(m.id) ? ' ※このサブスクでは使えません' : '');
+  const pick = (value, onpick) => modelSelect(d.catalog, value, onpick, off);
   const used = [...ROLE_ROWS.map(([k]) => a.models[k]), ...(a.council ? [...a.council.members, a.council.dissent, a.council.chair] : [])].filter(Boolean);
   const vendorOf = (id) => (d.catalog.models.find((m) => m.id === id) || {}).vendor || 'anthropic';
   const vendors = Object.keys(VENDOR_JA).filter((v) => used.some((m) => vendorOf(m) === v));
@@ -50,29 +49,45 @@ function assignCard(d) {
   const billing = vendors.map((v) => {
     const s = h('select', {}, h('option', { value: 'subscription' }, 'サブスク'), h('option', { value: 'apiKey' }, 'API 利用分'));
     s.value = a.billing[v];
-    s.addEventListener('change', () => { a.billing[v] = s.value; a.dirty = true; render(); });
+    s.addEventListener('change', () => touch(() => { a.billing[v] = s.value; }));
     const cli = d.cliOf[v];
     const st = d.clis.find((c) => c.cli === cli);
     const c = st && st.checks[a.billing[v]];
     return h('tr', {}, h('td', {}, VENDOR_JA[v]), h('td', {}, s), h('td', {}, CLI_JA[cli]), h('td', {}, !st || !st.bin ? h('span', { class: 'err' }, 'この Mac に見つかりません') : checkMark(c)));
   });
   const msg = h('span', { class: 'small' });
-  const save = h('button', { class: 'primary', disabled: !a.dirty }, 'この割り当てにする');
-  save.addEventListener('click', async () => {
-    try { await api('POST', '/api/ai-roles', { ...(a.preset ? { preset: a.preset } : {}), billing: a.billing, models: a.models, ...(a.council ? { council: a.council } : {}) }); aiDraft = null; render(); }
-    catch (e) { msg.textContent = e.message; msg.className = 'err'; }
-  });
+  const missing = [...new Set(used)].map((id) => d.catalog.models.find((m) => m.id === id)).filter((m) => m && off(m)).map((m) => m.label);
+  const choice = () => ({ billing: a.billing, models: a.models, ...(a.council ? { council: a.council } : {}) });
+  const act = (f) => async () => { try { await f(); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
+  const save = h('button', { class: 'primary', disabled: !a.dirty, onclick: act(async () => { await api('POST', '/api/ai-roles', { ...(from && !a.edited ? { preset: a.preset } : {}), ...choice() }); aiDraft = null; }) }, 'この割り当てを標準にする');
   const undo = a.dirty ? h('button', { class: 'quiet', onclick: () => { aiDraft = null; render(); } }, '変更をやめる') : null;
+
+  // Saved combinations: load one into the table, save the table under a name, change or remove the loaded one.
+  const load = h('select', { 'aria-label': '保存した組み合わせ' }, h('option', { value: '' }, d.presets.length ? '選んでください' : 'まだありません'), d.presets.map((p) => h('option', { value: p.id }, p.label)));
+  load.value = a.preset || '';
+  load.addEventListener('change', () => { const p = saved(load.value); if (p) { Object.assign(a, copy(p), { preset: p.id, edited: false, dirty: p.id !== d.preset }); render(); } });
+  const name = h('input', { type: 'text', maxlength: '40', placeholder: '新しい名前（例: ふだん用、3社で確かめる）', value: a.name });
+  name.addEventListener('input', () => { a.name = name.value; });
+  const keep = h('button', { onclick: act(async () => { const r = await api('POST', '/api/preset-save', { label: name.value, ...choice() }); Object.assign(a, { preset: r.id, edited: false, dirty: true, name: '' }); }) }, 'この組み合わせを保存');
+  const users = from && from.usedBy.length ? `使っているプロジェクト: ${from.usedBy.join('、')}` : '';
+  const presetBox = h('div', {}, h('h3', {}, '保存した組み合わせ'),
+    h('div', { class: 'row' }, load,
+      from && a.edited ? h('button', { onclick: act(async () => { await api('POST', '/api/preset-save', { id: from.id, label: from.label, ...choice() }); Object.assign(a, { edited: false, dirty: from.id !== d.preset }); }) }, `「${from.label}」に上書き保存`) : null,
+      from ? twoPress('消す', `「${from.label}」を消す`, async () => { await api('POST', '/api/preset-remove', { id: from.id }); aiDraft = null; render(); }, 'danger') : null),
+    from ? h('p', { class: 'small muted' }, a.edited ? `「${from.label}」から変えています。` : `「${from.label}」を下の表に出しています。`, users) : null,
+    h('div', { class: 'row field-row' }, name, keep),
+    h('p', { class: 'small muted' }, '下の表のモデルと支払い方を、まとめて名前で保存します。プロジェクトの設定で名前を選ぶと、そのプロジェクトだけに使えます。上書き保存すると、使っているプロジェクトと標準にも、次の実行から効きます。'));
   return h('div', { class: 'card' }, h('h2', {}, 'どの役にどのモデルを使うか'),
-    h('p', { class: 'small muted' }, `いま: ${d.preset ? (d.presets.find((p) => p.id === d.preset) || {}).label || '自分で選んだ組み合わせ' : '自分で選んだ組み合わせ'}。変えると、次に始める実行から使います。プロジェクトの設定で別のモデルを指定していれば、そちらが優先されます。`),
-    h('div', { class: 'three' }, presets),
+    h('p', { class: 'small muted' }, `いまの標準: ${saved(d.preset) ? saved(d.preset).label : '名前を付けていない組み合わせ'}。組み合わせを指定していないプロジェクトは、すべてこれを使います。変えると、次に始める実行から効きます。`),
+    presetBox, h('h3', {}, '割り当て'),
     h('table', {}, h('tr', {}, h('th', {}, '役'), h('th', {}, 'モデル（100万トークンあたりの入力 / 出力）'), h('th', {}, '向いていること')),
-      ROLE_ROWS.map(([k, ja]) => h('tr', {}, h('td', {}, ja), h('td', {}, modelSelect(d.catalog, a.models[k] || '', (m) => touch(() => { a.models[k] = m; }))), h('td', { class: 'small muted' }, use(a.models[k])))),
-      a.council ? [...a.council.members.map((m, i) => h('tr', {}, h('td', {}, `評議会 ${i + 1}`), h('td', {}, modelSelect(d.catalog, m, (x) => touch(() => { a.council.members[i] = x; }))), h('td', { class: 'small muted' }, use(m)))),
-        h('tr', {}, h('td', {}, '評議会の反証役'), h('td', {}, modelSelect(d.catalog, a.council.dissent || a.council.chair, (x) => touch(() => { a.council.dissent = x; }))), h('td', { class: 'small muted' }, 'まとまりかけた案の弱点を突く')),
-        h('tr', {}, h('td', {}, '評議会の議長'), h('td', {}, modelSelect(d.catalog, a.council.chair, (x) => touch(() => { a.council.chair = x; }))), h('td', { class: 'small muted' }, use(a.council.chair)))] : null),
+      ROLE_ROWS.map(([k, ja]) => h('tr', {}, h('td', {}, ja), h('td', {}, pick(a.models[k] || '', (m) => touch(() => { a.models[k] = m; }))), h('td', { class: 'small muted' }, use(a.models[k])))),
+      a.council ? [...a.council.members.map((m, i) => h('tr', {}, h('td', {}, `評議会 ${i + 1}`), h('td', {}, pick(m, (x) => touch(() => { a.council.members[i] = x; }))), h('td', { class: 'small muted' }, use(m)))),
+        h('tr', {}, h('td', {}, '評議会の反証役'), h('td', {}, pick(a.council.dissent || a.council.chair, (x) => touch(() => { a.council.dissent = x; }))), h('td', { class: 'small muted' }, 'まとまりかけた案の弱点を突く')),
+        h('tr', {}, h('td', {}, '評議会の議長'), h('td', {}, pick(a.council.chair, (x) => touch(() => { a.council.chair = x; }))), h('td', { class: 'small muted' }, use(a.council.chair)))] : null),
     h('h3', {}, '支払い方'), h('table', {}, h('tr', {}, h('th', {}, '会社'), h('th', {}, '支払い方'), h('th', {}, '動かす道具'), h('th', {}, '動作確認')), billing),
     h('p', { class: 'small muted' }, 'サブスクでは、費用の欄は「API なら、いくらか」の目安です。Gemini をサブスクで使うと、途中の費用が分からないため、上限額では止まりません（時間と巡数の上限では止まります）。API 利用分なら上限額で止まります。'),
+    missing.length ? h('p', { class: 'warn small' }, `このアカウントの Antigravity の一覧に無いモデルです。サブスクでは動きません: ${missing.join('、')}。別のモデルにするか、支払い方を API 利用分にしてください。`) : null,
     h('div', { class: 'row' }, save, undo, msg),
     h('details', { 'data-key': 'ai-sources' }, h('summary', { class: 'small' }, `モデルの選び方の根拠（${d.catalog.checkedAt} 時点）`),
       h('table', {}, h('tr', {}, h('th', {}, 'モデル'), h('th', { class: 'num' }, '入力 / 出力 $'), h('th', { class: 'num' }, 'Terminal-Bench 4.1'), h('th', {}, '向いていること')),
@@ -136,12 +151,8 @@ function guideCard(g, budget) {
     draft);
 }
 
-const SEAT_NAME = { ...Object.fromEntries(ROLE_ROWS), dissent: '評議会の反証役', chair: '評議会の議長' };
-const seatName = (k) => SEAT_NAME[k] || k.replace('council', '評議会 ');
-
 /** What the vendors have that the list does not, and the drafted next list with its differences. */
-function newsCard(n, preset) {
-  const label = (id) => { const m = n.draft && n.draft.catalog.models.find((x) => x.id === id); return m ? m.label : id; };
+function newsCard(n) {
   const msg = h('span', { class: 'small' });
   const act = (path, body) => async () => { try { await api('POST', path, body); aiDraft = null; render(); versionBanner(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
   const rows = [];
@@ -153,12 +164,9 @@ function newsCard(n, preset) {
       c && c.added.length ? h('table', {}, h('tr', {}, h('th', {}, '増えるモデル'), h('th', { class: 'num' }, '入力 / 出力 $'), h('th', {}, '向いていること'), h('th', {}, '価格の出典')),
         c.added.map((m) => h('tr', {}, h('td', {}, m.label), h('td', { class: 'num' }, `${m.price[0]} / ${m.price[2]}`), h('td', { class: 'small' }, m.use), h('td', { class: 'small' }, link(m.priceSource, '公式ページ'))))) : null,
       c && c.changed.length ? h('ul', { class: 'small' }, c.changed.map((x) => h('li', {}, `${x.label}: ${x.what}`))) : null,
-      c && c.presets.length ? h('table', {}, h('tr', {}, h('th', {}, '組み合わせ'), h('th', {}, '役'), h('th', {}, 'いま'), h('th', {}, '変更後')),
-        c.presets.map((x) => h('tr', {}, h('td', {}, x.preset), h('td', {}, seatName(x.role)), h('td', {}, label(x.from)), h('td', {}, label(x.to))))) : null,
-      c && !c.added.length && !c.changed.length && !c.presets.length ? h('p', { class: 'small' }, 'いまの一覧から変わるところはありません。') : null,
+      c && !c.added.length && !c.changed.length ? h('p', { class: 'small' }, 'いまの一覧から変わるところはありません。') : null,
       h('div', { class: 'row' },
-        c && preset && c.presets.length ? h('button', { class: 'primary', onclick: act('/api/models-decide', { accept: true, follow: true }) }, '承認して、いまの割り当ても変える') : null,
-        c ? h('button', { class: preset && c.presets.length ? '' : 'primary', onclick: act('/api/models-decide', { accept: true }) }, preset && c.presets.length ? '一覧だけ承認する' : 'この一覧にする') : null,
+        c ? h('button', { class: 'primary', onclick: act('/api/models-decide', { accept: true }) }, 'この一覧にする') : null,
         h('button', { onclick: act('/api/models-decide', { accept: false }) }, '使わない'))));
   } else if (n.fresh.length) {
     rows.push(h('p', {}, h('b', {}, '一覧にないモデルが見つかりました: '), n.fresh.map((f) => f.id).join('、')));
@@ -175,7 +183,7 @@ function newsCard(n, preset) {
 
 async function aiView(show) {
   const [d, g, n] = await Promise.all([api('GET', '/api/ai'), api('GET', '/api/guidance'), api('GET', '/api/models-news')]);
-  show(h('h1', {}, 'AI とモデル'), newsCard(n, d.preset), assignCard(d),
+  show(h('h1', {}, 'AI とモデル'), newsCard(n), assignCard(d),
     h('h2', {}, 'つなぐ AI'), h('p', { class: 'small muted' }, '動作確認では、役が作業フォルダの外を読み書きできないことを本物の CLI で確かめます。同じ確認は、毎回の実行の前にも自動で行います。'),
     d.clis.map(cliCard),
     h('h2', {}, '各社の運用のてびき'), h('p', { class: 'small muted' }, '各社の公式ページから、エージェントをうまく働かせる要点だけを抜き出したものです。そのモデルで動く役の指示に自動で入ります。'),

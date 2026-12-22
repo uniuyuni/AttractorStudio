@@ -47,6 +47,7 @@ const show = (...nodes) => {
   for (const el of view.querySelectorAll('[data-keep]')) {
     if (!kept.has(el.dataset.keep)) continue;
     if (el.type === 'checkbox' || el.type === 'radio') el.checked = kept.get(el.dataset.keep); else el.value = kept.get(el.dataset.keep);
+    if (el.refresh) el.refresh();
   }
   for (const n of view.querySelectorAll('[data-unsaved]')) n.hidden = !keptUnder(n.dataset.unsaved);
   if (same) window.scrollTo(0, y); // a refresh of the same page keeps its place
@@ -433,6 +434,7 @@ async function newView(show) {
     rounds: h('input', { type: 'number', class: 'narrow', min: '1', max: '10', step: '1', value: String(o.maxRounds) }),
     allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
   };
+  f.preset = presetSelect(def, '', { build: f.build, coder: f.coder, audit: f.audit });
   f.kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox', checked: (o.toolkits || []).includes(k.name) }), detail: k.detail }));
   f.allowRead.value = o.allowRead.join('\n');
   f.allowRead.style.minHeight = '48px';
@@ -476,14 +478,14 @@ async function newView(show) {
 
   submit.addEventListener('click', async () => {
     const wish = f.wish.value.trim();
-    if (wish && !armed) { armed = true; submit.textContent = '作成して、' + payAsk(def.pay.draft, '1', '草案を作る'); return; }
+    if (wish && !armed) { armed = true; submit.textContent = '作成して、' + payAsk((def.presets.find((p) => p.id === f.preset.value) || def).pay.draft, '1', '草案を作る'); return; }
     const its = items();
     const name = f.name.value.trim();
     const body = {
       name, title: f.title.value, folder: f.folder.value.trim(), wish, spec: f.spec.value, rules: f.rules.value,
       criteria: its.length ? JSON.stringify({ schema: 1, title: name || 'project', items: its }) : '',
       options: {
-        buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), singleBuilder: f.single.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked, council: f.council.checked,
+        preset: f.preset.value, buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), singleBuilder: f.single.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked, council: f.council.checked,
         maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
         toolkits: f.kits.filter((k) => k.box.checked).map((k) => k.name),
@@ -517,6 +519,7 @@ async function newView(show) {
       h('p', { class: 'small muted' }, '言語ごとの書き方やフォルダ構成は、', h('a', { href: '#/rules' }, 'ルール'), 'の画面で共通に決められます。作ったあと、プロジェクトの設定で変えることもできます。')),
     h('div', { class: 'card' }, h('h2', {}, '進め方'),
       h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
+      h('label', {}, 'モデルの組み合わせ'), f.preset,
       h('div', { class: 'two' }, h('div', {}, h('label', {}, '設計（作る役）のモデル'), f.build), h('div', {}, h('label', {}, 'コーディングのモデル'), f.coder)),
       h('label', {}, '監査のモデル'), f.audit,
       h('label', { class: 'check' }, f.council, '行き詰まったら評議会を開く（横ばい、居座る指摘、後退、設計役の申し出。委員が答え、反証役が弱点を突き、議長が決めます。1回 最大 $3.5、1実行で2回まで）'),

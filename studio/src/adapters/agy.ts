@@ -20,6 +20,9 @@ import { parseClaudeLog, roleEnv } from './claude.ts';
 export const AGY_SETTINGS = 'agy-settings.json';
 const privateHome = (configDir: string) => path.join(configDir, 'agy-home');
 
+/** agy knows a model only together with its effort (`agy models`: gemini-helium-high); it ends with an error otherwise. */
+export const agySlug = (model: string) => (/-(low|medium|high|xhigh|max)$/.test(model) ? model : `${model}-high`);
+
 export function agySettings(spec: ConfinementSpec): Record<string, unknown> {
   const reads = [...(spec.installDirs ?? []), ...(spec.extraReadable ?? [])];
   return {
@@ -45,7 +48,7 @@ export const agyAdapter: CliAdapter = {
   apiKeyEnvVar: 'GEMINI_API_KEY',
   keychainService: 'gemini-api-key',
   gateway: 'google',
-  preflightModel: 'gemini-3.8-flash',
+  preflightModel: 'gemini-helium', // the cheapest that every plan's subscription offers
   buildConfinement(spec): ConfinementFiles {
     const settings = JSON.stringify(agySettings(spec), null, 2) + '\n';
     const env = { GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env };
@@ -59,7 +62,7 @@ export const agyAdapter: CliAdapter = {
     if (req.spec.auth === 'apiKey' && !req.spec.gateway) throw new Error('Antigravity with an API key goes through the metering gateway');
     return {
       bin: req.bin,
-      args: ['-p', req.prompt, '--output-format', 'stream-json', '--model', req.model, '--sandbox', '--settings', path.join(req.spec.configDir, AGY_SETTINGS), '--mode', 'accept-edits', '--disable-slash-commands'],
+      args: ['-p', req.prompt, '--output-format', 'stream-json', '--model', agySlug(req.model), '--sandbox', '--settings', path.join(req.spec.configDir, AGY_SETTINGS), '--mode', 'accept-edits', '--disable-slash-commands'],
       env: req.spec.gateway ? { GOOGLE_GEMINI_BASE_URL: req.spec.gateway.url } : {}, cwd: req.workdir,
     };
   },

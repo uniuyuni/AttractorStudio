@@ -1,14 +1,16 @@
 /**
  * Which model each role uses, and how each vendor is paid. Three layers, the later one wins:
- *   config/roles.json                 the studio's defaults
- *   <projects root>/studio-roles.json the person's choice in the GUI (a preset, or their own mix)
- *   flags on the command line         one run
+ *   config/roles.json                     the studio's defaults
+ *   <projects root>/studio-roles.json     the person's choice in the GUI, for every project
+ *   <projects root>/studio-presets/ID.json  a combination the person saved under a name; a project that names one uses it
+ *                                         instead of studio-roles.json. Same form, plus `label`.
+ *   flags on the command line             one run
  * The CLI is not a setting: it follows from the model (models.ts).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cliFor, modelCatalog, modelInfo, VENDORS, vendorOf, type Billing, type CliId, type Preset } from './models.ts';
+import { cliFor, modelCatalog, modelInfo, VENDORS, vendorOf, type Billing, type CliId } from './models.ts';
 import type { AuthMode } from './types.ts';
 
 export interface CouncilSeats { members: string[]; dissent?: string; chair: string }
@@ -31,7 +33,7 @@ export interface Roles {
   council?: CouncilSeats;
   /** Names of skills (skills/<name>.md) given to each role. */
   skills: { build: string[]; audit: string[] };
-  /** The preset the person picked, for the GUI. */
+  /** The saved combination this choice came from, for the GUI. */
   preset?: string;
 }
 
@@ -92,29 +94,62 @@ export function clisOf(r: Roles): { cli: CliId; auth: AuthMode }[] {
 // ---- the person's choice ----
 
 export const rolesFile = (root: string) => path.join(root, 'studio-roles.json');
-export const rolesFor = (root: string): Roles => loadRoles(fs.existsSync(rolesFile(root)) ? rolesFile(root) : undefined);
-/** `--roles FILE` for a run of a project under this root; nothing while the person has not chosen. */
-export const rolesArgs = (root: string): string[] => (fs.existsSync(rolesFile(root)) ? ['--roles', rolesFile(root)] : []);
-
-export const loadPresets = (): Preset[] => modelCatalog().presets;
-/** Follow a preset as it is now (after an approved change of the model list). */
-export function usePreset(root: string, id: string): void {
-  const p = loadPresets().find((x) => x.id === id);
-  if (!p) throw new Error('その組み合わせはありません');
-  const { council, ...models } = p.roles;
-  saveRoles(root, { preset: id, billing: rolesFor(root).billing, models, council: council as RolesChoice['council'] });
-}
+/** The roles of a project under this root: the combination it names, or else the person's choice for all projects. */
+export const rolesFor = (root: string, preset?: string): Roles => loadRoles(preset ? presetPath(root, preset) : fs.existsSync(rolesFile(root)) ? rolesFile(root) : undefined);
+/** The same as `--roles FILE` for a run; nothing while the person has not chosen. */
+export const rolesArgs = (root: string, preset?: string): string[] => (preset ? ['--roles', presetPath(root, preset)] : fs.existsSync(rolesFile(root)) ? ['--roles', rolesFile(root)] : []);
 
 export interface RolesChoice { preset?: string; billing: unknown; models: Record<string, unknown>; council?: { members: unknown; dissent?: unknown; chair: unknown } }
-/** Saves the person's choice. Only models the studio knows the price of: a cap needs one. */
-export function saveRoles(root: string, choice: RolesChoice): Roles {
-  const out: Record<string, unknown> = { schema: 1, ...(choice.preset ? { preset: choice.preset } : {}), billing: choice.billing, preflight: loadRoles().preflight };
+/** The choice as a roles file. Only models the studio knows the price of: a cap needs one. */
+function rolesJson(choice: RolesChoice, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const out: Record<string, unknown> = { schema: 1, ...extra, billing: choice.billing, preflight: loadRoles().preflight };
   for (const k of ROLE_KEYS) if (typeof choice.models?.[k] === 'string' && choice.models[k]) out[k] = { model: choice.models[k] };
   if (choice.council) out.council = choice.council;
   const r = parseRoles(out);
   const used = [...ROLE_KEYS.map((k) => r[k]?.model), ...councilModels(r.council)].filter((m): m is string => !!m);
   const unknown = [...new Set(used.filter((m) => !modelInfo(m)))];
   if (unknown.length) throw new Error(`these models are not in the studio's list: ${unknown.join(', ')}`);
-  fs.writeFileSync(rolesFile(root), JSON.stringify(out, null, 2) + '\n');
-  return r;
+  return out;
 }
+const write = (file: string, v: unknown) => fs.writeFileSync(file, JSON.stringify(v, null, 2) + '\n');
+/** Saves the person's choice for all projects. */
+export function saveRoles(root: string, choice: RolesChoice): Roles {
+  const out = rolesJson(choice, choice.preset ? { preset: choice.preset } : {});
+  write(rolesFile(root), out);
+  return parseRoles(out);
+}
+
+// ---- combinations saved under a name ----
+
+export const PRESET_ID = /^p-[a-z0-9]{1,20}$/;
+const presetsDir = (root: string) => path.join(root, 'studio-presets');
+/** The file of a saved combination, or a refusal: a project that names a missing one must not quietly run on other models. */
+export function presetPath(root: string, id: string): string {
+  const f = path.join(presetsDir(root), `${id}.json`);
+  if (!PRESET_ID.test(id) || !fs.existsSync(f)) throw new Error('指定したモデルの組み合わせが見つかりません。プロジェクトの設定で選び直してください');
+  return f;
+}
+export interface SavedPreset { id: string; label: string; roles: Roles }
+export function listPresets(root: string): SavedPreset[] {
+  const dir = presetsDir(root);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.json') && PRESET_ID.test(f.slice(0, -5))).flatMap((f) => {
+    try { const raw = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); return [{ id: f.slice(0, -5), label: String(raw.label), roles: parseRoles(raw) }]; } catch { return []; }
+  }).sort((a, b) => a.label.localeCompare(b.label, 'ja'));
+}
+/** Saves a new combination, or changes the one with this id. The choice for all projects follows when it came from it. */
+export function savePreset(root: string, choice: RolesChoice & { id?: string; label: unknown }): string {
+  const label = typeof choice.label === 'string' ? choice.label.trim() : '';
+  if (!label || label.length > 40 || /[\n\r]/.test(label)) throw new Error('組み合わせの名前は、1行で40文字までにしてください');
+  if (choice.id) presetPath(root, choice.id);
+  if (listPresets(root).some((p) => p.label === label && p.id !== choice.id)) throw new Error(`同じ名前の組み合わせがもうあります: ${label}`);
+  const out = rolesJson(choice, { label });
+  let n = Date.now();
+  while (!choice.id && fs.existsSync(path.join(presetsDir(root), `p-${n.toString(36)}.json`))) n++;
+  const id = choice.id ?? `p-${n.toString(36)}`;
+  fs.mkdirSync(presetsDir(root), { recursive: true });
+  write(path.join(presetsDir(root), `${id}.json`), out);
+  if (fs.existsSync(rolesFile(root)) && rolesFor(root).preset === id) saveRoles(root, { ...choice, preset: id });
+  return id;
+}
+export const removePreset = (root: string, id: string): void => fs.rmSync(presetPath(root, id));

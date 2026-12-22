@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { webCapable } from './models.ts';
 import { isAlive, LOCK_NAME, lockState } from './runLock.ts';
-import { rolesArgs } from './roles.ts';
+import { PRESET_ID, presetPath, rolesArgs } from './roles.ts';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
 import { defaultRunsRoot } from './runDir.ts';
@@ -20,9 +20,11 @@ import { maskSecrets } from './secrets.ts';
 import type { Team } from './dispatch.ts';
 
 export interface ProjectOptions {
-  /** Lead (plans) or the single builder. Empty = config/roles.json. */
+  /** A saved combination of models and billing (roles.ts). Absent = the person's choice for all projects. The models below win over it. */
+  preset?: string;
+  /** Lead (plans) or the single builder. Empty = the combination's. */
   buildModel: string;
-  /** Writes the code. Empty = config/roles.json. Ignored with singleBuilder. */
+  /** Writes the code. Empty = the combination's. Ignored with singleBuilder. */
   coderModel: string;
   auditModel: string;
   singleBuilder: boolean;
@@ -94,7 +96,7 @@ export function chooseWorkdir(root: string, name: string, folder?: string, opts:
   const realRoot = fs.realpathSync(root);
   if (!folder) {
     const w = path.join(realRoot, name);
-    if (['rules', 'skills', 'guidance'].includes(name)) throw new Error(`この名前は studio が使っています。別の名前にしてください: ${name}`);
+    if (['rules', 'skills', 'guidance', 'studio-presets'].includes(name)) throw new Error(`この名前は studio が使っています。別の名前にしてください: ${name}`);
     if (fs.existsSync(w)) throw new Error(`もうあります: ${w}`);
     return { workdir: w, existing: false };
   }
@@ -138,6 +140,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   const d = { ...defaultOptions(), ...o };
   const errs: string[] = [];
   for (const k of ['buildModel', 'coderModel', 'auditModel'] as const) if (typeof d[k] !== 'string' || !MODEL_RE.test(d[k])) errs.push(`モデルの名前が正しくありません: ${String(d[k])}`);
+  if (!d.preset) delete d.preset; else if (typeof d.preset !== 'string' || !PRESET_ID.test(d.preset)) errs.push('モデルの組み合わせの選び方が正しくありません');
   for (const k of ['singleBuilder', 'specReview', 'codeReview', 'council'] as const) d[k] = d[k] === true;
   if (d.learn !== false) delete d.learn;
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
@@ -169,7 +172,7 @@ export function createProject(root: string, input: NewProject, now = new Date().
   let criteria: Criteria | null = null;
   try { criteria = parseCriteria(input.criteria); } catch (e) { errs.push((e as Error).message); }
   let options: ProjectOptions | null = null;
-  try { options = checkOptions(input.options ?? {}); } catch (e) { errs.push((e as Error).message); }
+  try { options = checkOptions(input.options ?? {}); if (options.preset) presetPath(root, options.preset); } catch (e) { errs.push((e as Error).message); }
   if (errs.length) throw new Error(errs.join('; '));
   const runsRoot = runsRootFor(root, input.name);
   if (fs.existsSync(runsRoot)) throw new Error(`同じ名前のプロジェクトがもうあります: ${runsRoot}`);
@@ -383,7 +386,7 @@ export function ruleArgs(p: Project): string[] {
 /** An inspection: the request and the answer key live in the records folder, where no role can read them. */
 function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
   const o = p.options;
-  const a = ['loop', '--playbook', 'inspect', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
+  const a = ['loop', '--playbook', 'inspect', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot), p.options.preset), ...skillArgs(p),
     '--request', path.join(inputsDir(p.runsRoot), 'request.md'), '--max-cost', String(maxCostUsd ?? o.maxCostUsd)];
   const key = path.join(inputsDir(p.runsRoot), 'expect.json');
   if (fs.existsSync(key)) a.push('--expect', key);
@@ -396,7 +399,7 @@ function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
 /** A quick fix of the findings an inspection run's person chose (see fixFromInspection.ts), on the same work folder. */
 export function fixArgs(p: Project, plan: { runId: string; request: string; spec: string; criteria: string }, maxCostUsd: number): string[] {
   const o = p.options;
-  const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
+  const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, ...rolesArgs(path.dirname(p.runsRoot), p.options.preset), ...skillArgs(p),
     '--request', plan.request, '--spec', plan.spec, '--criteria', plan.criteria, '--max-cost', String(maxCostUsd), '--compare-base',
     '--code-review']; // a fix to existing code always gets an independent review (what the change makes grow, among others)
   a.push(...ruleArgs(p));
@@ -415,7 +418,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   const o: ProjectOptions = t
     ? { ...p.options, buildModel: t.models.build, coderModel: t.models.coder, auditModel: t.models.audit, singleBuilder: false, specReview: t.specReview, codeReview: t.codeReview, council: t.council, maxRounds: t.maxRounds }
     : p.options;
-  const a = ['loop', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot)), ...skillArgs(p),
+  const a = ['loop', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot), p.options.preset), ...skillArgs(p),
     '--spec', path.join(inputsDir(p.runsRoot), 'spec.md'), '--criteria', path.join(inputsDir(p.runsRoot), 'criteria.json'),
     '--max-cost', String(maxCostUsd ?? o.maxCostUsd), '--max-rounds', String(o.maxRounds)];
   a.push(...ruleArgs(p));
@@ -443,6 +446,7 @@ export function updateOptions(runsRoot: string, change: Partial<ProjectOptions>)
   const { playbook: _ignored, ...rest } = change ?? {};
   const next: Project = { ...p, options: checkOptions({ ...p.options, ...rest, ...(p.options.playbook ? { playbook: p.options.playbook } : {}) }) };
   if (!next.options.playbook) delete next.options.playbook;
+  if (next.options.preset) presetPath(path.dirname(runsRoot), next.options.preset);
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(next, null, 2) + '\n');
   return next;
 }
@@ -452,6 +456,7 @@ export function createBlank(root: string, name: string, options: Partial<Project
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('名前は、英小文字・数字・ハイフンで40文字までにしてください');
   const opts = checkOptions(options ?? {});
   delete opts.playbook;
+  if (opts.preset) presetPath(root, opts.preset);
   const runsRoot = runsRootFor(root, name);
   if (fs.existsSync(runsRoot)) throw new Error(`同じ名前のプロジェクトがもうあります: ${runsRoot}`);
   const { workdir, existing } = chooseWorkdir(root, name, folder);
@@ -468,7 +473,7 @@ export function createBlank(root: string, name: string, options: Partial<Project
  */
 export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
   const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId];
-  return settings ? [...a, '--new-settings', ...rolesArgs(path.dirname(runsRoot)), ...modelArgs(settings.options), ...toolArgs(settings.options)] : a;
+  return settings ? [...a, '--new-settings', ...rolesArgs(path.dirname(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs(settings.options)] : a;
 }
 const modelArgs = (o: ProjectOptions): string[] => [
   ...(o.buildModel ? ['--build-model', o.buildModel] : []), ...(o.coderModel && !o.singleBuilder ? ['--coder-model', o.coderModel] : []), ...(o.auditModel ? ['--audit-model', o.auditModel] : []),

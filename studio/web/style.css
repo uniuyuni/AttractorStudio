@@ -174,8 +174,6 @@ body.side-closed #side { display: none; }
 button.quiet { font-weight: 500; font-size: 12px; padding: 2px 10px; box-shadow: none; }
 @media (max-width: 899px) { #side { position: fixed; left: 0; top: 52px; z-index: 2; box-shadow: 2px 0 10px rgba(0,0,0,.2); } }
 /* ---- part 3: AI and models, skills ---- */
-.three { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-bottom: 12px; }
-.three label.option { margin: 0; }
 .card h3.flat { margin: 0; }
 td select { width: auto; max-width: 100%; }
 .setup-row { display: grid; grid-template-columns: 90px 1fr; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); margin-top: 10px; }

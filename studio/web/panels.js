@@ -142,6 +142,20 @@ function ownModelSelect(def, value, standard, attrs = {}) {
   return s;
 }
 
+/** Which saved combination a project uses. The model selects beside it show, as their default, what that combination says. */
+function presetSelect(def, value, selects) {
+  const known = !value || def.presets.some((p) => p.id === value);
+  const s = h('select', {}, h('option', { value: '' }, '標準（「AI とモデル」の割り当て）'), known ? null : h('option', { value }, '（消えた組み合わせ。選び直してください）'), def.presets.map((p) => h('option', { value: p.id }, p.label)));
+  s.value = value || '';
+  const show = () => {
+    const p = def.presets.find((x) => x.id === s.value) || def;
+    for (const [k, el] of Object.entries(selects)) el.options[0].textContent = `組み合わせのまま（${modelName(p.roles[k] ?? p.roles.build)}）`;
+  };
+  s.addEventListener('change', show); show();
+  s.refresh = show; // after unsaved input is put back
+  return s;
+}
+
 async function settingsCard(name, p, running) {
   const K = `set|${name}|`; // unsaved input is kept under this name across refreshes
   const o = p.project.options;
@@ -157,6 +171,7 @@ async function settingsCard(name, p, running) {
     vm: h('input', { type: 'text', value: o.vm, placeholder: '例: studio-dev（空なら VM なし）' }), vmNote: h('textarea', { class: 'short', placeholder: 'VM に入っているもの（役に伝えます）' }),
     testCmd: h('input', { type: 'text', value: o.testCmd || '', placeholder: '例: swift test --no-parallel（VM があるとき、元の版で1回だけ回して全役に渡します）' }),
   };
+  f.preset = presetSelect(def, o.preset, { build: f.build, coder: f.coder, audit: f.audit });
   f.allowRead.value = o.allowRead.join('\n'); f.vmNote.value = o.vmNote || '';
   const kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox', checked: (o.toolkits || []).includes(k.name) }), detail: k.detail }));
   // Approved skills of the library, switched on per project; one that lost its approval stays listed so it can be taken out.
@@ -173,7 +188,7 @@ async function settingsCard(name, p, running) {
     msg.textContent = '保存しています…'; msg.className = 'small';
     try {
       await api('POST', '/api/project-options', { project: name, options: {
-        buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
+        preset: f.preset.value, buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
         singleBuilder: f.single.checked, council: f.council.checked, learn: f.learn.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
         toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, testCmd: f.testCmd.value.trim(),
@@ -194,6 +209,8 @@ async function settingsCard(name, p, running) {
   return h('div', { class: 'card' }, h('h2', {}, 'プロジェクトの設定'),
     running ? h('p', { class: 'small warn' }, '実行中は保存できません（実行中の回は始めたときの設定で動きます）。') : null,
     inspect ? null : h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
+    h('label', {}, 'モデルの組み合わせ'), f.preset,
+    h('p', { class: 'small muted' }, '組み合わせは', h('a', { href: '#/ai' }, '「AI とモデル」'), 'で保存できます。支払い方も組み合わせに従います。下で役のモデルを選ぶと、その役だけ組み合わせより優先します。'),
     h('div', { class: 'two' }, h('div', {}, h('label', {}, inspect ? '点検役のモデル' : '設計（作る役）のモデル'), f.build), h('div', {}, h('label', {}, 'コーディングのモデル'), f.coder)),
     h('label', {}, inspect ? '確認役・監査のモデル' : '監査のモデル'), f.audit,
     inspect ? null : h('label', { class: 'check' }, f.council, '行き詰まったら評議会を開く'),

@@ -8,9 +8,9 @@ import { allStatus, cliStatus, loginCommand, storeKey, type CliStatus } from './
 import { probeJa } from './explain.ts';
 import { olderThan } from './bins.ts';
 import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
-import { catalogDraft, decideCatalog, ignoreModels, modelNews, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
+import { catalogDraft, decideCatalog, ignoreModels, modelNews, offeredBy, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
 import { CLI_IDS, cliFor, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
-import { clisOf, councilModels, loadPresets, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, saveRoles, usePreset, type RolesChoice } from './roles.ts';
+import { clisOf, councilModels, listPresets, removePreset, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, savePreset, saveRoles, type Roles, type RolesChoice } from './roles.ts';
 import type { ScriptSpawner } from './serve.ts';
 import { approveSkill, fetchSkills, importFound, importSkill, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
 import { inputsDir, listProjects, readProject, tail, updateOptions, type GuiRun, type Project } from './projects.ts';
@@ -41,6 +41,9 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
   const projectOf = (name: unknown): Project => { const p = readProject(c.runsRootOf(name)); if (!p) throw c.fail(400, 'コマンドで始めたプロジェクトのルールは、ここでは変えられません'); return p; };
   const rulesDirOf = (b: any) => (b?.project ? ownRulesDir(projectOf(b.project).runsRoot) : sharedRulesDir(root));
   const ruleView = (r: Rule) => ({ name: r.name, description: r.description, globs: r.globs, sources: r.sources, body: r.body, text: r.text, notes: ruleNotes(r) });
+
+  const choiceOf = (r: Roles) => ({ billing: r.billing, council: r.council ?? null, models: Object.fromEntries(ROLE_KEYS.map((k) => [k, r[k]?.model ?? ''])) });
+  const usersOf = (preset: string) => listProjects(root).filter((p) => p.project?.options.preset === preset).map((p) => p.project!.title ?? p.name);
 
   /** The last confinement check of one CLI with one billing. */
   const check = (cli: string, auth: string) => {
@@ -74,14 +77,21 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
         return { ...s, outdated, checks: Object.fromEntries(auths.map((a) => [a, check(s.cli, a)])), login, signingIn: c.alive(loginGui(s.cli)), loginLog: fs.existsSync(loginLog(s.cli)) ? tail(loginLog(s.cli), 12) : null };
       });
       return {
-        clis, chosen: fs.existsSync(rolesFile(root)), preset: roles.preset ?? null, billing: roles.billing, council: roles.council ?? null,
-        models: Object.fromEntries(ROLE_KEYS.map((k) => [k, roles[k]?.model ?? ''])), needs: clisOf(roles),
-        catalog: modelCatalog(), presets: loadPresets(),
+        clis, chosen: fs.existsSync(rolesFile(root)), preset: roles.preset ?? null, ...choiceOf(roles), needs: clisOf(roles),
+        catalog: modelCatalog(), presets: listPresets(root).map((p) => ({ id: p.id, label: p.label, ...choiceOf(p.roles), usedBy: usersOf(p.id) })),
+        offered: Object.fromEntries(VENDORS.map((v) => [v, offeredBy(v)])),
         cliOf: Object.fromEntries(VENDORS.map((v) => { const m = modelCatalog().models.find((x) => x.vendor === v)!.id; return [v, cliFor(m)]; })),
       };
     },
     'POST /api/ai-roles': (_q, b: RolesChoice) => told(() => { saveRoles(root, b); return { ok: true }; }),
-    'POST /api/ai-roles-reset': () => { fs.rmSync(rolesFile(root), { force: true }); return { ok: true }; },
+    // A combination under a name: new without `id`, changed with it. Projects name one in their settings.
+    'POST /api/preset-save': (_q, b) => told(() => ({ id: savePreset(root, b ?? {}) })),
+    'POST /api/preset-remove': (_q, b) => told(() => {
+      const users = usersOf(String(b?.id));
+      if (users.length) throw new Error(`使っているプロジェクトがあるので消せません: ${users.join('、')}。先にプロジェクトの設定で別の組み合わせを選んでください`);
+      removePreset(root, String(b?.id));
+      return { ok: true };
+    }),
     'POST /api/ai-key': (_q, b) => told(async () => { await storeKey(cliId(b?.cli), b?.key); return { ok: true }; }),
     'POST /api/ai-login': (_q, b) => told(() => {
       const cli = cliId(b?.cli);
@@ -114,12 +124,7 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       return { started: true };
     },
     'POST /api/models-refresh': () => c.spawnTracked(refreshGui, ['models-refresh', '--root', root, ...rolesArgs(root)], refreshLog, true),
-    'POST /api/models-decide': (_q, b) => told(() => {
-      const preset = rolesFor(root).preset;
-      decideCatalog(b?.accept === true);
-      if (b?.accept === true && b?.follow === true && preset) usePreset(root, preset);
-      return { ok: true };
-    }),
+    'POST /api/models-decide': (_q, b) => told(() => { decideCatalog(b?.accept === true); return { ok: true }; }),
     'POST /api/models-ignore': (_q, b) => { ignoreModels((Array.isArray(b?.ids) ? b.ids : []).filter((x: unknown) => typeof x === 'string')); return { ok: true }; },
     // ---- the vendors' working notes ----
     'GET /api/guidance': () => ({

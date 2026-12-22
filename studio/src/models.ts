@@ -27,8 +27,7 @@ export interface ModelInfo {
   /** The vendor's page the price came from (models added by a refresh). */
   priceSource?: string;
 }
-export interface Preset { id: string; label: string; summary: string; roles: Record<string, unknown> }
-export interface ModelCatalog { checkedAt: string; sources: string[]; models: ModelInfo[]; presets: Preset[] }
+export interface ModelCatalog { checkedAt: string; sources: string[]; models: ModelInfo[] }
 
 const MODELS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'config', 'models.json');
 /** Where the studio keeps what belongs to this Mac and not to one project: CLI sign-ins, the approved model list. */

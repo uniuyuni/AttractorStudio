@@ -6,9 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { claudeAdapter } from '../src/adapters/claude.ts';
 import { cliTooOld, olderThan } from '../src/bins.ts';
-import { catalogChanges, catalogDraft, catalogProblems, checkModels, decideCatalog, freshIds, modelNews, parseAgy, parseAnthropic, parseCodex, refreshModels, saveCheck, versionOf } from '../src/modelCheck.ts';
+import { catalogChanges, catalogDraft, catalogProblems, checkModels, decideCatalog, freshIds, modelNews, offeredBy, parseAgy, parseAnthropic, parseCodex, refreshModels, saveCheck, versionOf } from '../src/modelCheck.ts';
 import { modelCatalog, modelInfo, ownCatalogFile, type ModelCatalog } from '../src/models.ts';
-import { rolesFor, saveRoles, loadPresets } from '../src/roles.ts';
+import { rolesFor } from '../src/roles.ts';
 import { runRole } from '../src/run.ts';
 import { serve } from '../src/serve.ts';
 
@@ -17,12 +17,11 @@ const old = process.env.STUDIO_HOME;
 before(() => { process.env.STUDIO_HOME = tmp('home-'); });
 after(() => { if (old === undefined) delete process.env.STUDIO_HOME; else process.env.STUDIO_HOME = old; });
 
-/** The list with one more model, and the presets' builder moved to it. */
+/** The list with one more model. */
 function next(edit: (c: ModelCatalog) => void = () => {}): ModelCatalog {
   const c = structuredClone(modelCatalog());
   c.checkedAt = '2027-02-01';
   c.models.push({ id: 'claude-opus-6', vendor: 'anthropic', label: 'Opus 6', price: [4, 0.2, 20], use: '設計と監査', priceSource: 'https://claude.com/pricing' });
-  c.presets[0]!.roles.build = 'claude-opus-6';
   edit(c);
   return c;
 }
@@ -37,13 +36,14 @@ test('a newer version or a new line is news; an older, dated, ignored or other v
   assert.deepEqual(freshIds('openai', ['gpt-5.5', 'gpt-5.6-sol', 'gpt-6-sol', 'gpt-6.4-sol', 'text-embedding-9'], known), ['gpt-6.4-sol']);
   assert.deepEqual(freshIds('google', ['gemini-4-neon', 'gemini-4.5-neon', 'gemini-2.5-pro', 'gemini-5-flash-preview'], known), ['gemini-4.5-neon']);
   assert.deepEqual(freshIds('google', ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-low', 'gemini-5-neon-high', 'gemini-5-neon-low'], known), ['gemini-5-neon']); // settings are not models
+  assert.deepEqual(freshIds('google', ['gemini-helium', 'gemini-xenon', 'gemini-flash-latest'], known), ['gemini-xenon'], 'a name without a number');
 });
 
 test('each vendor\'s list is read in its own form', () => {
   const now = Date.parse('2026-12-22');
   assert.deepEqual(parseAnthropic({ data: [{ id: 'a', lifecycle: 'active', retires_at: '2028-01-01' }, { id: 'b', lifecycle: 'deprecated', retires_at: '2027-01-01' }] }, now), { ids: ['a'], retiring: [{ id: 'b', at: '2027-01-01' }] });
   assert.deepEqual(parseCodex({ models: [{ slug: 'x', visibility: 'list', upgrade: null }, { slug: 'y', visibility: 'hide' }, { slug: 'z', visibility: 'list', upgrade: { model: 'x' } }] }), { ids: ['x'], retiring: [{ id: 'z', at: null }] });
-  assert.deepEqual(parseAgy('* Gemini 4 Carbon (default)\n  Gemini 3.8 Flash\n  gemini-4-neon\n'), ['gemini-4-neon', 'gemini-4-carbon', 'gemini-3.8-flash']);
+  assert.deepEqual(parseAgy('gemini-helium-high\tGemini Helium (High)\ngemini-helium-xhigh\tGemini Helium (XHigh)\ngemini-4-hydrogen-low\tGemini Hydrogen (Low)\n'), ['gemini-helium', 'gemini-4-hydrogen']);
 });
 
 test('the check sends a key only to its own vendor, and one vendor failing does not stop the others', async () => {
@@ -51,7 +51,7 @@ test('the check sends a key only to its own vendor, and one vendor failing does 
   const c = await checkModels({
     key: (s) => { if (s === 'anthropic-api-key') return 'KEY-A'; throw new Error('none'); },
     find: (id) => (id === 'agy' ? '/x/agy' : null),
-    run: async () => ({ code: 0, out: 'Gemini 5 Neon' }),
+    run: async () => ({ code: 0, out: 'gemini-5-neon-high\tGemini Neon (High)\n' }),
     get: async (url, h) => { asked.push([new URL(url).hostname, h]); return { data: [{ id: 'claude-opus-5-7', lifecycle: 'active' }] }; },
   });
   assert.deepEqual(asked.map(([h, x]) => [h, x['x-api-key']]), [['api.anthropic.com', 'KEY-A']]);
@@ -59,9 +59,13 @@ test('the check sends a key only to its own vendor, and one vendor failing does 
   assert.ok(!JSON.stringify(c).includes('KEY-A'));
   saveCheck(c);
   assert.deepEqual(modelNews().fresh.map((f) => f.id), ['claude-opus-5-7', 'gemini-5-neon']);
+  assert.deepEqual([offeredBy('google'), offeredBy('openai')], [['gemini-5-neon'], null]);
+  const both = await checkModels({ key: () => 'K', find: () => '/x/agy', run: async () => ({ code: 0, out: 'gemini-helium-high\tGemini Helium (High)' }), get: async () => ({ models: [{ name: 'models/gemini-4-argon' }] }) });
+  const g = both.vendors.find((v) => v.vendor === 'google')!;
+  assert.deepEqual([g.ids, g.offered], [['gemini-4-argon', 'gemini-helium'], ['gemini-helium']], 'what Google has, and what this subscription offers');
 });
 
-test('a drafted list is refused when a price has no official source, a model is gone or a preset uses an unknown one', () => {
+test('a drafted list is refused when a price has no official source, or a model is gone', () => {
   const now = modelCatalog();
   assert.deepEqual(catalogProblems(next(), now), []);
   const bad = (edit: (c: ModelCatalog) => void, re: RegExp) => assert.match(catalogProblems(next(edit), now).join('\n'), re);
@@ -69,15 +73,12 @@ test('a drafted list is refused when a price has no official source, a model is 
   bad((c) => { c.models[0]!.price = [0.1, 0.01, 0.5]; }, /公式のページではありません/);
   bad((c) => { c.models.at(-1)!.price = [4, 5, 20]; }, /価格が正しくありません/);
   bad((c) => { c.models.shift(); }, /消えています/);
-  bad((c) => { c.presets[0]!.roles.audit = 'gpt-99'; }, /一覧に無いモデル/);
-  bad((c) => { c.presets.shift(); }, /組み合わせが消えています/);
   assert.ok(catalogProblems({}, now).length > 3);
   const d = catalogChanges(next(), now);
   assert.deepEqual(d.added.map((m) => m.id), ['claude-opus-6']);
-  assert.deepEqual(d.presets, [{ preset: now.presets[0]!.label, role: 'build', from: 'claude-opus-5-6', to: 'claude-opus-6' }]);
 });
 
-test('the refreshed list is used only after approval, and the assignment follows only when the person says so', async () => {
+test('the refreshed list is used only after approval, and approving changes no assignment', async () => {
   const root = tmp('models-');
   const launch = async (o: any) => {
     assert.equal(o.web, true);
@@ -95,9 +96,9 @@ test('the refreshed list is used only after approval, and the assignment follows
     assert.equal(n.draft.summary, 'Opus 6 を足しました');
     assert.deepEqual(n.draft.changes.added.map((m: any) => m.id), ['claude-opus-6']);
     assert.deepEqual((await call('GET', '/api/ai')).data.clis[0].outdated, { need: '2.1.354', models: ['Opus 5.6', 'Sonnet 5.6'].map((l) => modelCatalog().models.find((m) => m.label.endsWith(l))!.label) });
-    assert.equal((await call('POST', '/api/models-decide', { accept: true, follow: true })).code, 200);
+    assert.equal((await call('POST', '/api/models-decide', { accept: true })).code, 200);
     assert.equal(modelInfo('claude-opus-6')!.label, 'Opus 6');
-    assert.equal(rolesFor(root).build.model, 'claude-opus-6');
+    assert.equal(rolesFor(root).build.model, 'claude-opus-5-6');
     assert.equal(catalogDraft(), null);
     assert.equal((await call('POST', '/api/models-decide', { accept: true })).code, 400);
     assert.deepEqual([(await call('POST', '/api/models-check', { auto: true })).data.started, (await call('POST', '/api/models-check', { auto: true })).data.started], [true, false], 'not asked again within the hour');
@@ -114,7 +115,6 @@ test('an approved list older than the studio\'s own adds its models but does not
   try {
     assert.ok(modelInfo('claude-opus-6'));
     assert.notEqual(modelInfo('claude-opus-5-6')!.use, 'old text');
-    assert.equal(loadPresets()[0]!.roles.build, 'claude-opus-5-6');
   } finally { fs.rmSync(ownCatalogFile(), { force: true }); }
 });
 

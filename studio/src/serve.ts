@@ -20,7 +20,7 @@ import {
 import { readLook, saveLook } from './look.ts';
 import { attentionOf, payInfo } from './overview.ts';
 import { modelCatalog } from './models.ts';
-import { rolesArgs, rolesFor } from './roles.ts';
+import { listPresets, rolesArgs, rolesFor } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
 import { activityDetail, newestShot, runActivity } from './activity.ts';
@@ -185,7 +185,12 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const scriptSpawner = o.scriptSpawner ?? realScriptSpawner;
 
   /** A project's skills must still be approved, exactly as they are now, when a run starts. */
+  /** The models and billing of one project, as flags. */
+  const rolesOf = (runsRoot: string): string[] => { try { return rolesArgs(root, readProject(runsRoot)?.options.preset); } catch (e) { throw new HttpError(409, (e as Error).message); } };
+  const payOf = (p: Project | null | undefined) => { let r; try { r = rolesFor(root, p?.options.preset); } catch { r = rolesFor(root); } return payInfo(r, p?.options); };
+  /** Before a start: the project's combination still exists, and its skills are still approved. */
   const skillGate = (p: Project) => {
+    rolesOf(p.runsRoot);
     const want = [...new Set([...(p.options.skills?.build ?? []), ...(p.options.skills?.audit ?? [])])];
     if (!want.length) return;
     const ok = new Set(listSkills(root).filter((s) => s.approved).map((s) => s.name));
@@ -198,13 +203,12 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     // Everything the sidebar and the overview show: how each project looks, what is running (role, model, what it is
     // doing), and what waits for the person.
     'GET /api/projects': () => {
-      const roles = rolesFor(root);
       return {
         root,
         projects: listProjects(root).map((p) => {
           const look = readLook(p.runsRoot);
           return {
-            ...p, look, attention: attentionOf(p, look), pay: payInfo(roles, p.project?.options), now: nowOf(p),
+            ...p, look, attention: attentionOf(p, look), pay: payOf(p.project), now: nowOf(p),
             define: alive(defineGui(p.runsRoot)) ? 'running' : fs.existsSync(path.join(defineDraft(p.runsRoot), 'spec.md')) ? 'ready' : null,
           };
         }),
@@ -216,13 +220,14 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'GET /api/defaults': () => {
       const roles = rolesFor(root);
-      return { root, models: modelCatalog().models.map((m) => ({ id: m.id, label: m.label, vendor: m.vendor, price: m.price })), pay: payInfo(roles), options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: listSkills(root).filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: { build: roles.build.model, coder: roles.coder?.model ?? null, audit: roles.audit.model } };
+      const leads = (r: typeof roles) => ({ build: r.build.model, coder: r.coder?.model ?? null, audit: r.audit.model });
+      return { root, models: modelCatalog().models.map((m) => ({ id: m.id, label: m.label, vendor: m.vendor, price: m.price })), pay: payInfo(roles), options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: listSkills(root).filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: leads(roles), presets: listPresets(root).map((p) => ({ id: p.id, label: p.label, roles: leads(p.roles), pay: payInfo(p.roles) })) };
     },
     'GET /api/run': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const g = readGui(guiFile(runRoot));
       return {
-        brief: runBrief(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), pay: payInfo(rolesFor(root), readProject(runsRootOf(q.get('project')))?.options), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
+        brief: runBrief(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), pay: payOf(readProject(runsRootOf(q.get('project')))), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
         status: fs.existsSync(path.join(runRoot, 'STATUS.md')) ? fs.readFileSync(path.join(runRoot, 'STATUS.md'), 'utf8') : null,
         log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
@@ -275,7 +280,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (req) fs.writeFileSync(requestFile(runsRoot), req + '\n'); else fs.rmSync(requestFile(runsRoot), { force: true });
       fs.rmSync(proposalFile(runsRoot), { force: true });
       const cap = b?.maxCostUsd === undefined ? p.options.maxCostUsd : checkOptions({ ...p.options, maxCostUsd: b.maxCostUsd }).maxCostUsd;
-      const args = ['dispatch', ...rolesArgs(root), '--project', runsRoot, '--max-cost', String(cap), ...(req ? ['--request', requestFile(runsRoot)] : [])];
+      const args = ['dispatch', ...rolesOf(runsRoot), '--project', runsRoot, '--max-cost', String(cap), ...(req ? ['--request', requestFile(runsRoot)] : [])];
       const dir = path.join(runsRoot, 'dispatch');
       fs.mkdirSync(dir, { recursive: true });
       const log = path.join(dir, 'console.log');
@@ -378,7 +383,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         const req = path.join(defineDir(runsRoot), 'request.md');
         fs.writeFileSync(req, `# ${n.title}\n\n${n.request}\n`);
         if (n.maxCostUsd > 5) throw new HttpError(400, '草案づくりの上限は5ドルまでです');
-        const g = spawnTracked(defineGui(runsRoot), ['define', ...rolesArgs(root), '--project', runsRoot, '--request', req, '--max-cost', String(n.maxCostUsd)], path.join(defineDir(runsRoot), 'console.log'));
+        const g = spawnTracked(defineGui(runsRoot), ['define', ...rolesOf(runsRoot), '--project', runsRoot, '--request', req, '--max-cost', String(n.maxCostUsd)], path.join(defineDir(runsRoot), 'console.log'));
         return { define: true, ...g };
       }
       gitGate(runsRoot);
@@ -496,7 +501,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       }
       appendChat(runsRoot, { at, from: 'person', text, ...(toRun ? { toRun } : {}) });
       if (b?.answer === false) return { ok: true };
-      return spawnTracked(chatGui(runsRoot), ['chat', ...rolesArgs(root), '--project', runsRoot], path.join(chatDir(runsRoot), 'console.log'));
+      return spawnTracked(chatGui(runsRoot), ['chat', ...rolesOf(runsRoot), '--project', runsRoot], path.join(chatDir(runsRoot), 'console.log'));
     },
     // ---- earlier conversations (Claude Code, Codex) ----
     'GET /api/transcripts': (q) => {
@@ -514,7 +519,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const items = Array.isArray(b?.items) ? b.items.filter((x: any) => (x?.kind === 'claude' || x?.kind === 'codex') && typeof x.id === 'string') : [];
       let copied: string[];
       try { copied = copyTranscripts(runsRoot, source, items); } catch (e) { throw new HttpError(400, (e as Error).message); }
-      return { copied: copied.length, ...spawnTracked(historyGui(runsRoot), ['digest', ...rolesArgs(root), '--project', runsRoot], path.join(historyDir(runsRoot), 'console.log')) };
+      return { copied: copied.length, ...spawnTracked(historyGui(runsRoot), ['digest', ...rolesOf(runsRoot), '--project', runsRoot], path.join(historyDir(runsRoot), 'console.log')) };
     },
     'GET /api/history': (q) => {
       const runsRoot = runsRootOf(q.get('project'));
@@ -560,7 +565,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (!p) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
       if (busy(runsRoot) || alive(preflightGui(runsRoot))) throw new HttpError(409, 'このプロジェクトの実行か事前確認が動いています');
       const o = p.options;
-      const args = ['preflight', '--all-roles', ...rolesArgs(root), '--workdir', p.workdir, '--runs-root', path.join(runsRoot, 'preflight'), '--id', `pf-${Date.now().toString(36)}`,
+      const args = ['preflight', '--all-roles', ...rolesOf(runsRoot), '--workdir', p.workdir, '--runs-root', path.join(runsRoot, 'preflight'), '--id', `pf-${Date.now().toString(36)}`,
         ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t])];
       return spawnTracked(preflightGui(runsRoot), args, path.join(runsRoot, 'preflight', 'console.log'), true);
     },

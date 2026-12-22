@@ -108,7 +108,7 @@ const USAGE = `usage:
               drafts an update of guidance/<vendor>.md for the person to approve in the GUI; at most $1)
   studio models-check            (which models the vendors have now, compared with the studio's list; no model runs, no cost)
   studio models-refresh [--root DIR]  (a web reader looks up prices and benchmarks of new models and drafts the next list
-              and presets for the person to approve in the GUI; at most $1)
+              for the person to approve in the GUI; at most $1)
   studio learn --run RUN_DIR     (the learning step for a finished run that skipped it, e.g. for lack of budget)
   studio recheck --run RUN_DIR   (a run stopped for safety: read its logs again with the current detector; when the stop
               was a detector error, clear it so the run can be resumed with the same --id. Launches nothing)

@@ -66,7 +66,7 @@ Google's models run on Antigravity CLI (`agy`) with either billing [7]; Gemini C
 ### How the list stays current (`src/modelCheck.ts`)
 1. `studio models-check`: free, once a day while the GUI is open. Reads each vendor's own list of models: Anthropic's API,
    `codex debug models`, Google's API or `agy models`. It reports newer versions, new lines and models about to end.
-2. `studio models-refresh`: one web reader, at most $1, started by the person. It drafts prices, scores and presets. The
+2. `studio models-refresh`: one web reader, at most $1, started by the person. It drafts prices and scores. The
    studio checks the draft: a new or changed price needs the vendor's own page as its source, and no model may disappear.
 3. The person approves in the GUI. The approved list is `~/.attractorstudio/models.json`; it is merged with
    `config/models.json`, and the one checked later wins.
@@ -74,3 +74,19 @@ Google's models run on Antigravity CLI (`agy`) with either billing [7]; Gemini C
 5. https://officechai.com/ai/claude-opus-5-6-benchmarks-sonnet-5-6-benchmarks/
 6. https://code.claude.com/docs/en/model-config.md
 7. https://antigravity.google/docs/gemini-api/
+
+## 2026-12-22 (night): no built-in combinations; the person saves their own
+The owner asked for it. The tables above stay as advice; nothing in the GUI offers them any more. A combination (models of all
+roles, council, billing) is saved under a name in `<projects root>/studio-presets/`, and a project may name one
+(`preset` in its settings); every other project uses the choice in `studio-roles.json`, or `config/roles.json`.
+A project whose combination is gone does not start: it never falls back to other models by itself.
+
+### Google's models, by plan
+`agy models` lists only what the account may use, always with the effort (`gemini-helium-high`); a bare id is an error [8], so the
+studio adds `-high`. In Antigravity, Helium and Hydrogen are on every plan, Carbon and Neon need AI Pro or higher, Argon and
+3.8 Flash are for enterprise plans only [9] (a post of October still names AI Pro and Ultra for Argon). With an API key Argon is
+`gemini-4-argon` at $4/$20 [10]; not yet tried through agy. The GUI marks models that the account's own list lacks.
+
+8. https://antigravity.google/docs/cli/headless/
+9. https://antigravity.google/docs/models/ (read 2026-12-22)
+10. https://cloud.google.com/model-garden/pricing ; Helium, Carbon, Neon, Hydrogen: https://ai.google.dev/gemini-api/docs/pricing

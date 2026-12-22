@@ -1,7 +1,7 @@
 /**
  * Keeping the model list current. Two steps, because a vendor's list has names but no prices:
  *   1. check    free, no model runs: ask each vendor which models exist and compare them with ours. `studio models-check`
- *   2. refresh  one web reader (at most $1) looks up price, benchmark and use, and drafts the next list and presets.
+ *   2. refresh  one web reader (at most $1) looks up price, benchmark and use, and drafts the next list.
  * Nothing changes until the person approves the draft in the GUI. The approved list lives in the studio's home
  * (~/.attractorstudio/models.json), so every run finds it, wherever its project is.
  */
@@ -20,16 +20,16 @@ export const REFRESH_BUDGET_USD = 1;
 
 // ---- 1. what the vendors have ----
 
-export interface VendorCheck { vendor: Vendor; ok: boolean; /** Where the names came from, or why there are none. */ note: string; ids: string[]; retiring: { id: string; at: string | null }[] }
+export interface VendorCheck { vendor: Vendor; ok: boolean; /** Where the names came from, or why there are none. */ note: string; ids: string[]; retiring: { id: string; at: string | null }[]; /** What this account's subscription offers, when the CLI says so (Antigravity: it depends on the plan). */ offered?: string[] }
 export interface ModelCheck { at: string; vendors: VendorCheck[] }
 export interface ModelNews { at: string | null; vendors: VendorCheck[]; fresh: { vendor: Vendor; id: string }[]; retiring: { id: string; at: string | null }[] }
 
-/** `claude-opus-5-6` -> line `claude-opus`, version [5, 6]. null for dated, preview and "latest" names. */
+/** `claude-opus-5-6` -> line `claude-opus`, version [5, 6]. No number (`gemini-helium`) = an empty version. null for dated, preview and "latest" names. */
 export function versionOf(id: string): { line: string; version: number[] } | null {
   if (/\d{6,}|preview|latest|exp|image|tts|audio|live|embedding|realtime|transcribe/.test(id)) return null;
   const parts = id.split('-');
   const nums = parts.filter((p) => /^\d+(\.\d+)?$/.test(p)).flatMap((p) => p.split('.').map(Number));
-  return nums.length ? { line: parts.filter((p) => !/^\d/.test(p)).join('-'), version: nums } : null;
+  return { line: parts.filter((p) => !/^\d/.test(p)).join('-'), version: nums };
 }
 export function newer(a: number[], b: number[]): number {
   for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? 0) - (b[i] ?? 0); if (d) return d; }
@@ -37,17 +37,18 @@ export function newer(a: number[], b: number[]): number {
 }
 
 /** `gemini-4-hydrogen-high` is `gemini-4-hydrogen` with a setting (how long it thinks), not another model. */
-const baseId = (id: string) => id.replace(/-(minimal|low|medium|high|xhigh)$/, '');
+const baseId = (id: string) => id.replace(/-(minimal|low|medium|high|xhigh|max)$/, '');
 
 /** Names worth telling the person about: a newer version of a line we list, or a line we do not list yet. */
 export function freshIds(vendor: Vendor, ids: string[], known: ModelInfo[], ignored: string[] = []): string[] {
   const mine = known.filter((m) => m.vendor === vendor);
-  const ours = mine.map((m) => versionOf(m.id)).filter((v) => !!v);
+  const ours = mine.map((m) => versionOf(m.id)).filter((v) => !!v).filter((v) => v.version.length);
   const oldest = ours.map((v) => v.version).sort(newer)[0] ?? [0];
   return [...new Set(ids.map(baseId))].filter((id) => {
     if (vendorOf(id) !== vendor || !/^(claude|gpt|gemini)-/.test(id) || ignored.includes(id) || mine.some((m) => m.id === id)) return false;
     const v = versionOf(id);
     if (!v) return false;
+    if (!v.version.length) return true; // a name without a number: only the list itself says whether we know it
     const same = ours.filter((o) => o.line === v.line).map((o) => o.version).sort(newer).at(-1);
     return newer(v.version, same ?? oldest) > (same ? 0 : -1);
   });
@@ -67,12 +68,8 @@ export function parseCodex(j: any): Pick<VendorCheck, 'ids' | 'retiring'> {
 export function parseGoogle(j: any): string[] {
   return (Array.isArray(j?.models) ? j.models : []).filter((m: any) => (m.supportedGenerationMethods ?? ['generateContent']).includes('generateContent')).map((m: any) => String(m.name).replace(/^models\//, ''));
 }
-/** `agy models` prints a list for people: take ids as they are, and "Gemini 4 Carbon" as gemini-4-carbon. */
-export function parseAgy(text: string): string[] {
-  const ids = text.match(/\bgemini-\d[\w.-]*/g) ?? [];
-  const names = [...text.matchAll(/\bGemini (\d+(?:\.\d+)?) ([A-Z][a-z]+)(?: ([A-Z][a-z]+))?/g)].map((m) => ['gemini', m[1], m[2], m[3]].filter(Boolean).join('-').toLowerCase());
-  return [...new Set([...ids, ...names])];
-}
+/** `agy models` prints one line per model and effort, `gemini-helium-high<TAB>Gemini Helium (High)`, and only what this account may use. */
+export const parseAgy = (text: string): string[] => [...new Set((text.match(/\bgemini-[a-z0-9][\w.-]*/g) ?? []).map(baseId))];
 
 export interface CheckDeps { run?: typeof runQuick; find?: typeof findBin; key?: (service: string) => string; get?: (url: string, headers: Record<string, string>) => Promise<unknown> }
 const getJson = async (url: string, headers: Record<string, string>): Promise<unknown> => {
@@ -84,7 +81,7 @@ const getJson = async (url: string, headers: Record<string, string>): Promise<un
 /** Only reads lists, which cost nothing. A key goes to its own vendor's list address and nowhere else. */
 export async function checkModels(d: CheckDeps = {}, now = new Date().toISOString()): Promise<ModelCheck> {
   const { run = runQuick, find = findBin, key = readKeychain, get = getJson } = d;
-  const one = async (vendor: Vendor, f: () => Promise<{ note: string; ids: string[]; retiring?: VendorCheck['retiring'] }>): Promise<VendorCheck> => {
+  const one = async (vendor: Vendor, f: () => Promise<{ note: string; ids: string[]; retiring?: VendorCheck['retiring']; offered?: string[] }>): Promise<VendorCheck> => {
     try {
       const r = await f();
       if (!r.ids.length) throw new Error('一覧が空でした');
@@ -109,11 +106,12 @@ export async function checkModels(d: CheckDeps = {}, now = new Date().toISOStrin
         return { note: 'Codex CLI が知っている一覧（Codex を新しくすると増えます）', ...parseCodex(j) };
       }),
       one('google', async () => {
-        const k = keyOf('gemini-api-key');
-        if (k) return { note: 'Gemini API の一覧', ids: parseGoogle(await get('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { 'x-goog-api-key': k })) };
-        const bin = find('agy');
-        if (!bin) throw new Error('Antigravity CLI が見つかりません');
-        return { note: 'Antigravity CLI の一覧', ids: parseAgy((await run(bin, ['models'])).out) };
+        // Two lists: what Google has (needs a key), and what this account's Antigravity offers.
+        const bin = find('agy'); const k = keyOf('gemini-api-key');
+        if (!bin && !k) throw new Error('Antigravity CLI が見つかりません');
+        const offered = bin ? parseAgy((await run(bin, ['models'])).out) : [];
+        const api = k ? await get('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { 'x-goog-api-key': k }).then(parseGoogle, (e) => { if (!offered.length) throw e; return null; }) : null;
+        return { note: [api ? 'Gemini API の一覧' : '', offered.length ? `Antigravity CLI の一覧（このアカウントのサブスクで使えるもの: ${offered.join('、')}）` : ''].filter(Boolean).join('と '), ids: [...new Set([...(api ?? []), ...offered])], ...(offered.length ? { offered } : {}) };
       }),
     ]),
   };
@@ -128,7 +126,7 @@ const writeJson = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { r
 /** A vendor that could not be asked this time keeps the list of the last time it could, with the reason beside it. */
 export function saveCheck(c: ModelCheck): void {
   const last = readJson<ModelCheck>(checkFile());
-  writeJson(checkFile(), { ...c, vendors: c.vendors.map((v) => { const o = v.ok ? null : last?.vendors.find((x) => x.vendor === v.vendor); return o?.ids.length ? { ...v, ids: o.ids, retiring: o.retiring } : v; }) });
+  writeJson(checkFile(), { ...c, vendors: c.vendors.map((v) => { const o = v.ok ? null : last?.vendors.find((x) => x.vendor === v.vendor); return o?.ids.length ? { ...v, ids: o.ids, retiring: o.retiring, ...(o.offered ? { offered: o.offered } : {}) } : v; }) });
 }
 
 /** The last check against the list in use now. */
@@ -142,6 +140,8 @@ export function modelNews(): ModelNews {
     retiring: (c?.vendors ?? []).flatMap((v) => v.retiring).filter((r) => known.some((m) => m.id === r.id)),
   };
 }
+/** The models a vendor's subscription offers to this account; null = not known. */
+export const offeredBy = (vendor: Vendor): string[] | null => readJson<ModelCheck>(checkFile())?.vendors.find((v) => v.vendor === vendor)?.offered ?? null;
 export function ignoreModels(ids: string[]): void {
   writeJson(ignoredFile(), [...new Set([...(readJson<string[]>(ignoredFile()) ?? []), ...ids.filter((i) => /^[\w.-]{1,80}$/.test(i))])]);
 }
@@ -173,20 +173,11 @@ export function catalogProblems(next: any, now: ModelCatalog): string[] {
   for (const m of now.models) if (!ids.has(m.id)) p.push(`いまの一覧にあるモデルが消えています: ${m.id}`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(next?.checkedAt))) p.push('確認日がありません');
   if (!Array.isArray(next?.sources) || !next.sources.length || !next.sources.every((s: unknown) => typeof s === 'string' && s.startsWith('https://'))) p.push('出典がありません');
-  const presets: any[] = Array.isArray(next?.presets) ? next.presets : [];
-  if (now.presets.some((o) => !presets.some((n) => n?.id === o.id))) p.push('いまの組み合わせが消えています');
-  for (const s of presets) {
-    if (typeof s?.id !== 'string' || typeof s.label !== 'string' || typeof s.summary !== 'string' || !s.roles) { p.push('組み合わせの形が正しくありません'); continue; }
-    const { council, ...roles } = s.roles;
-    const used = [...Object.values(roles), ...(council?.members ?? []), ...(council?.dissent ? [council.dissent] : []), council?.chair];
-    if (!roles.build || !roles.audit || (council?.members ?? []).length < 2) p.push(`${s.id}: 役が足りません`);
-    for (const u of new Set(used)) if (!ids.has(String(u))) p.push(`${s.id}: 一覧に無いモデルです: ${String(u)}`);
-  }
   return p;
 }
 
 /** The differences the person decides on, worked out here and not taken from the reader's words. */
-export function catalogChanges(next: ModelCatalog, now: ModelCatalog): { added: ModelInfo[]; changed: { id: string; label: string; what: string }[]; presets: { preset: string; role: string; from: string; to: string }[] } {
+export function catalogChanges(next: ModelCatalog, now: ModelCatalog): { added: ModelInfo[]; changed: { id: string; label: string; what: string }[] } {
   const usd = (x: ModelInfo['price']) => `$${x[0]} / $${x[1]} / $${x[2]}`;
   const changed = next.models.flatMap((m) => {
     const o = now.models.find((k) => k.id === m.id);
@@ -197,12 +188,7 @@ export function catalogChanges(next: ModelCatalog, now: ModelCatalog): { added: 
       ...(o.use !== m.use ? [`説明「${m.use}」`] : []),
     ].map((what) => ({ id: m.id, label: m.label, what }));
   });
-  const flat = (r: any): Record<string, string> => ({ ...Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'council')), ...Object.fromEntries((r.council?.members ?? []).map((m: string, i: number) => [`council${i + 1}`, m])), ...(r.council?.dissent ? { dissent: r.council.dissent } : {}), ...(r.council ? { chair: r.council.chair } : {}) });
-  const presets = next.presets.flatMap((p) => {
-    const a = flat(now.presets.find((o) => o.id === p.id)?.roles ?? {}); const b = flat(p.roles);
-    return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).map((k) => ({ preset: p.label, role: k, from: a[k] ?? '-', to: b[k] ?? '-' }));
-  });
-  return { added: next.models.filter((m) => !now.models.some((o) => o.id === m.id)), changed, presets };
+  return { added: next.models.filter((m) => !now.models.some((o) => o.id === m.id)), changed };
 }
 
 /** One web reader, confined like the external researcher, writes models.json in an empty folder. */

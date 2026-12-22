@@ -140,6 +140,49 @@ test('a project carries its skills to the loop', () => {
   assert.throws(() => checkOptions({ skills: { build: ['../x'], audit: [] } }), /スキルの選び方/);
 });
 
+test('a combination is saved under a name, used by the projects that name it, and cannot vanish under them', async () => {
+  const root = tmp('presets-');
+  const calls: string[][] = [];
+  const { url, server } = await serve({ root, port: 0, token: 'T', spawner: (args, log) => { calls.push(args); fs.mkdirSync(path.dirname(log), { recursive: true }); fs.writeFileSync(log, ''); return 999_999_99; }, cliStatus: async () => [] });
+  const call = async (method: string, p: string, body?: unknown) => { const r = await fetch(url + p.slice(1), { method, headers: { 'x-studio-token': 'T' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { code: r.status, data: await r.json() as any }; };
+  const rolesOf = (args: string[]) => JSON.parse(fs.readFileSync(args[args.indexOf('--roles') + 1]!, 'utf8'));
+  try {
+    const d = (await call('GET', '/api/ai')).data;
+    const mix = { billing: { ...d.billing, openai: 'apiKey' }, models: { ...d.models, audit: 'gpt-6.3-astra' }, council: d.council };
+    const { id } = (await call('POST', '/api/preset-save', { label: ' 監査だけ GPT ', ...mix })).data;
+    const seen = (await call('GET', '/api/ai')).data;
+    assert.deepEqual([seen.chosen, seen.presets.map((p: any) => [p.label, p.models.audit, p.billing.openai])], [false, [['監査だけ GPT', 'gpt-6.3-astra', 'apiKey']]], 'saving does not change what is in use');
+    for (const bad of [{ label: '監査だけ GPT', ...mix }, { label: '', ...mix }, { label: 'x', ...mix, models: { ...d.models, audit: 'gpt-99' } }, { id: '../x', label: 'y', ...mix }]) assert.equal((await call('POST', '/api/preset-save', bad)).code, 400);
+
+    const crit = { schema: 1, title: 't', items: [{ id: 'F1', text: 'x', required: true, how: 'h' }] };
+    assert.equal((await call('POST', '/api/projects', { name: 'other', spec: 's', criteria: crit, options: {} })).code, 200);
+    assert.equal((await call('POST', '/api/projects', { name: 'demo', spec: 's', criteria: crit, options: { preset: 'p-none' } })).code, 400);
+    assert.equal((await call('POST', '/api/projects', { name: 'demo', spec: 's', criteria: crit, options: {} })).code, 200);
+    assert.equal((await call('POST', '/api/project-options', { project: 'demo', options: { preset: id } })).code, 200);
+    const pay = Object.fromEntries((await call('GET', '/api/projects')).data.projects.map((p: any) => [p.name, p.pay.run]));
+    assert.deepEqual(pay, { demo: 'mixed', other: 'subscription' });
+    await call('POST', '/api/preflight', { project: 'demo' });
+    assert.equal(rolesOf(calls.at(-1)!).audit.model, 'gpt-6.3-astra', 'the check tries the CLIs of the project\'s own combination');
+    await call('POST', '/api/start', { project: 'demo' });
+    assert.equal(rolesOf(calls.at(-1)!).audit.model, 'gpt-6.3-astra');
+    await call('POST', '/api/start', { project: 'other' });
+    assert.ok(!calls.at(-1)!.includes('--roles'));
+
+    // The choice for all projects follows the combination it came from; an edited one is no longer that combination.
+    await call('POST', '/api/ai-roles', { preset: id, ...mix });
+    await call('POST', '/api/preset-save', { id, label: '監査だけ GPT', ...mix, models: { ...mix.models, coder: 'gpt-6.2-sol' } });
+    assert.equal((await call('GET', '/api/ai')).data.models.coder, 'gpt-6.2-sol');
+
+    const no = await call('POST', '/api/preset-remove', { id });
+    assert.equal(no.code, 400); assert.match(no.data.error, /demo/);
+    fs.rmSync(path.join(root, 'studio-presets', `${id}.json`)); // by hand
+    assert.equal((await call('GET', '/api/projects')).code, 200);
+    const gone = await call('POST', '/api/dispatch', { project: 'demo' });
+    assert.equal(gone.code, 409); assert.match(gone.data.error, /組み合わせが見つかりません/);
+    assert.equal((await call('POST', '/api/project-options', { project: 'demo', options: { preset: '' } })).code, 200);
+  } finally { server.close(); }
+});
+
 test('the settings pages\' API: choose models, check a CLI, and a run refuses a skill that is not approved', async () => {
   const root = tmp('serve-');
   const calls: string[][] = [];
@@ -149,8 +192,8 @@ test('the settings pages\' API: choose models, check a CLI, and a run refuses a 
   try {
     const d = (await call('GET', '/api/ai')).data;
     assert.equal(d.chosen, false);
-    const three = d.presets.find((p: any) => p.id === 'three'); const { council, ...models } = three.roles;
-    assert.equal((await call('POST', '/api/ai-roles', { preset: 'three', billing: d.billing, models, council })).code, 200);
+    assert.deepEqual(d.presets, [], 'none until the person saves one');
+    assert.equal((await call('POST', '/api/ai-roles', { billing: d.billing, models: { ...d.models, audit: 'gpt-6.3-astra' }, council: d.council })).code, 200);
     assert.equal((await call('GET', '/api/ai')).data.models.audit, 'gpt-6.3-astra');
     assert.equal((await call('POST', '/api/ai-roles', { billing: d.billing, models: { build: 'x', audit: 'y' } })).code, 400);
     assert.equal((await call('POST', '/api/ai-check', { cli: 'codex', auth: 'subscription' })).code, 200);
