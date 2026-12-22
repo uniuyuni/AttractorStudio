@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { effortFor, type Effort } from './models.ts';
 import type { CliAdapter } from './adapter.ts';
 import { buildChildEnv, readKeychain } from './auth.ts';
 import { findBin, installDirs, pathWithNode } from './bins.ts';
@@ -15,6 +16,7 @@ export interface LaunchOptions {
   workdir: string;
   prompt: string;
   model: string;
+  effort?: Effort;
   budgetUsd?: number;
   timeoutMs: number;
   /** Folder (outside workdir) for generated config files. */
@@ -90,7 +92,8 @@ export async function launchOnce(o: LaunchOptions): Promise<LaunchResult> {
       extraReadable: o.extraReadable, web: o.web, toolkits: o.toolkits, auth: o.auth, ...(gateway ? { gateway: { url: gateway.url, port: gateway.port } } : {}), ...(foreign ? { installDirs: installDirs(bin) } : {}),
     });
     if (conf.env.TMPDIR?.startsWith(o.workdir)) fs.mkdirSync(conf.env.TMPDIR, { recursive: true }); // the role's scratch folder
-    const cmd = a.buildCommand({ workdir: o.workdir, prompt: o.prompt, model: o.model, budgetUsd: o.budgetUsd, settingsPath: conf.settingsPath, spec: conf.spec, bin, ...(o.web ? { web: true } : {}) });
+    const effort = effortFor(o.model, o.effort);
+    const cmd = a.buildCommand({ workdir: o.workdir, prompt: o.prompt, model: o.model, ...(effort ? { effort } : {}), budgetUsd: o.budgetUsd, settingsPath: conf.settingsPath, spec: conf.spec, bin, ...(o.web ? { web: true } : {}) });
     // With a gateway only the gateway holds the key; the CLI gets a word that opens nothing.
     const child = buildChildEnv(a, o.auth, { ...conf.env, ...cmd.env, ...o.extraEnv }, process.env, gateway ? () => PLACEHOLDER_KEY : o.keyReader);
     child.env.PATH = pathWithNode(child.env.PATH);

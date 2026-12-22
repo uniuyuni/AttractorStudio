@@ -78,7 +78,7 @@ export function loadState(d: RunDir): LoopState | null {
 }
 
 /** The rules and skills in force for a run; stored with the run so a resume uses the same text. */
-export interface LoopContext { fixed: string; projectRules: string | null; skills: { build: Skill[]; audit: Skill[] }; /** The person's rules in it, as name@version (see rules.ts). */ rules?: string[] }
+export interface LoopContext { fixed: string; /** The person's standing instructions for every project (context.ts). */ person?: string; projectRules: string | null; skills: { build: Skill[]; audit: Skill[] }; /** The person's rules in it, as name@version (see rules.ts). */ rules?: string[] }
 const contextPath = (d: RunDir) => path.join(loopDir(d), 'context.json');
 export function loadContext(d: RunDir): LoopContext {
   if (fs.existsSync(contextPath(d))) return JSON.parse(fs.readFileSync(contextPath(d), 'utf8')) as LoopContext;
@@ -272,7 +272,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     saveState(dir, s);
   }
   const framed = (role: 'build' | 'audit', prompt: string, runAs?: RoleName) =>
-    frame(prompt, { fixed: ctx.fixed, projectRules: ctx.projectRules, skills: ctx.skills[role], learned: learnedSection(applicable(s.learned ?? [], runAs ?? role)) });
+    frame(prompt, { fixed: ctx.fixed, person: ctx.person, projectRules: ctx.projectRules, skills: ctx.skills[role], learned: learnedSection(applicable(s.learned ?? [], runAs ?? role)) });
   const readAudit = (file: string): Audit => JSON.parse(fs.readFileSync(path.join(dir.root, file), 'utf8')) as Audit;
   /** Rewrite the hand-over note (work folder + run folder). Never lets a failure here stop the loop. */
   const handoff = () => {
@@ -387,7 +387,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     fs.rmSync(wd, { recursive: true, force: true }); fs.mkdirSync(wd, { recursive: true });
     fs.writeFileSync(path.join(wd, 'spec.md'), spec);
     fs.copyFileSync(path.join(loopDir(dir), 'criteria.json'), path.join(wd, 'criteria.json'));
-    const plan = planLens('spec-review', { target: 'spec.md', context: ['criteria.json'], workdir: wd });
+    const plan = planLens('spec-review', { person: ctx.person, target: 'spec.md', context: ['criteria.json'], workdir: wd });
     stageLens(plan);
     s.lensRuns ??= [];
     if (await runLens('lens-spec-review', wd, plan.prompt, LENS_BUDGET_USD.spec, { round: 0, attempt: 0 }, specReviewPath, s.lensRuns) === null) writeAtomic(specReviewPath, '');
@@ -549,7 +549,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
           if (fs.existsSync(store)) return fs.readFileSync(store, 'utf8').trim();
           const wd = path.join(base, seat); // each seat works in its own copy
           if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd);
-          const r = await start({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth }, budgetUsd: seatBudget(COUNCIL_BUDGET_USD - (s.costUsd - before), [model, ...later]) }, a, a.runs, { advisory: true });
+          const r = await start({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, person: ctx_.person, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth, ...(cfg.council?.effort ? { effort: cfg.council.effort } : {}) }, budgetUsd: seatBudget(COUNCIL_BUDGET_USD - (s.costUsd - before), [model, ...later]) }, a, a.runs, { advisory: true });
           if (r.kind === 'stop') return 'stop';
           if (r.kind === 'skipped' || !r.said) return null;
           writeAtomic(store, r.report + '\n');
@@ -643,7 +643,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
         fs.writeFileSync(path.join(wd, 'spec.md'), spec);
         const store = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-review.md`);
-        const review = await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs);
+        const review = await runLens('lens-code-review', wd, planLens('code-review', { person: ctx.person }).prompt, LENS_BUDGET_USD.code, a, store, a.runs);
         if (review === 'stop') return null;
         if (review === null) return written;
         if (!reviewAsksForFixes(review)) { if (!cfg.coder) a.codeReviewFile = rel(dir, store); return written; } // small notes go to the next round, if there is one
@@ -784,7 +784,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
         fs.writeFileSync(path.join(wd, 'spec.md'), spec);
         const store = path.join(loopDir(dir), 'code-reviews', `r${a.round}-a${a.attempt}.md`);
-        const review = await runLens('lens-code-review', wd, planLens('code-review').prompt, LENS_BUDGET_USD.code, a, store, a.runs);
+        const review = await runLens('lens-code-review', wd, planLens('code-review', { person: ctx.person }).prompt, LENS_BUDGET_USD.code, a, store, a.runs);
         if (review === 'stop') break;
         if (review !== null) a.codeReviewFile = rel(dir, store);
       }

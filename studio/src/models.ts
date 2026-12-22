@@ -12,6 +12,11 @@ export const VENDORS = ['anthropic', 'openai', 'google'] as const;
 export type Vendor = (typeof VENDORS)[number];
 export type Billing = Record<Vendor, AuthMode>;
 
+/** How long a model thinks before it acts, in the words all three CLIs use. */
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORTS)[number];
+export const isEffort = (v: unknown): v is Effort => EFFORTS.includes(v as Effort);
+
 export interface ModelInfo {
   id: string;
   vendor: Vendor;
@@ -22,6 +27,10 @@ export interface ModelInfo {
   bench?: number;
   /** What it suits, shown to the person. */
   use: string;
+  /** What its CLI uses when none is set. */
+  defaultEffort?: Effort;
+  /** The levels it has, when they are not the usual ones of its vendor (effortsOf). */
+  efforts?: Effort[];
   /** The oldest version of its CLI that can run it. */
   minCli?: string;
   /** The vendor's page the price came from (models added by a refresh). */
@@ -56,6 +65,11 @@ export function vendorOf(model: string): Vendor {
   if (/^gemini/.test(model)) return 'google';
   return 'anthropic';
 }
+
+export const effortsOf = (model: string): readonly Effort[] => modelInfo(model)?.efforts ?? (vendorOf(model) === 'google' ? EFFORTS.slice(0, 3) : EFFORTS);
+/** The level to ask for: the one set, or the highest the model has below it (a role may have been given another model). */
+export const effortFor = (model: string, effort: Effort | undefined): Effort | undefined =>
+  effort && effortsOf(model).filter((e) => EFFORTS.indexOf(e) <= EFFORTS.indexOf(effort)).at(-1);
 
 export const CLI_IDS = ['claude', 'codex', 'agy'] as const;
 export type CliId = (typeof CLI_IDS)[number];

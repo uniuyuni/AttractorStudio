@@ -5,16 +5,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { allStatus, cliStatus, loginCommand, storeKey, type CliStatus } from './accounts.ts';
+import { loadCatalog } from './catalog.ts';
+import { ENVIRONMENT_NOTE, FIXED_RULES_JA, loadFixedRules, loadInstructions, PROGRESS_NOTE, saveInstructions } from './context.ts';
 import { probeJa } from './explain.ts';
+import { PROMPTS_DIR } from './prompts.ts';
 import { olderThan } from './bins.ts';
 import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
 import { catalogDraft, decideCatalog, ignoreModels, modelNews, offeredBy, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
-import { CLI_IDS, cliFor, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
+import { CLI_IDS, cliFor, effortsOf, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
 import { clisOf, councilModels, listPresets, removePreset, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, savePreset, saveRoles, type Roles, type RolesChoice } from './roles.ts';
 import type { ScriptSpawner } from './serve.ts';
 import { approveSkill, fetchSkills, importFound, importSkill, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
 import { inputsDir, listProjects, readProject, tail, updateOptions, type GuiRun, type Project } from './projects.ts';
-import { composeRules, freeRulesFile, libraryRules, localRules, ownRulesDir, pickRules, readLocalRule, readRules, removeRule, ruleNotes, saveRule, sharedRulesDir, workFiles, type Rule } from './rules.ts';
+import { composeRules, freeRulesFile, libraryRules, localRules, ownLibraryDir, ownRulesDir, pickRules, readLocalRule, readRules, removeRule, ruleNotes, saveRule, sharedRulesDir, workFiles, type Rule } from './rules.ts';
 
 export interface SetupContext {
   root: string;
@@ -39,10 +42,10 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
   const told = async <T>(f: () => T | Promise<T>): Promise<T> => { try { return await f(); } catch (e) { throw c.fail(400, (e as Error).message); } };
 
   const projectOf = (name: unknown): Project => { const p = readProject(c.runsRootOf(name)); if (!p) throw c.fail(400, 'コマンドで始めたプロジェクトのルールは、ここでは変えられません'); return p; };
-  const rulesDirOf = (b: any) => (b?.project ? ownRulesDir(projectOf(b.project).runsRoot) : sharedRulesDir(root));
+  const rulesDirOf = (b: any) => (b?.library === true ? ownLibraryDir(root) : b?.project ? ownRulesDir(projectOf(b.project).runsRoot) : sharedRulesDir(root));
   const ruleView = (r: Rule) => ({ name: r.name, description: r.description, globs: r.globs, sources: r.sources, body: r.body, text: r.text, notes: ruleNotes(r) });
 
-  const choiceOf = (r: Roles) => ({ billing: r.billing, council: r.council ?? null, models: Object.fromEntries(ROLE_KEYS.map((k) => [k, r[k]?.model ?? ''])) });
+  const choiceOf = (r: Roles) => ({ billing: r.billing, council: r.council ?? null, models: Object.fromEntries(ROLE_KEYS.map((k) => [k, r[k]?.model ?? ''])), efforts: Object.fromEntries(ROLE_KEYS.map((k) => [k, r[k]?.effort ?? ''])) });
   const usersOf = (preset: string) => listProjects(root).filter((p) => p.project?.options.preset === preset).map((p) => p.project!.title ?? p.name);
 
   /** The last confinement check of one CLI with one billing. */
@@ -78,7 +81,7 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       });
       return {
         clis, chosen: fs.existsSync(rolesFile(root)), preset: roles.preset ?? null, ...choiceOf(roles), needs: clisOf(roles),
-        catalog: modelCatalog(), presets: listPresets(root).map((p) => ({ id: p.id, label: p.label, ...choiceOf(p.roles), usedBy: usersOf(p.id) })),
+        catalog: { ...modelCatalog(), models: modelCatalog().models.map((m) => ({ ...m, efforts: effortsOf(m.id) })) }, presets: listPresets(root).map((p) => ({ id: p.id, label: p.label, ...choiceOf(p.roles), usedBy: usersOf(p.id) })),
         offered: Object.fromEntries(VENDORS.map((v) => [v, offeredBy(v)])),
         cliOf: Object.fromEntries(VENDORS.map((v) => { const m = modelCatalog().models.find((x) => x.vendor === v)!.id; return [v, cliFor(m)]; })),
       };
@@ -142,7 +145,7 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
     // ---- the person's rules: shared, and one project's ----
     'GET /api/rules': () => {
       const shared = readRules(sharedRulesDir(root)).map(ruleView);
-      return { shared, library: libraryRules().map((r) => ({ ...ruleView(r), added: shared.some((s) => s.name === r.name) })) };
+      return { shared, instructions: loadInstructions(root), library: libraryRules(root).map((r) => ({ ...ruleView(r), origin: r.origin, added: shared.some((s) => s.name === r.name) })) };
     },
     'GET /api/rules-local': () => ({ found: localRules() }),
     'GET /api/rule-local': (q) => told(() => ({ text: readLocalRule(q.get('place'), q.get('file')) })),
@@ -152,8 +155,20 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       const picked = pickRules(readRules(sharedRulesDir(root)), readRules(ownRulesDir(p.runsRoot)), p.options.rules ?? {}, workFiles(p.workdir));
       return { free, rules: picked.map((r) => ({ ...ruleView(r), layer: r.layer, replaces: r.replaces, choice: r.choice, used: r.used, why: r.why })), chars: composeRules(picked, free).text?.length ?? 0 };
     },
-    // Without `project` the shared rules are meant. A run already going keeps the text it started with.
-    'POST /api/rule-save': (_q, b) => told(() => ruleView(saveRule(rulesDirOf(b), b?.name, b?.text, b?.replace === true))),
+    'POST /api/instructions': (_q, b) => told(() => { saveInstructions(root, b?.text); return { ok: true }; }),
+    // Everything the studio itself tells the roles. To read: the code relies on the forms these texts ask for.
+    'GET /api/system-prompts': () => {
+      const text = (f: string) => fs.readFileSync(path.join(PROMPTS_DIR, f), 'utf8');
+      return {
+        fixed: loadFixedRules(), fixedJa: fs.readFileSync(FIXED_RULES_JA, 'utf8'), environment: ENVIRONMENT_NOTE, progress: PROGRESS_NOTE,
+        roles: loadCatalog().roles.filter((r) => r.status === 'active').map((r) => ({ id: r.id, name: r.name, purpose: r.purpose, prompts: r.prompts.map((f) => ({ file: f, text: text(f) })) })),
+      };
+    },
+    // Without `project` the shared rules are meant, with `library` the samples. A run already going keeps the text it started with.
+    'POST /api/rule-save': (_q, b) => told(() => {
+      if (b?.library === true && b?.replace !== true && libraryRules(root).some((r) => r.name === b?.name)) throw new Error(`同じ名前のひな形がもうあります: ${b.name}`);
+      return ruleView(saveRule(rulesDirOf(b), b?.name, b?.text, b?.replace === true));
+    }),
     'POST /api/rule-remove': (_q, b) => told(() => { removeRule(rulesDirOf(b), b?.name); return { ok: true }; }),
     'POST /api/rule-choice': (_q, b) => told(() => {
       const p = projectOf(b?.project);

@@ -72,13 +72,14 @@ export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Au
   const sum = (role: 'build' | 'audit', f: (r: (typeof runs)[number]) => number) => runs.filter((r) => (role === 'build' ? BUILD_ROLES.includes(r.role) : r.role === role)).reduce((n, r) => n + f(r), 0);
   const r2 = (n: number) => Math.round(n * 1000) / 1000;
   const fs_ = lastAudit?.findings ?? [];
+  const who = (c: LoopState['config']['build']) => ({ model: c.model, auth: c.auth, ...(c.effort ? { effort: c.effort } : {}) });
   const sev = (x: string) => fs_.filter((f) => f.severity === x && !f.beyondSpec).length;
   return {
     schema: 1, runId: s.runId, startedAt: s.createdAt, endedAt: s.final?.at ?? null,
     task: { title: criteria.title, specSha: sha(specText), criteria: criteria.items.length, required: criteria.items.filter((c) => c.required).length },
     config: {
       cli: s.config.cli,
-      build: { model: s.config.build.model, auth: s.config.build.auth }, audit: { model: s.config.audit.model, auth: s.config.audit.auth },
+      build: who(s.config.build), audit: who(s.config.audit),
       limits: s.config.limits, promptsSha: prompts, ...(context ? { context } : {}),
       playbook: s.switches?.[0]?.from ?? s.config.playbook ?? 'build',
       ...(s.switches?.length ? { switches: s.switches.map((w) => `${w.from}->${w.to}: ${w.reason}`) } : {}),
@@ -123,6 +124,6 @@ export function ledgerFromRunDir(runRoot: string, prompts?: string): LedgerEntry
   const last = lastFile ? (JSON.parse(fs.readFileSync(path.join(runRoot, lastFile), 'utf8')) as Audit) : null;
   const ctxFile = path.join(loop, 'context.json');
   const c = fs.existsSync(ctxFile) ? JSON.parse(fs.readFileSync(ctxFile, 'utf8')) : null;
-  const context = c ? contextVersion(c.fixed, c.projectRules, c.skills, c.rules) : undefined;
+  const context = c ? contextVersion(c.fixed, c.projectRules, c.skills, c.rules, c.person) : undefined;
   return buildLedgerEntry(s, criteria, last, fs.readFileSync(path.join(loop, 'spec.md'), 'utf8'), prompts ?? promptsSha(), context);
 }

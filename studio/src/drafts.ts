@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { frame, loadFixedRules } from './context.ts';
+import { frame, loadFixedRules, loadInstructions } from './context.ts';
 import { parseCriteria } from './criteria.ts';
 import { projectDigest } from './chat.ts';
 import { inputsDir, readProject, type Project } from './projects.ts';
@@ -31,7 +31,7 @@ async function scratchRole(p: Project, kind: string, records: string, prompt: st
   for (const [name, text] of Object.entries(inputs)) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text); }
   fs.mkdirSync(records, { recursive: true });
   const promptFile = path.join(records, `${stamp}.prompt.txt`);
-  fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), projectRules: null, skills: [] }));
+  fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), person: loadInstructions(path.dirname(p.runsRoot)), projectRules: null, skills: [] }));
   const res = await launch({ workdir: dir, runsRoot: records, runId: `${kind}-${stamp}`, role: kind, promptFile, model, budgetUsd });
   if (res.status === 'preflight-failed') return { dir, problem: '事前確認（閉じ込めの確認）が通らなかったので、役を動かしていません', costUsd: 0 };
   const costUsd = res.record.costUsd ?? 0;

@@ -10,12 +10,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cliFor, modelCatalog, modelInfo, VENDORS, vendorOf, type Billing, type CliId } from './models.ts';
+import { cliFor, modelCatalog, isEffort, modelInfo, VENDORS, vendorOf, type Billing, type CliId, type Effort } from './models.ts';
 import type { AuthMode } from './types.ts';
 
-export interface CouncilSeats { members: string[]; dissent?: string; chair: string }
+export interface CouncilSeats { members: string[]; dissent?: string; chair: string; /** For every seat. Absent = each model's own default. */ effort?: Effort }
 export const councilModels = (c: CouncilSeats | undefined): string[] => (c ? [...c.members, ...(c.dissent ? [c.dissent] : []), c.chair] : []);
-export interface RoleDefault { model: string; auth: AuthMode }
+export interface RoleDefault { model: string; auth: AuthMode; /** Absent = the model's own default. */ effort?: Effort }
 export interface Roles {
   schema: 1;
   /** How each vendor is paid: the person's subscription, or the API key in their keychain. */
@@ -61,7 +61,8 @@ export function parseRoles(raw: unknown): Roles {
     if (r === undefined && !REQUIRED.includes(k)) continue;
     if (typeof r?.model !== 'string' || !r.model) errs.push(`${k} needs a model`);
     else if (r.auth !== undefined && !isAuth(r.auth)) errs.push(`${k}.auth must be subscription or apiKey`);
-    else roles[k] = { model: r.model, auth: r.auth ?? billing[vendorOf(r.model)] };
+    else if (r.effort !== undefined && !isEffort(r.effort)) errs.push(`${k}.effort is not a known level`);
+    else roles[k] = { model: r.model, auth: r.auth ?? billing[vendorOf(r.model)], ...(r.effort ? { effort: r.effort } : {}) };
   }
   if (typeof o.preflight?.model !== 'string' || !o.preflight.model) errs.push('preflight.model is required');
   const names = (v: unknown, k: string): string[] => {
@@ -72,9 +73,10 @@ export function parseRoles(raw: unknown): Roles {
   const skills = { build: names(o.skills?.build, 'build'), audit: names(o.skills?.audit, 'audit') };
   const c = o.council;
   if (c !== undefined && (!Array.isArray(c.members) || c.members.length < 2 || !c.members.every((m: unknown) => typeof m === 'string' && m) || typeof c.chair !== 'string' || !c.chair || (c.dissent !== undefined && (typeof c.dissent !== 'string' || !c.dissent)))) errs.push('council needs at least two members and a chair');
+  if (c?.effort !== undefined && !isEffort(c.effort)) errs.push('council.effort is not a known level');
   if (errs.length) throw new Error('roles: ' + errs.join('; '));
   return {
-    schema: 1, billing, ...(roles as Pick<Roles, 'build' | 'audit'>), ...(c ? { council: { members: c.members, ...(c.dissent ? { dissent: c.dissent } : {}), chair: c.chair } } : {}), preflight: { model: o.preflight.model }, skills,
+    schema: 1, billing, ...(roles as Pick<Roles, 'build' | 'audit'>), ...(c ? { council: { members: c.members, ...(c.dissent ? { dissent: c.dissent } : {}), chair: c.chair, ...(c.effort ? { effort: c.effort } : {}) } } : {}), preflight: { model: o.preflight.model }, skills,
     ...(typeof o.preset === 'string' ? { preset: o.preset } : {}),
   };
 }
@@ -99,12 +101,12 @@ export const rolesFor = (root: string, preset?: string): Roles => loadRoles(pres
 /** The same as `--roles FILE` for a run; nothing while the person has not chosen. */
 export const rolesArgs = (root: string, preset?: string): string[] => (preset ? ['--roles', presetPath(root, preset)] : fs.existsSync(rolesFile(root)) ? ['--roles', rolesFile(root)] : []);
 
-export interface RolesChoice { preset?: string; billing: unknown; models: Record<string, unknown>; council?: { members: unknown; dissent?: unknown; chair: unknown } }
+export interface RolesChoice { preset?: string; billing: unknown; models: Record<string, unknown>; /** By role, like `models`; '' or absent = the model's own default. */ efforts?: Record<string, unknown>; council?: { members: unknown; dissent?: unknown; chair: unknown; effort?: unknown } }
 /** The choice as a roles file. Only models the studio knows the price of: a cap needs one. */
 function rolesJson(choice: RolesChoice, extra: Record<string, unknown> = {}): Record<string, unknown> {
   const out: Record<string, unknown> = { schema: 1, ...extra, billing: choice.billing, preflight: loadRoles().preflight };
-  for (const k of ROLE_KEYS) if (typeof choice.models?.[k] === 'string' && choice.models[k]) out[k] = { model: choice.models[k] };
-  if (choice.council) out.council = choice.council;
+  for (const k of ROLE_KEYS) if (typeof choice.models?.[k] === 'string' && choice.models[k]) out[k] = { model: choice.models[k], ...(choice.efforts?.[k] ? { effort: choice.efforts[k] } : {}) };
+  if (choice.council) { const { effort, ...seats } = choice.council; out.council = { ...seats, ...(effort ? { effort } : {}) }; }
   const r = parseRoles(out);
   const used = [...ROLE_KEYS.map((k) => r[k]?.model), ...councilModels(r.council)].filter((m): m is string => !!m);
   const unknown = [...new Set(used.filter((m) => !modelInfo(m)))];

@@ -1,9 +1,9 @@
 /** The loop's persistent state (state.json in the run folder) and the pure rule "what happens next". */
 import type { Judgement, JudgeState, Limits } from './judge.ts';
-import type { Billing } from './models.ts';
+import type { Billing, Effort } from './models.ts';
 import type { AuthMode, TokenUsage } from './types.ts';
 
-export interface RoleConfig { model: string; auth: AuthMode; budgetUsd?: number }
+export interface RoleConfig { model: string; auth: AuthMode; budgetUsd?: number; /** Absent = the model's own default. */ effort?: Effort }
 
 export interface LoopConfig {
   /** The version this run starts from (a fix of an existing project): shown to the auditor as `.base/`, to compare with. */
@@ -23,7 +23,7 @@ export interface LoopConfig {
   /** How each vendor is paid, for models named without a role (council members). Absent = as the lead. */
   billing?: Billing;
   /** The council: who sits on it, who decides, or off. Absent = the defaults in council.ts. */
-  council?: { members?: string[]; /** Tries to break the members' answers before the chair decides. Absent = the chair's model. */ dissent?: string; chair?: string; off?: boolean };
+  council?: { members?: string[]; /** Tries to break the members' answers before the chair decides. Absent = the chair's model. */ dissent?: string; chair?: string; effort?: Effort; off?: boolean };
   /** 'auto' = each role's CLI follows from its model and billing; otherwise the one CLI all roles were forced to. */
   cli: string;
   /** Read-only folders outside the workdir that both roles may read (toolchain). */

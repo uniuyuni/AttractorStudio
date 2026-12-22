@@ -90,3 +90,8 @@ studio adds `-high`. In Antigravity, Helium and Hydrogen are on every plan, Carb
 8. https://antigravity.google/docs/cli/headless/
 9. https://antigravity.google/docs/models/ (read 2026-12-22)
 10. https://cloud.google.com/model-garden/pricing ; Helium, Carbon, Neon, Hydrogen: https://ai.google.dev/gemini-api/docs/pricing
+
+## 2026-12-22 (midnight): effort per role
+Each role in `studio-roles.json` or a combination may have an `effort` (low to max); the council has one for all its seats. Without it the CLI's own
+default is used (`defaultEffort` in `config/models.json`: medium for Claude, low or medium for GPT in Codex, high for Gemini as the studio asks for it).
+A level the model lacks becomes the highest one below it. No level is recommended yet: nothing has been measured here.

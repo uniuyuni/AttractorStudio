@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkOptions, createProject, loopArgs, readProject, ruleArgs } from '../src/projects.ts';
-import { composeRules, globMatches, libraryRules, localRules, parseChoices, parseRule, pickRules, readLocalRule, readRules, removeRule, ruleNotes, saveRule, workFiles } from '../src/rules.ts';
+import { composeRules, globMatches, libraryRules, ownLibraryDir, localRules, parseChoices, parseRule, pickRules, readLocalRule, readRules, removeRule, ruleNotes, saveRule, workFiles } from '../src/rules.ts';
 import { serve } from '../src/serve.ts';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'rules-')));
@@ -66,9 +66,21 @@ test('saving, replacing and removing; names cannot leave the folder', () => {
 });
 
 test('the samples: each names its files, is short, and has nothing to warn about', () => {
-  const all = libraryRules();
+  const all = libraryRules(tmp());
   assert.deepEqual(all.map((r) => r.name), ['common', 'kotlin-android', 'python', 'swift', 'typescript']);
   for (const r of all) { assert.ok(r.description && r.globs.length, r.name); assert.deepEqual(ruleNotes(r), [], r.name); }
+});
+
+test("the person's samples: a changed one takes the place of the studio's, and removing it brings that back", () => {
+  const root = tmp();
+  const came = libraryRules(root).find((r) => r.name === 'swift')!;
+  saveRule(ownLibraryDir(root), 'swift', rule('["**/*.swift"]'), true);
+  saveRule(ownLibraryDir(root), 'rust', rule('["**/*.rs"]'), false);
+  const now = libraryRules(root);
+  assert.deepEqual(now.map((r) => [r.name, r.origin]), [['common', 'studio'], ['kotlin-android', 'studio'], ['python', 'studio'], ['rust', 'own'], ['swift', 'changed'], ['typescript', 'studio']]);
+  assert.notEqual(now.find((r) => r.name === 'swift')!.body, came.body);
+  removeRule(ownLibraryDir(root), 'swift');
+  assert.deepEqual(libraryRules(root).find((r) => r.name === 'swift'), came);
 });
 
 test("other tools' rules are listed and read, only from their folders", () => {

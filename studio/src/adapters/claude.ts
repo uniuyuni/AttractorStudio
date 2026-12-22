@@ -66,7 +66,7 @@ export function buildSettings(spec: Omit<ConfinementSpec, 'configDir' | 'auth'>)
 export function buildClaudeCommand(req: LaunchRequest): CommandSpec {
   const args = [
     '-p', req.prompt,
-    '--model', req.model,
+    '--model', req.model, ...(req.effort ? ['--effort', req.effort] : []),
     '--output-format', 'stream-json', '--verbose',
     ...(req.budgetUsd !== undefined ? ['--max-budget-usd', String(req.budgetUsd)] : []),
     '--settings', req.settingsPath,

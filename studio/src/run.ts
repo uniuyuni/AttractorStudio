@@ -4,7 +4,7 @@ import type { CliAdapter } from './adapter.ts';
 import type { Executor } from './exec.ts';
 import { cliTooOld } from './bins.ts';
 import { launchOnce } from './launch.ts';
-import { modelInfo } from './models.ts';
+import { modelInfo, type Effort } from './models.ts';
 import { runPreflight, type PreflightResult } from './preflight.ts';
 import type { RunRecord } from './record.ts';
 import { recordFromLog } from './recordFile.ts';
@@ -68,6 +68,7 @@ export interface RunOptions extends SetupOptions {
   role: string;
   promptFile: string;
   model: string;
+  effort?: Effort;
   budgetUsd?: number;
   timeoutMs: number;
   criteriaFile?: string;
@@ -101,7 +102,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const logPath = layout.roundLog(dir, round, o.role);
   const before = scanDir(workdir); const known = knownKeys(workdir); // keys already in the folder (the person's own) are not this role's doing
   const run = await launchOnce({
-    adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
+    adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, ...(o.effort ? { effort: o.effort } : {}), budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
     configDir: layout.configDir(dir), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.web ? [] : o.extraReadable, ...(o.web ? { web: true } : {}),
     ...(grant.names.length ? { toolkits: grant.names } : {}), ...(o.upstream ? { upstream: o.upstream } : {}), ...(o.bin ? { bin: o.bin } : {}),
   });

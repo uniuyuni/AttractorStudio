@@ -2,7 +2,7 @@
 // projects and per project. Uses the helpers of the other files. No innerHTML.
 'use strict';
 
-/** The rule being written: { project (absent = shared), name, text, replace, title }. Survives the page's refresh. */
+/** The rule being written: { project (absent = shared), library (a sample), name, text, replace, title }. Survives the page's refresh. */
 let ruleDraft = null;
 let localRuleList = null;
 const NEW_RULE = '---\ndescription: 何についての決まりか\nglobs: ["**/*.swift"]\n---\n## フォルダ構成\n- \n\n## 書き方\n- \n';
@@ -23,12 +23,39 @@ function ruleEditor(project) {
   text.addEventListener('input', () => { d.text = text.value; });
   const msg = h('span', { class: 'small', role: 'status' });
   const save = h('button', { class: 'primary', onclick: async () => {
-    try { await api('POST', '/api/rule-save', { ...(project ? { project } : {}), name: d.name, text: d.text, replace: d.replace }); ruleDraft = null; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+    try { await api('POST', '/api/rule-save', { ...(project ? { project } : {}), ...(d.library ? { library: true } : {}), name: d.name, text: d.text, replace: d.replace }); ruleDraft = null; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   } }, '保存する');
   return h('div', { class: 'card', id: 'rule-editor' }, h('h3', { class: 'flat' }, d.title),
     h('label', {}, '名前'), name, h('label', {}, '中身'), text,
     h('p', { class: 'small muted' }, '先頭の globs で、どのファイルのためのルールかを決めます（例: "**/*.py"。"**/*" ならすべて）。毎回の指示に入るので、短く、AI が推測できないことだけを書くのがおすすめです。'),
     h('div', { class: 'row' }, save, h('button', { onclick: () => { ruleDraft = null; render(); } }, 'やめる'), msg));
+}
+
+/** The person's standing instructions, the studio's counterpart of a global AGENTS.md. */
+function instructionsCard(saved) {
+  const K = 'instructions|';
+  const text = h('textarea', { rows: '8', 'data-keep': `${K}text`, 'aria-label': '全体の指示', placeholder: '例:\n- 報告と画面の文言は日本語で書く。\n- 新しいライブラリを足す前に、標準の機能でできないかを確かめる。' }); text.value = saved;
+  const msg = h('span', { class: 'small', role: 'status' });
+  const save = h('button', { onclick: async () => { const t = text.value; try { await api('POST', '/api/instructions', { text: t }); dropKept(K); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } } }, '全体の指示を保存');
+  return h('div', { class: 'card' }, h('h2', {}, '全体の指示'),
+    h('p', { class: 'small muted' }, 'AGENTS.md にあたるものです。言語やファイルに関係なく、全プロジェクトの役に渡します。点検や監査にも効きます。毎回の指示に入るので、短いほど確実です（上限 8000文字）。'), text,
+    h('div', { class: 'row' }, save, h('span', { class: 'small warn', 'data-unsaved': K, hidden: true }, '保存していない変更があります'), msg),
+    h('p', { class: 'small' }, h('a', { href: '#/instructions' }, 'studio が役に渡している指示をすべて読む')));
+}
+
+/** To read only: everything the studio itself tells the roles, in the order they get it. */
+async function instructionsView(show) {
+  const d = await api('GET', '/api/system-prompts');
+  const box = (key, title, ...body) => h('details', { class: 'card', 'data-key': `sys|${key}` }, h('summary', {}, title), body);
+  show(h('p', { class: 'small' }, h('a', { href: '#/rules' }, '← ルール')), h('h1', {}, 'studio が役に渡している指示'),
+    h('p', { class: 'muted small' }, 'この画面は読むだけです。作業フォルダの外に出られないことや通信の制限は、この文章ではなく別の仕組みで守っています。一方、判定の正直さと、結果をプログラムが読み取るための書式は、この文章に頼っています。変えたいことは、ルールの画面の「全体の指示」に書いてください。'),
+    h('div', { class: 'card' }, h('h3', { class: 'flat' }, '役が受け取る順番'), h('ol', { class: 'small' }, ['固定のルール', '全体の指示（自分で書いたもの）', 'ルール（共通とプロジェクト）', 'スキル', '学び', '環境の説明と、途中経過の書き方', '役への指示', '最後の念押し'].map((x) => h('li', {}, x))),
+      h('p', { class: 'small muted' }, '役によっては、ルール、スキル、学びが入りません。公式ページを調べる役と学びをまとめる役には、役への指示だけを渡します。')),
+    box('fixed', '固定のルール（すべてに優先）', h('p', { class: 'small muted' }, '読むための日本語訳です。役には英語の原文を渡します。'), markdown(d.fixedJa), h('details', { 'data-key': 'sys|fixed-en' }, h('summary', { class: 'small' }, '原文（英語）'), markdown(d.fixed))),
+    box('env', '環境の説明と、途中経過の書き方（英語）', markdown(d.environment), markdown(d.progress)),
+    h('h2', {}, '役への指示（英語）'),
+    d.roles.filter((r) => r.prompts.length).map((r) => box(r.id, h('span', {}, h('b', {}, r.name), h('span', { class: 'small muted' }, ` ${r.purpose}`)), r.prompts.map((p) => h('div', {}, h('h4', {}, p.file), h('pre', {}, p.text))))));
+  return 0;
 }
 
 async function rulesView(show) {
@@ -39,15 +66,21 @@ async function rulesView(show) {
     h('div', { class: 'row spread' }, ruleTitle(r), h('span', { class: 'small muted' }, `対象: ${filesOf(r)}`)), ruleBody(r, 'shared'),
     h('div', { class: 'row' }, h('button', { onclick: () => editRule({ name: r.name, text: r.text, replace: true, title: `共通のルール「${r.name}」を直す` }) }, '直す'),
       twoPress('外す', '共通のルールから消す（元に戻せません）', async () => { await api('POST', '/api/rule-remove', { name: r.name }); render(); }, 'danger')));
-  const sample = (r) => h('div', { class: 'proposal' }, h('div', { class: 'row spread' }, ruleTitle(r), r.added ? h('span', { class: 'small ok' }, '✓ 同じ名前のルールがあります')
-    : h('div', { class: 'row' }, h('button', { class: 'primary', onclick: act(() => api('POST', '/api/rule-save', { name: r.name, text: r.text })) }, '共通のルールに加える'),
-      h('button', { onclick: () => editRule({ name: r.name, text: r.text, replace: false, title: `ひな形「${r.name}」を直して加える` }) }, '直してから加える'))), ruleBody(r, 'library'));
+  const ORIGIN = { changed: '直したひな形', own: '自分で作ったひな形' };
+  const drop = (r) => async () => { await api('POST', '/api/rule-remove', { library: true, name: r.name }); render(); };
+  const sample = (r) => h('div', { class: 'proposal' }, h('div', { class: 'row spread' }, ruleTitle(r), h('span', { class: 'small muted' }, ORIGIN[r.origin])), ruleBody(r, 'library'),
+    h('div', { class: 'row' }, r.added ? h('span', { class: 'small ok' }, '✓ 同じ名前の共通のルールがあります')
+      : [h('button', { class: 'primary', onclick: act(() => api('POST', '/api/rule-save', { name: r.name, text: r.text })) }, '共通のルールに加える'),
+        h('button', { onclick: () => editRule({ name: r.name, text: r.text, replace: false, title: `ひな形「${r.name}」を直して共通のルールに加える（ひな形は変わりません）` }) }, '直してから加える')],
+      h('button', { onclick: () => editRule({ library: true, name: r.name, text: r.text, replace: true, title: `ひな形「${r.name}」を直す` }) }, 'ひな形を直す'),
+      r.origin === 'changed' ? twoPress('元に戻す', '直した内容を捨てて、元のひな形に戻す', drop(r), 'danger') : r.origin === 'own' ? twoPress('消す', 'このひな形を消す（元に戻せません）', drop(r), 'danger') : null));
   show(h('h1', {}, 'ルール'),
     h('p', { class: 'muted small' }, 'コードの書き方やフォルダ構成の決まりを、言語ごとに書いておく場所です。ここにあるルールは全プロジェクト共通で、作業フォルダに対象のファイルがあると、役への指示に自動で入ります。プロジェクトごとの変更や追加は、各プロジェクトの「設定と取り込み」でできます。変更は、次に始める実行から効きます。'),
+    instructionsCard(d.instructions),
     ruleEditor(''),
     h('div', { class: 'row spread' }, h('h2', {}, '共通のルール'), h('button', { onclick: () => editRule({ name: '', text: NEW_RULE, replace: false, title: '共通のルールを新しく書く' }) }, '新しく書く')), msg,
     d.shared.length ? d.shared.map(sharedCard) : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'まだありません。下のひな形から選ぶか、新しく書けます。')),
-    h('h2', {}, 'ひな形'), h('div', { class: 'card' }, h('p', { class: 'small muted' }, '各言語の公式の指針などを元に短くまとめたものです。加えるまでは使われません。加えたあとで自由に直せます。'), d.library.map(sample)),
+    h('div', { class: 'row spread' }, h('h2', {}, 'ひな形'), h('button', { onclick: () => editRule({ library: true, name: '', text: NEW_RULE, replace: false, title: 'ひな形を新しく作る' }) }, 'ひな形を新しく作る')), h('div', { class: 'card' }, h('p', { class: 'small muted' }, '各言語の公式の指針などを元に短くまとめたものです。加えるまでは使われません。ひな形そのものも直せます。すでに加えたルールは、ひな形を直しても変わりません。'), d.library.map(sample)),
     h('h2', {}, 'この Mac にあるルールから'), h('div', { class: 'card' }, h('p', { class: 'small muted' }, 'rulesync、Claude Code、Codex のルールのフォルダにある Markdown を読むだけで、元のファイルは変えません。'),
       !localRuleList ? h('button', { onclick: act(async () => { localRuleList = (await api('GET', '/api/rules-local')).found; }) }, '一覧を見る')
         : !localRuleList.length ? h('p', { class: 'small' }, '見つかりませんでした。')

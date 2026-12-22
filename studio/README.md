@@ -94,6 +94,10 @@ Every role prompt is framed with: (1) `rules/fixed.md`, the same for every role 
 
 **The person's rules** (`src/rules.ts`, page "ルール" and each project's settings): coding conventions and folder structure, one Markdown file per subject, with `globs` in its head saying which files it is about (the form of rulesync and Claude Code). Shared rules are in `<projects root>/rules/`, a project's own in `<records>/project/rules/` (the same name replaces the shared one), its free notes in `<records>/project/rules.md`. A run gets a rule when its work folder has matching files (all of them while the folder has no source yet); a project can set one to always or never. `rules/library/` holds samples for Swift, Python, TypeScript and Kotlin/Android, used only once the person adds them. Inspections do not get the rules.
 
+**The person's standing instructions** (`<projects root>/studio-instructions.md`, page "ルール"): the studio's counterpart of a global AGENTS.md.
+Every framed role of every project gets them right after the fixed rules, which win over them. The studio's own texts (fixed rules, notes, role prompts) can be read at `#/instructions` but not changed there: the code parses the forms they ask for.
+Samples the person changed or added are in `<projects root>/rule-library/`; the repository's `rules/library/` stays as it came. `rules/fixed.ja.md` is a reading copy: change it together with `rules/fixed.md`.
+
 ## Hand-over (STATUS.md)
 
 After every step the facilitator rewrites `STATUS.md` in the work folder (not committed) and in the run folder: where the run stands, each criterion with its verdict and evidence, open findings by severity, decisions (including reverted rounds), changed files, cost so far, and how to continue with or without this system. It is built from the stored state, not written by a model, so it is there even when a run is cut off by a spending limit or a lost connection.

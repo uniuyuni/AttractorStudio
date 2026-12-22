@@ -5,6 +5,7 @@
  *   <records>/project/rules/<name>.md       one project's: added to the shared ones; the same name takes its place
  *   <records>/project/rules.md              one project's free text, always given
  *   rules/library/<name>.md                 samples that come with the studio; used only once the person adds them
+ *   <projects root>/rule-library/<name>.md  the person's samples: new ones, and changed versions of the studio's
  *
  * A rule is a Markdown file whose head says which files it is about (`globs`, or `paths` as Claude Code writes it), the
  * form rulesync and Claude Code use, so existing files fit. A run gets a rule when its work folder has such files; the
@@ -67,7 +68,15 @@ export function readRules(dir: string): Rule[] {
   return fs.readdirSync(dir).filter((f) => f.endsWith('.md') && RULE_NAME.test(f.slice(0, -3))).sort()
     .map((f) => parseRule(f.slice(0, -3), fs.readFileSync(path.join(dir, f), 'utf8')));
 }
-export const libraryRules = (): Rule[] => readRules(LIBRARY);
+export const ownLibraryDir = (root: string) => path.join(root, 'rule-library');
+/** `origin`: the studio's sample as it came, the person's version of one, or the person's own. */
+export interface Sample extends Rule { origin: 'studio' | 'changed' | 'own' }
+export function libraryRules(root: string): Sample[] {
+  const came = readRules(LIBRARY); const own = readRules(ownLibraryDir(root));
+  const names = new Set(came.map((r) => r.name)); const mine = new Set(own.map((r) => r.name));
+  return [...came.filter((r) => !mine.has(r.name)).map((r) => ({ ...r, origin: 'studio' as const })), ...own.map((r) => ({ ...r, origin: names.has(r.name) ? 'changed' as const : 'own' as const }))]
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
 
 /** What the person should know before using a rule. */
 export function ruleNotes(r: Rule): string[] {

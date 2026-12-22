@@ -27,6 +27,7 @@ Write the whole updated list to `models.json` in the current folder, in exactly 
 - `checkedAt` is today; `sources` are the pages you really opened;
 - each model you add or whose price you change has `priceSource`: the official page with that price;
 - `use` is Japanese, at most 80 characters: what the model suits;
+- `defaultEffort` and `efforts` stay as they are; for a model you add, only when the vendor's page states them;
 - `minCli` only when the vendor says its coding CLI needs at least that version (for example "2.1.354").
 
 Then reply in Japanese, in at most 8 short lines: what you added or changed and why, each with its page, and what you could not find.

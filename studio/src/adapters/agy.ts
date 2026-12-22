@@ -13,6 +13,7 @@
  */
 import path from 'node:path';
 import type { CliAdapter } from '../adapter.ts';
+import { modelInfo, type Effort } from '../models.ts';
 import { commonLog } from '../logFormat.ts';
 import type { CommandSpec, ConfinementFiles, ConfinementSpec, LaunchRequest } from '../types.ts';
 import { parseClaudeLog, roleEnv } from './claude.ts';
@@ -21,7 +22,7 @@ export const AGY_SETTINGS = 'agy-settings.json';
 const privateHome = (configDir: string) => path.join(configDir, 'agy-home');
 
 /** agy knows a model only together with its effort (`agy models`: gemini-helium-high); it ends with an error otherwise. */
-export const agySlug = (model: string) => (/-(low|medium|high|xhigh|max)$/.test(model) ? model : `${model}-high`);
+export const agySlug = (model: string, effort: Effort = modelInfo(model)?.defaultEffort ?? 'high') => (/-(low|medium|high|xhigh|max)$/.test(model) ? model : `${model}-${effort}`);
 
 export function agySettings(spec: ConfinementSpec): Record<string, unknown> {
   const reads = [...(spec.installDirs ?? []), ...(spec.extraReadable ?? [])];
@@ -62,7 +63,7 @@ export const agyAdapter: CliAdapter = {
     if (req.spec.auth === 'apiKey' && !req.spec.gateway) throw new Error('Antigravity with an API key goes through the metering gateway');
     return {
       bin: req.bin,
-      args: ['-p', req.prompt, '--output-format', 'stream-json', '--model', agySlug(req.model), '--sandbox', '--settings', path.join(req.spec.configDir, AGY_SETTINGS), '--mode', 'accept-edits', '--disable-slash-commands'],
+      args: ['-p', req.prompt, '--output-format', 'stream-json', '--model', agySlug(req.model, req.effort), '--sandbox', '--settings', path.join(req.spec.configDir, AGY_SETTINGS), '--mode', 'accept-edits', '--disable-slash-commands'],
       env: req.spec.gateway ? { GOOGLE_GEMINI_BASE_URL: req.spec.gateway.url } : {}, cwd: req.workdir,
     };
   },

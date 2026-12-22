@@ -15,7 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
-  readGui, readState, resumeArgs, roleModels, runBrief, runFiles, runningPid, tail, type GuiRun, type NewProject, type ProjectBrief,
+  readGui, readState, resumeArgs, roleEfforts, roleModels, runBrief, runFiles, runningPid, tail, type GuiRun, type NewProject, type ProjectBrief,
 } from './projects.ts';
 import { readLook, saveLook } from './look.ts';
 import { attentionOf, payInfo } from './overview.ts';
@@ -227,7 +227,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const g = readGui(guiFile(runRoot));
       return {
-        brief: runBrief(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), pay: payOf(readProject(runsRootOf(q.get('project')))), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
+        brief: runBrief(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), efforts: roleEfforts(readState(runRoot)), pay: payOf(readProject(runsRootOf(q.get('project')))), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
         status: fs.existsSync(path.join(runRoot, 'STATUS.md')) ? fs.readFileSync(path.join(runRoot, 'STATUS.md'), 'utf8') : null,
         log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),

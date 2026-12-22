@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { contextVersion, frame, loadFixedRules, loadSkill } from '../src/context.ts';
+import { contextVersion, frame, FIXED_RULES_JA, loadFixedRules, loadInstructions, saveInstructions, loadSkill } from '../src/context.ts';
 import { parseRoles } from '../src/roles.ts';
 
 test('frame: fixed rules first and recalled last; project rules and skills only when given', () => {
@@ -15,6 +15,23 @@ test('frame: fixed rules first and recalled last; project rules and skills only 
   const order = ['FIXED', 'use pixi', 'Skill: rethink', 'step back', 'DO THE TASK'].map((s) => full.indexOf(s));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.ok(order.every((i) => i >= 0));
+});
+
+test('the person\'s standing instructions come after the fixed rules, for every project, until they are emptied', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'person-'));
+  assert.equal(loadInstructions(root), '');
+  saveInstructions(root, ' 報告は日本語で \n');
+  const text = frame('DO THE TASK', { fixed: 'FIXED', person: loadInstructions(root), projectRules: 'use pixi', skills: [] });
+  const order = ['FIXED', '報告は日本語で', 'use pixi', 'DO THE TASK'].map((x) => text.indexOf(x));
+  assert.deepEqual([...order].sort((a, b) => a - b), order); assert.ok(order[0]! >= 0);
+  assert.throws(() => saveInstructions(root, 'x'.repeat(8001)), /長すぎ/);
+  saveInstructions(root, ' ');
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test('the Japanese reading copy of the fixed rules has the same number of rules', () => {
+  const n = (t: string) => (t.match(/^\d+\. /gm) ?? []).length;
+  assert.equal(n(fs.readFileSync(FIXED_RULES_JA, 'utf8')), n(loadFixedRules()));
 });
 
 test('the shipped fixed rules load and are not empty', () => {

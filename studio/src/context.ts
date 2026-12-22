@@ -1,6 +1,7 @@
 /**
- * The three layers every role prompt is framed with:
+ * What every role prompt is framed with:
  *   1. fixed rules   (rules/fixed.md)       - same for every role and project; only a person changes them
+ *   -  the person's standing instructions (<projects root>/studio-instructions.md): every project; the person edits them in the GUI
  *   2. project rules (given per run)        - the person's conventions, shared and this project's own (rules.ts)
  *   3. skills        (skills/<name>.md)     - procedures chosen per role
  * The CLIs are started with their own settings, memories and skills switched off, so this is the only way such
@@ -13,11 +14,15 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const FIXED_RULES_FILE = path.join(ROOT, 'rules', 'fixed.md');
+/** The same rules in Japanese, for the person to read; no role gets them. */
+export const FIXED_RULES_JA = path.join(ROOT, 'rules', 'fixed.ja.md');
 export const SKILLS_DIR = path.join(ROOT, 'skills');
 
 export interface Skill { name: string; text: string }
 export interface RoleContext {
   fixed: string;
+  /** The person's standing instructions; '' or absent = none. */
+  person?: string;
   /** null = this run has no project rules. */
   projectRules: string | null;
   skills: Skill[];
@@ -38,6 +43,19 @@ export function loadFixedRules(file = FIXED_RULES_FILE): string {
   const text = fs.readFileSync(file, 'utf8').trim();
   if (!text) throw new Error('rules/fixed.md is empty');
   return text;
+}
+
+// ---- the person's standing instructions: the studio's counterpart of a global AGENTS.md ----
+
+const MAX_INSTRUCTIONS = 8000;
+export const instructionsFile = (root: string) => path.join(root, 'studio-instructions.md');
+export const loadInstructions = (root: string): string => { const f = instructionsFile(root); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : ''; };
+/** An empty text takes them away. */
+export function saveInstructions(root: string, text: unknown): void {
+  if (typeof text !== 'string') throw new Error('指示は文字で書いてください');
+  const t = text.trim();
+  if (t.length > MAX_INSTRUCTIONS) throw new Error(`長すぎます（${t.length}文字、上限 ${MAX_INSTRUCTIONS}）`);
+  if (t) fs.writeFileSync(instructionsFile(root), t + '\n'); else fs.rmSync(instructionsFile(root), { force: true });
 }
 
 /** Pure. The fixed rules come first and are restated last, so nothing in between can displace them. */
@@ -61,6 +79,7 @@ export const PROGRESS_NOTE =
 
 export function frame(rolePrompt: string, c: RoleContext): string {
   const parts = ['# Fixed rules', c.fixed];
+  if (c.person?.trim()) parts.push('# The person\'s standing instructions (every project; the fixed rules, and the output format your role asks for, win over them)', c.person.trim());
   if (c.projectRules?.trim()) parts.push('# Project rules (the person\'s conventions for this project)', c.projectRules.trim());
   for (const s of c.skills) parts.push(`# Skill: ${s.name} (a procedure to use where it fits)`, s.text);
   if (c.learned?.trim()) parts.push('# Learned patterns', c.learned.trim());
@@ -74,7 +93,7 @@ export function frame(rolePrompt: string, c: RoleContext): string {
 const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12);
 
 /** What was in force, for the ledger: enough to tell runs under different rules apart. */
-export function contextVersion(fixed: string, projectRules: string | null, skills: { build: Skill[]; audit: Skill[] }, rules?: string[]) {
+export function contextVersion(fixed: string, projectRules: string | null, skills: { build: Skill[]; audit: Skill[] }, rules?: string[], person?: string) {
   const v = (list: Skill[]) => list.map((s) => `${s.name}@${sha(s.text)}`);
-  return { fixedSha: sha(fixed), rulesSha: projectRules?.trim() ? sha(projectRules.trim()) : null, ...(rules?.length ? { rules } : {}), skills: { build: v(skills.build), audit: v(skills.audit) } };
+  return { fixedSha: sha(fixed), rulesSha: projectRules?.trim() ? sha(projectRules.trim()) : null, ...(rules?.length ? { rules } : {}), ...(person?.trim() ? { personSha: sha(person.trim()) } : {}), skills: { build: v(skills.build), audit: v(skills.audit) } };
 }

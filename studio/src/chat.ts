@@ -12,7 +12,7 @@ import { snapshotsRootOf } from './runDir.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadCatalog } from './catalog.ts';
-import { frame, loadFixedRules } from './context.ts';
+import { frame, loadFixedRules, loadInstructions } from './context.ts';
 import { explainRun } from './explain.ts';
 import { checkNextRun, hasSpec, MAX_NEXT_CAP, nextSteps, openWork, startable, type NextRun } from './nextRun.ts';
 import { guiFile, inputsDir, readProject, readState, runBrief, type GuiRun, type Project } from './projects.ts';
@@ -166,7 +166,7 @@ export async function answerChat(o: ConciergeOptions): Promise<ChatEntry> {
   fs.mkdirSync(scratch, { recursive: true });
   fs.mkdirSync(chatDir(o.runsRoot), { recursive: true });
   const promptFile = path.join(chatDir(o.runsRoot), `${stamp}.prompt.txt`);
-  fs.writeFileSync(promptFile, frame(conciergePrompt(p, chat), { fixed: loadFixedRules(), projectRules: null, skills: [] }));
+  fs.writeFileSync(promptFile, frame(conciergePrompt(p, chat), { fixed: loadFixedRules(), person: loadInstructions(path.dirname(o.runsRoot)), projectRules: null, skills: [] }));
   let entry: ChatEntry;
   const res = await o.launch({ workdir: scratch, runsRoot: chatDir(o.runsRoot), runId: `chat-${stamp}`, role: 'concierge', promptFile, model: o.model, budgetUsd: CHAT_BUDGET_USD });
   if (res.status === 'preflight-failed') entry = { at: now(), from: 'studio', text: '窓口役の事前確認（閉じ込めの確認）が通らなかったので、答えを作っていません。' };

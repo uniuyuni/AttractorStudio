@@ -33,6 +33,8 @@ export function stageLens(plan: LensPlan): void {
 }
 
 export interface LensOptions {
+  /** The person's standing instructions (context.ts). */
+  person?: string;
   /** Target document for spec-review, relative to the workdir. */
   target?: string;
   /** Extra context files for spec-review, relative to the workdir. */
@@ -60,7 +62,7 @@ export function planLens(name: LensName, o: LensOptions = {}): LensPlan {
     const skill: Skill = { name: 'ponytail-review', text: skillBody(fs.readFileSync(path.join(vendor, 'ponytail', 'skills', 'ponytail-review', 'SKILL.md'), 'utf8')) };
     const reportFile = 'code-review-report.md';
     const body = renderTemplate(tpl('lens-code-review.md'), { specFile: o.specFile ?? 'spec.md', reportFile });
-    return { role: 'lens-code-review', prompt: frame(body, { fixed, projectRules: null, skills: [skill] }), extraReadable: [], reportFile, stage: [] };
+    return { role: 'lens-code-review', prompt: frame(body, { fixed, person: o.person, projectRules: null, skills: [skill] }), extraReadable: [], reportFile, stage: [] };
   }
   const egmSource = fs.realpathSync(path.join(vendor, 'egm'));
   const egmRoot = path.join(o.workdir ?? '.', EGM_STAGED);
@@ -68,5 +70,5 @@ export function planLens(name: LensName, o: LensOptions = {}): LensPlan {
   const body = renderTemplate(tpl('lens-spec-review.md'), {
     egmRoot, targetFile: o.target ?? 'spec.md', goldfishContext: ctx, step: o.step ?? 'feature_spec', reportDir: 'egm-review',
   });
-  return { role: 'lens-spec-review', prompt: frame(body, { fixed, projectRules: null, skills: [] }), extraReadable: [], reportFile: null, stage: [{ from: egmSource, to: egmRoot }] };
+  return { role: 'lens-spec-review', prompt: frame(body, { fixed, person: o.person, projectRules: null, skills: [] }), extraReadable: [], reportFile: null, stage: [{ from: egmSource, to: egmRoot }] };
 }

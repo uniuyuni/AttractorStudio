@@ -10,7 +10,7 @@ import { checkAnswerKey, type AnswerKey } from './inspect.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { webCapable } from './models.ts';
+import { webCapable, type Effort } from './models.ts';
 import { isAlive, LOCK_NAME, lockState } from './runLock.ts';
 import { PRESET_ID, presetPath, rolesArgs } from './roles.ts';
 import { parseCriteria, type Criteria } from './criteria.ts';
@@ -96,7 +96,7 @@ export function chooseWorkdir(root: string, name: string, folder?: string, opts:
   const realRoot = fs.realpathSync(root);
   if (!folder) {
     const w = path.join(realRoot, name);
-    if (['rules', 'skills', 'guidance', 'studio-presets'].includes(name)) throw new Error(`この名前は studio が使っています。別の名前にしてください: ${name}`);
+    if (['rules', 'skills', 'guidance', 'studio-presets', 'rule-library'].includes(name)) throw new Error(`この名前は studio が使っています。別の名前にしてください: ${name}`);
     if (fs.existsSync(w)) throw new Error(`もうあります: ${w}`);
     return { workdir: w, existing: false };
   }
@@ -264,21 +264,28 @@ export interface RunBrief {
 /** The role at work now: which model it runs on, since when, and when its log last grew. */
 export interface ActiveRole { role: string; model: string | null; startedAt: number; lastAt: number }
 
-/** The model a role of this run is set to use (the one it really used is in its log and record). */
-export function configuredModel(s: LoopState | null, role: string): string | null {
+type RoleSetting = { model: string; effort?: Effort };
+/** The model and effort a role of this run is set to use (the model it really used is in its log and record). */
+export function configuredRole(s: LoopState | null, role: string): RoleSetting | null {
   const c = s?.config;
   if (!c) return null;
-  if (role === 'code' || role === 'fix') return (c.coder ?? c.build)?.model ?? null;
-  if (role === 'lens-code-review') return (c.review ?? c.audit)?.model ?? null;
-  if (role === 'audit' || role === 'verify' || role === 'learn' || role === 'lens-spec-review') return c.audit?.model ?? null;
-  if (role === 'council' || role === 'dissent' || role === 'chair') return (role === 'chair' ? s.councilNow?.chair : role === 'dissent' ? s.councilNow?.dissent : null) ?? null;
-  if (role === 'research') return c.build ? webCapable(c.build).model : null;
-  return c.build?.model ?? null;
+  if (role === 'code' || role === 'fix') return c.coder ?? c.build ?? null;
+  if (role === 'lens-code-review') return c.review ?? c.audit ?? null;
+  if (role === 'audit' || role === 'verify' || role === 'learn' || role === 'lens-spec-review') return c.audit ?? null;
+  if (role === 'council' || role === 'dissent' || role === 'chair') { const m = role === 'chair' ? s.councilNow?.chair : role === 'dissent' ? s.councilNow?.dissent : null; return m ? { model: m, ...(c.council?.effort ? { effort: c.council.effort } : {}) } : null; }
+  if (role === 'research') return c.build ? webCapable(c.build) : null;
+  return c.build ?? null;
 }
+export const configuredModel = (s: LoopState | null, role: string): string | null => configuredRole(s, role)?.model ?? null;
 
+const STEPS_SHOWN = ['build', 'plan', 'code', 'lens-code-review', 'fix', 'audit', 'inspect', 'verify'];
 /** The models of the roles a round is made of, to show what comes next before it starts. */
-export const roleModels = (s: LoopState | null): Record<string, string | null> =>
-  Object.fromEntries(['build', 'plan', 'code', 'lens-code-review', 'fix', 'audit', 'inspect', 'verify'].map((r) => [r, configuredModel(s, r)]));
+export const roleModels = (s: LoopState | null): Record<string, string | null> => Object.fromEntries(STEPS_SHOWN.map((r) => [r, configuredModel(s, r)]));
+/** The effort each of them was given; a role without one uses its model's default. */
+export const roleEfforts = (s: LoopState | null): Record<string, Effort> => Object.fromEntries([...STEPS_SHOWN, 'council', 'dissent', 'chair', 'learn', 'lens-spec-review'].flatMap((r) => {
+  const e = r === 'council' ? s?.config?.council?.effort : configuredRole(s, r)?.effort;
+  return e ? [[r, e]] : [];
+}));
 
 /** The model named at the start of a role's log: the studio's own header, or the first line of Claude Code. */
 function modelInLog(file: string): string | null {

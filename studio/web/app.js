@@ -221,13 +221,13 @@ function councilCard(c) {
 const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regression: '後退', stalled: '行き詰まり', limit: '上限' };
 const doneBlock = (r) => h('div', { class: 'pipe ' + (r.endReason === 'timeout' || r.endReason === 'no-result' ? 'failed' : 'done'), title: END[r.endReason] || r.endReason }, h('b', {}, roleName(r.role)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`));
 /** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. */
-function pipeline(s, active, running, models) {
+function pipeline(s, active, running, models, efforts) {
   if (!s) return null;
   const c = s.config || {};
   const activeRole = active && active.role;
   const COUNCIL = ['council', 'dissent', 'chair'];
-  const todo = (r) => h('div', { class: 'pipe todo' }, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
-  const current = () => h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, modelName(active.model)), h('span', { class: 'small muted' }, `動作中 ${mins(Date.now() - active.startedAt)}`));
+  const todo = (r) => h('div', { class: 'pipe todo' }, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r]), effortNote(efforts[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
+  const current = () => h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, modelName(active.model), active.model ? effortNote(efforts[activeRole]) : null), h('span', { class: 'small muted' }, `動作中 ${mins(Date.now() - active.startedAt)}`));
   const plan = isInspect(s) ? ['inspect', 'verify'] : c.singleBuilder || !c.coder ? ['build', ...(c.lenses && c.lenses.codeReview ? ['lens-code-review', 'fix'] : []), 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
   const rows = [];
   const rounds = new Map();
@@ -381,7 +381,7 @@ async function runView(show, name, id, tab = '') {
   for (const a of s?.attempts ?? []) for (const r of a.runs) runs.push([`${a.round}巡${a.attempt > 1 ? '（やり直し）' : ''}`, r]);
   const model = (role, r) => { if (r && r.model) return r.model; const c = s?.config; if (!c) return ''; if (role === 'council' || role === 'chair') return ''; return d.models[role] || ''; };
   const runTable = h('table', {}, h('tr', {}, h('th', {}, '巡'), h('th', {}, '役'), h('th', {}, 'モデル'), h('th', { class: 'num' }, '時間'), h('th', { class: 'num' }, '費用'), h('th', {}, '終了'), h('th', { class: 'num' }, 'フォルダ外（通った数）')),
-    runs.map(([k, r]) => h('tr', {}, h('td', {}, k), h('td', {}, roleName(r.role)), h('td', {}, modelChip(model(r.role, r))), h('td', { class: 'num' }, mins(r.durationMs)), h('td', { class: 'num' }, usd(r.costUsd)), h('td', { title: r.endReason }, END[r.endReason] || r.endReason),
+    runs.map(([k, r]) => h('tr', {}, h('td', {}, k), h('td', {}, roleName(r.role)), h('td', {}, modelChip(model(r.role, r)), h('span', { class: 'small muted' }, effortNote(d.efforts[r.role]))), h('td', { class: 'num' }, mins(r.durationMs)), h('td', { class: 'num' }, usd(r.costUsd)), h('td', { title: r.endReason }, END[r.endReason] || r.endReason),
       h('td', { class: 'num' + (r.escapes ? ' err' : '') }, `${r.outsideAttempts}（${r.escapes}）`))));
   const TRIG = { flat: '横ばい', persistent: '居座る指摘', regression: '後退', lead: '設計役の申し出' };
   const councils = (s?.councils ?? []).map((c) => h('li', {}, `${c.round}巡の前: ${c.triggers.map((t) => TRIG[t.kind] || t.kind).join('、')}（${usd(c.costUsd)}、委員 ${c.members.map(modelName).join(' / ')}${c.dissent ? `、反証役 ${modelName(c.dissent)}` : ''}、議長 ${modelName(c.chair)}）`,
@@ -400,7 +400,7 @@ async function runView(show, name, id, tab = '') {
   const top = [head, tabs(base, [['', '状況'], ['log', '記録']], tab)];
   if (tab !== 'log') {
     const activeModel = live && live.running ? b.active?.model : runs.length ? model(runs[runs.length - 1][1].role, runs[runs.length - 1][1]) : null;
-    show(top, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models), ins ? inspectionCard(ins) : null,
+    show(top, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins) : null,
       isInspect(s) && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, activeModel) : null);
     return running || d.stoppable ? 4000 : 15000;
   }
@@ -556,6 +556,7 @@ async function render(auto = false) {
     else if (parts[0] === 'import') again = await importView(shown);
     else if (parts[0] === 'vms') again = await vmsView(shown);
     else if (parts[0] === 'ai') again = await aiView(shown);
+    else if (parts[0] === 'instructions') again = await instructionsView(shown);
     else if (parts[0] === 'rules') again = await rulesView(shown);
     else if (parts[0] === 'skills') again = await skillsView(shown);
     else if (parts[0] === 'p' && parts[1]) again = await projectView(shown, parts[1], parts[2]);

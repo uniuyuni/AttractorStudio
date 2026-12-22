@@ -7,12 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { agyAdapter, agySettings, agySlug } from '../src/adapters/agy.ts';
 import { codexAdapter, codexSettings } from '../src/adapters/codex.ts';
-import { parseClaudeLog } from '../src/adapters/claude.ts';
+import { claudeAdapter, parseClaudeLog } from '../src/adapters/claude.ts';
 import { adapterFor } from '../src/adapters/index.ts';
 import { bodyProblem, startGateway, usageOf } from '../src/gateway.ts';
 import { launchOnce } from '../src/launch.ts';
 import { commonLog, unwrapShell } from '../src/logFormat.ts';
-import { cliFor, costUsd, modelCatalog, priceOf, vendorOf, webCapable } from '../src/models.ts';
+import { cliFor, costUsd, effortFor, modelCatalog, priceOf, vendorOf, webCapable } from '../src/models.ts';
 import { clisOf, loadRoles, parseRoles, rolesArgs, rolesFor, saveRoles } from '../src/roles.ts';
 import type { ConfinementSpec } from '../src/types.ts';
 
@@ -162,9 +162,26 @@ test('Antigravity settings: its sandbox on, nothing outside, and no command is e
 });
 
 test('Antigravity is told the model with its effort, the only form it knows', () => {
-  assert.deepEqual(['gemini-helium', 'gemini-4-neon-xhigh'].map(agySlug), ['gemini-helium-high', 'gemini-4-neon-xhigh']);
+  assert.deepEqual(['gemini-helium', 'gemini-4-neon-xhigh'].map((m) => agySlug(m)), ['gemini-helium-high', 'gemini-4-neon-xhigh']);
   const a = agyAdapter.buildCommand({ bin: 'agy', prompt: 'P', model: 'gemini-helium', workdir: '/w', spec: spec({ auth: 'subscription' }) } as any).args;
   assert.equal(a[a.indexOf('--model') + 1], 'gemini-helium-high');
+});
+
+test('effort reaches each CLI in its own form, and is left out when none is set', () => {
+  const req = (model: string, effort?: string) => ({ bin: 'x', prompt: 'P', model, ...(effort ? { effort } : {}), workdir: '/w', spec: spec({ auth: 'subscription' }) }) as any;
+  const claude = claudeAdapter.buildCommand(req('claude-opus-5-6', 'high')).args;
+  assert.equal(claude[claude.indexOf('--effort') + 1], 'high');
+  assert.ok(!claudeAdapter.buildCommand(req('claude-opus-5-6')).args.includes('--effort'));
+  assert.ok(codexAdapter.buildCommand(req('gpt-6.3-astra', 'xhigh')).args.includes('model_reasoning_effort="xhigh"'));
+  assert.ok(!codexAdapter.buildCommand(req('gpt-6.3-astra')).args.join().includes('model_reasoning_effort'));
+  assert.ok(agyAdapter.buildCommand(req('gemini-helium', 'low')).args.includes('gemini-helium-low'));
+});
+
+test('a level the model does not have becomes the highest one below it', () => {
+  assert.equal(effortFor('gemini-4-argon', 'max'), 'high');
+  assert.equal(effortFor('gemini-helium', 'max'), 'xhigh');
+  assert.equal(effortFor('claude-opus-5-6', 'max'), 'max');
+  assert.equal(effortFor('claude-opus-5-6', undefined), undefined);
 });
 
 test('Antigravity with an API key: an empty home, model calls through the gateway, and never the real key', async () => {

@@ -148,11 +148,11 @@ test('a combination is saved under a name, used by the projects that name it, an
   const rolesOf = (args: string[]) => JSON.parse(fs.readFileSync(args[args.indexOf('--roles') + 1]!, 'utf8'));
   try {
     const d = (await call('GET', '/api/ai')).data;
-    const mix = { billing: { ...d.billing, openai: 'apiKey' }, models: { ...d.models, audit: 'gpt-6.3-astra' }, council: d.council };
+    const mix = { billing: { ...d.billing, openai: 'apiKey' }, models: { ...d.models, audit: 'gpt-6.3-astra' }, efforts: { audit: 'high', build: '' }, council: { ...d.council, effort: 'xhigh' } };
     const { id } = (await call('POST', '/api/preset-save', { label: ' 監査だけ GPT ', ...mix })).data;
     const seen = (await call('GET', '/api/ai')).data;
     assert.deepEqual([seen.chosen, seen.presets.map((p: any) => [p.label, p.models.audit, p.billing.openai])], [false, [['監査だけ GPT', 'gpt-6.3-astra', 'apiKey']]], 'saving does not change what is in use');
-    for (const bad of [{ label: '監査だけ GPT', ...mix }, { label: '', ...mix }, { label: 'x', ...mix, models: { ...d.models, audit: 'gpt-99' } }, { id: '../x', label: 'y', ...mix }]) assert.equal((await call('POST', '/api/preset-save', bad)).code, 400);
+    for (const bad of [{ label: '監査だけ GPT', ...mix }, { label: '', ...mix }, { label: 'x', ...mix, models: { ...d.models, audit: 'gpt-99' } }, { label: 'x', ...mix, efforts: { audit: 'huge' } }, { id: '../x', label: 'y', ...mix }]) assert.equal((await call('POST', '/api/preset-save', bad)).code, 400);
 
     const crit = { schema: 1, title: 't', items: [{ id: 'F1', text: 'x', required: true, how: 'h' }] };
     assert.equal((await call('POST', '/api/projects', { name: 'other', spec: 's', criteria: crit, options: {} })).code, 200);
@@ -164,7 +164,9 @@ test('a combination is saved under a name, used by the projects that name it, an
     await call('POST', '/api/preflight', { project: 'demo' });
     assert.equal(rolesOf(calls.at(-1)!).audit.model, 'gpt-6.3-astra', 'the check tries the CLIs of the project\'s own combination');
     await call('POST', '/api/start', { project: 'demo' });
-    assert.equal(rolesOf(calls.at(-1)!).audit.model, 'gpt-6.3-astra');
+    const given = rolesOf(calls.at(-1)!);
+    assert.deepEqual([given.audit.model, given.audit.effort, given.build.effort, given.council.effort], ['gpt-6.3-astra', 'high', undefined, 'xhigh']);
+    assert.deepEqual([seen.presets[0].efforts.audit, seen.presets[0].council.effort], ['high', 'xhigh']);
     await call('POST', '/api/start', { project: 'other' });
     assert.ok(!calls.at(-1)!.includes('--roles'));
 
@@ -180,6 +182,25 @@ test('a combination is saved under a name, used by the projects that name it, an
     const gone = await call('POST', '/api/dispatch', { project: 'demo' });
     assert.equal(gone.code, 409); assert.match(gone.data.error, /組み合わせが見つかりません/);
     assert.equal((await call('POST', '/api/project-options', { project: 'demo', options: { preset: '' } })).code, 200);
+  } finally { server.close(); }
+});
+
+test('the rules page: samples can be changed and brought back, instructions saved, the studio\'s own texts only read', async () => {
+  const root = tmp('rules-api-');
+  const { url, server } = await serve({ root, port: 0, token: 'T', cliStatus: async () => [] });
+  const call = async (method: string, p: string, body?: unknown) => { const r = await fetch(url + p.slice(1), { method, headers: { 'x-studio-token': 'T' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { code: r.status, data: await r.json() as any }; };
+  const origins = async () => Object.fromEntries((await call('GET', '/api/rules')).data.library.map((r: any) => [r.name, r.origin]));
+  try {
+    assert.equal((await call('POST', '/api/rule-save', { library: true, name: 'swift', text: 'mine', replace: false })).code, 400, 'a new sample does not hide one that is there');
+    assert.equal((await call('POST', '/api/rule-save', { library: true, name: 'swift', text: 'mine', replace: true })).code, 200);
+    assert.equal((await origins()).swift, 'changed');
+    assert.deepEqual((await call('GET', '/api/rules')).data.shared, [], 'a sample is not a rule in use');
+    await call('POST', '/api/rule-remove', { library: true, name: 'swift' });
+    assert.equal((await origins()).swift, 'studio');
+    await call('POST', '/api/instructions', { text: '短く書く' });
+    assert.equal((await call('GET', '/api/rules')).data.instructions, '短く書く');
+    const sys = (await call('GET', '/api/system-prompts')).data;
+    assert.ok(sys.fixed && sys.fixedJa && sys.environment && sys.roles.some((r: any) => r.prompts.some((p: any) => p.text)));
   } finally { server.close(); }
 });
 

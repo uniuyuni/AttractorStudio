@@ -18,8 +18,8 @@ import { realDeps } from './loopDeps.ts';
 import { createLoop, learn, loadState, reopen, runLoop, saveState } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
 import { DEFAULT_LEDGER, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
-import { clisOf, loadRoles } from './roles.ts';
-import { frame, loadFixedRules, loadSkill } from './context.ts';
+import { clisOf, loadRoles, type RoleDefault } from './roles.ts';
+import { frame, loadFixedRules, loadInstructions, loadSkill } from './context.ts';
 import { composeRules, parseChoices, pickRules, readRules, workFiles } from './rules.ts';
 import { LENSES, planLens, stageLens, type LensName } from './lens.ts';
 import { checkAnswerKey } from './inspect.ts';
@@ -209,9 +209,9 @@ async function main(): Promise<number> {
   const common = { adapter: v.model ? pick(v.model) : getAdapter(v.cli ?? 'claude'), auth, exec: runProcess, runsRoot: v['runs-root'], runId: v.id, extraReadable: readOnlyDirs(v['allow-read']), requireCmds: cmdNames(v['require-cmd']), toolkits: toolkitNames(v.toolkit) };
 
   /** The CLI and billing of one helper role: its own setting, or the vendor's when another model was named. */
-  const cliOf = (model: string, d: { model: string; auth: AuthMode }, roles = loadRoles(v.roles)) => {
+  const cliOf = (model: string, d: RoleDefault, roles = loadRoles(v.roles)) => {
     const a = authOf(v.auth ?? (model === d.model ? d.auth : roles.billing[vendorOf(model)]));
-    return { adapter: pick(model), auth: a };
+    return { adapter: pick(model), auth: a, ...(d.effort ? { effort: d.effort } : {}) };
   };
 
   if (cmd === 'serve') {
@@ -301,9 +301,9 @@ async function main(): Promise<number> {
     const dir = openRunDir(runsRoot, v.id ?? newRunId());
     const letGo = holdRun(dir.root); // from here on nobody else can start or resume this run
     const roles = loadRoles(v.roles);
-    const role = (m: string | undefined, a: string | undefined, d: { model: string; auth: AuthMode }) => {
+    const role = (m: string | undefined, a: string | undefined, d: RoleDefault) => {
       const model = m ?? v.model ?? d.model;
-      return { model, auth: authOf(a ?? v.auth ?? (model === d.model ? d.auth : roles.billing[vendorOf(model)])) };
+      return { model, auth: authOf(a ?? v.auth ?? (model === d.model ? d.auth : roles.billing[vendorOf(model)])), ...(d.effort ? { effort: d.effort } : {}) };
     };
     /** Who does what and with which tools: from the flags and config/roles.json. */
     const staff = (single: boolean, singleModel?: string) => ({
@@ -349,8 +349,9 @@ async function main(): Promise<number> {
       const from = (d: string | undefined) => (d ? readRules(path.resolve(d)) : []);
       const rules = composeRules(pickRules(from(v['rules-shared']), from(v['rules-own']), parseChoices(v['rule-choice'] ?? []), workFiles(workdir)), free);
       if (rules.used.length) console.log(`rules: ${rules.used.join(', ')}`);
+      const person = loadInstructions(path.dirname(runsRoot));
       const context = {
-        fixed: loadFixedRules(), projectRules: rules.text, rules: rules.used,
+        fixed: loadFixedRules(), ...(person ? { person } : {}), projectRules: rules.text, rules: rules.used,
         skills: { build: [...roles.skills.build.map((n) => loadSkill(n)), ...forBuild.skills], audit: [...roles.skills.audit.map((n) => loadSkill(n)), ...forAudit.skills] },
       };
       createLoop({

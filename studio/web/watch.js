@@ -11,6 +11,9 @@ function modelName(id) {
   if (c) return `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}${c[3] ? '.' + c[3] : ''}`;
   return id.split('-').map((w, i) => (w === 'gpt' ? 'GPT' : w[0] ? w[0].toUpperCase() + w.slice(1) : w) + (i === 0 && w === 'gpt' ? '-' : ' ')).join('').trim();
 }
+const EFFORT_JA = { low: '低', medium: '中', high: '高', xhigh: 'かなり高', max: '最大' };
+/** The effort a role was given, after its model's name. Nothing when the model's own default is used. */
+const effortNote = (e) => (e ? `・考える深さ ${EFFORT_JA[e]}` : '');
 const modelChip = (id) => (id ? h('span', { class: 'model', title: id }, modelName(id)) : null);
 
 /** What a confirm button says about money: a subscription is not charged, so it must not say that it is. */

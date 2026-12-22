@@ -12,7 +12,7 @@ import { readLedger } from './ledger.ts';
 import { inputsDir, readProject } from './projects.ts';
 import type { Roles } from './roles.ts';
 import type { RunOutcome } from './run.ts';
-import { frame, loadFixedRules } from './context.ts';
+import { frame, loadFixedRules, loadInstructions } from './context.ts';
 
 /** What the GUI reads: the proposal, or why there is none. */
 export interface TeamProposal {
@@ -64,7 +64,7 @@ export async function dispatchTeam(o: DispatchOptions): Promise<{ ok: boolean; f
   const records = path.join(o.runsRoot, 'dispatch');
   fs.mkdirSync(records, { recursive: true });
   const promptFile = path.join(records, `${stamp}.prompt.txt`);
-  fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), projectRules: null, skills: [] }));
+  fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), person: loadInstructions(path.dirname(o.runsRoot)), projectRules: null, skills: [] }));
 
   const out: TeamProposal = { schema: 1, proposedAt: now(), team: null, problems: [], warnings: [], estimate: null, request, costUsd: 0, recordPath: null };
   const res = await o.launch({ workdir: scratch, runsRoot: records, runId: `dispatch-${stamp}`, role: 'dispatch', promptFile, model: o.model ?? o.roles.dispatch?.model ?? o.roles.build.model, budgetUsd: Math.min(DISPATCH_BUDGET_USD, cap) });

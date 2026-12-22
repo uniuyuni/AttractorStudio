@@ -71,7 +71,7 @@ function buildCodexCommand(req: LaunchRequest): CommandSpec {
     bin: req.bin,
     args: [
       'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--strict-config', '--no-subagents',
-      '-C', req.workdir, '-m', req.model, ...codexSettings(req.spec, req.model, req.budgetUsd).flatMap((s) => ['-c', s]), req.prompt,
+      '-C', req.workdir, '-m', req.model, ...[...codexSettings(req.spec, req.model, req.budgetUsd), ...(req.effort ? [`model_reasoning_effort=${q(req.effort)}`] : [])].flatMap((s) => ['-c', s]), req.prompt,
     ],
     env: {}, cwd: req.workdir,
   };

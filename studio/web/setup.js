@@ -24,6 +24,14 @@ function modelSelect(catalog, value, onpick, off = () => '') {
   return s;
 }
 
+/** How long the role thinks. Only the levels its model has; the first entry leaves it to the model's own default. */
+function effortSelect(levels, standard, value, label, onpick) {
+  const s = h('select', { 'aria-label': `${label}の考える深さ` }, h('option', { value: '' }, standard ? `標準（${EFFORT_JA[standard]}）` : '標準'), levels.map((e) => h('option', { value: e }, `${EFFORT_JA[e]}（${e}）`)));
+  s.value = value || '';
+  s.addEventListener('change', () => onpick(s.value));
+  return s;
+}
+
 function checkMark(c) {
   if (!c) return h('span', { class: 'muted' }, '-');
   if (c.running) return h('span', { class: 's-running' }, '確認中…');
@@ -33,7 +41,7 @@ function checkMark(c) {
 }
 
 function assignCard(d) {
-  const copy = (c) => ({ billing: { ...c.billing }, models: { ...c.models }, council: c.council ? { ...c.council, members: [...c.council.members] } : null });
+  const copy = (c) => ({ billing: { ...c.billing }, models: { ...c.models }, efforts: { ...c.efforts }, council: c.council ? { ...c.council, members: [...c.council.members] } : null });
   const saved = (id) => d.presets.find((p) => p.id === id);
   // `preset`: the saved combination the table was loaded from. `edited`: the table no longer equals it. `dirty`: it differs from what is in use.
   if (!aiDraft) aiDraft = { ...copy(d), preset: saved(d.preset) ? d.preset : null, edited: false, dirty: false, name: '' };
@@ -42,6 +50,8 @@ function assignCard(d) {
   const touch = (f) => { f(); a.edited = true; a.dirty = true; render(); };
   const off = (m) => (a.billing[m.vendor] === 'subscription' && d.offered[m.vendor] && !d.offered[m.vendor].includes(m.id) ? ' ※このサブスクでは使えません' : '');
   const pick = (value, onpick) => modelSelect(d.catalog, value, onpick, off);
+  const info = (id) => d.catalog.models.find((m) => m.id === id);
+  const effort = (k, ja) => { const m = info(a.models[k]); return m ? effortSelect(m.efforts, m.defaultEffort, a.efforts[k], ja, (e) => touch(() => { a.efforts[k] = e; })) : null; };
   const used = [...ROLE_ROWS.map(([k]) => a.models[k]), ...(a.council ? [...a.council.members, a.council.dissent, a.council.chair] : [])].filter(Boolean);
   const vendorOf = (id) => (d.catalog.models.find((m) => m.id === id) || {}).vendor || 'anthropic';
   const vendors = Object.keys(VENDOR_JA).filter((v) => used.some((m) => vendorOf(m) === v));
@@ -57,7 +67,7 @@ function assignCard(d) {
   });
   const msg = h('span', { class: 'small' });
   const missing = [...new Set(used)].map((id) => d.catalog.models.find((m) => m.id === id)).filter((m) => m && off(m)).map((m) => m.label);
-  const choice = () => ({ billing: a.billing, models: a.models, ...(a.council ? { council: a.council } : {}) });
+  const choice = () => ({ billing: a.billing, models: a.models, efforts: a.efforts, ...(a.council ? { council: a.council } : {}) });
   const act = (f) => async () => { try { await f(); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
   const save = h('button', { class: 'primary', disabled: !a.dirty, onclick: act(async () => { await api('POST', '/api/ai-roles', { ...(from && !a.edited ? { preset: a.preset } : {}), ...choice() }); aiDraft = null; }) }, 'この割り当てを標準にする');
   const undo = a.dirty ? h('button', { class: 'quiet', onclick: () => { aiDraft = null; render(); } }, '変更をやめる') : null;
@@ -76,15 +86,16 @@ function assignCard(d) {
       from ? twoPress('消す', `「${from.label}」を消す`, async () => { await api('POST', '/api/preset-remove', { id: from.id }); aiDraft = null; render(); }, 'danger') : null),
     from ? h('p', { class: 'small muted' }, a.edited ? `「${from.label}」から変えています。` : `「${from.label}」を下の表に出しています。`, users) : null,
     h('div', { class: 'row field-row' }, name, keep),
-    h('p', { class: 'small muted' }, '下の表のモデルと支払い方を、まとめて名前で保存します。プロジェクトの設定で名前を選ぶと、そのプロジェクトだけに使えます。上書き保存すると、使っているプロジェクトと標準にも、次の実行から効きます。'));
+    h('p', { class: 'small muted' }, '下の表のモデル、考える深さ、支払い方を、まとめて名前で保存します。プロジェクトの設定で名前を選ぶと、そのプロジェクトだけに使えます。上書き保存すると、使っているプロジェクトと標準にも、次の実行から効きます。'));
   return h('div', { class: 'card' }, h('h2', {}, 'どの役にどのモデルを使うか'),
     h('p', { class: 'small muted' }, `いまの標準: ${saved(d.preset) ? saved(d.preset).label : '名前を付けていない組み合わせ'}。組み合わせを指定していないプロジェクトは、すべてこれを使います。変えると、次に始める実行から効きます。`),
     presetBox, h('h3', {}, '割り当て'),
-    h('table', {}, h('tr', {}, h('th', {}, '役'), h('th', {}, 'モデル（100万トークンあたりの入力 / 出力）'), h('th', {}, '向いていること')),
-      ROLE_ROWS.map(([k, ja]) => h('tr', {}, h('td', {}, ja), h('td', {}, pick(a.models[k] || '', (m) => touch(() => { a.models[k] = m; }))), h('td', { class: 'small muted' }, use(a.models[k])))),
-      a.council ? [...a.council.members.map((m, i) => h('tr', {}, h('td', {}, `評議会 ${i + 1}`), h('td', {}, pick(m, (x) => touch(() => { a.council.members[i] = x; }))), h('td', { class: 'small muted' }, use(m)))),
-        h('tr', {}, h('td', {}, '評議会の反証役'), h('td', {}, pick(a.council.dissent || a.council.chair, (x) => touch(() => { a.council.dissent = x; }))), h('td', { class: 'small muted' }, 'まとまりかけた案の弱点を突く')),
-        h('tr', {}, h('td', {}, '評議会の議長'), h('td', {}, pick(a.council.chair, (x) => touch(() => { a.council.chair = x; }))), h('td', { class: 'small muted' }, use(a.council.chair)))] : null),
+    h('table', {}, h('tr', {}, h('th', {}, '役'), h('th', {}, 'モデル（100万トークンあたりの入力 / 出力）'), h('th', {}, '考える深さ（エフォート）'), h('th', {}, '向いていること')),
+      ROLE_ROWS.map(([k, ja]) => h('tr', {}, h('td', {}, ja), h('td', {}, pick(a.models[k] || '', (m) => touch(() => { a.models[k] = m; if (!info(m).efforts.includes(a.efforts[k])) a.efforts[k] = ''; }))), h('td', {}, effort(k, ja)), h('td', { class: 'small muted' }, use(a.models[k])))),
+      a.council ? [...a.council.members.map((m, i) => h('tr', {}, h('td', {}, `評議会 ${i + 1}`), h('td', {}, pick(m, (x) => touch(() => { a.council.members[i] = x; }))), i ? h('td') : h('td', {}, effortSelect(['low', 'medium', 'high', 'xhigh', 'max'], null, a.council.effort, '評議会', (e) => touch(() => { a.council.effort = e; })), h('div', { class: 'small muted' }, '評議会の全員に効きます')), h('td', { class: 'small muted' }, use(m)))),
+        h('tr', {}, h('td', {}, '評議会の反証役'), h('td', {}, pick(a.council.dissent || a.council.chair, (x) => touch(() => { a.council.dissent = x; }))), h('td'), h('td', { class: 'small muted' }, 'まとまりかけた案の弱点を突く')),
+        h('tr', {}, h('td', {}, '評議会の議長'), h('td', {}, pick(a.council.chair, (x) => touch(() => { a.council.chair = x; }))), h('td'), h('td', { class: 'small muted' }, use(a.council.chair)))] : null),
+    h('p', { class: 'small muted' }, '深くするほど、よく考えて確かめますが、時間と費用（サブスクでは枠）が増えます。モデルにない深さは、その下でいちばん深いものになります。'),
     h('h3', {}, '支払い方'), h('table', {}, h('tr', {}, h('th', {}, '会社'), h('th', {}, '支払い方'), h('th', {}, '動かす道具'), h('th', {}, '動作確認')), billing),
     h('p', { class: 'small muted' }, 'サブスクでは、費用の欄は「API なら、いくらか」の目安です。Gemini をサブスクで使うと、途中の費用が分からないため、上限額では止まりません（時間と巡数の上限では止まります）。API 利用分なら上限額で止まります。'),
     missing.length ? h('p', { class: 'warn small' }, `このアカウントの Antigravity の一覧に無いモデルです。サブスクでは動きません: ${missing.join('、')}。別のモデルにするか、支払い方を API 利用分にしてください。`) : null,

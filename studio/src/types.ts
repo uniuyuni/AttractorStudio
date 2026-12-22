@@ -1,4 +1,5 @@
 /** Types shared by every module. No logic here. */
+import type { Effort } from './models.ts';
 
 export type AuthMode = 'subscription' | 'apiKey';
 
@@ -87,6 +88,8 @@ export interface LaunchRequest {
   workdir: string;
   prompt: string;
   model: string;
+  /** A level this model has (models.ts effortFor); absent = the CLI's own default. */
+  effort?: Effort;
   budgetUsd?: number;
   /** Absolute path of the settings file written for this run. */
   settingsPath: string;
