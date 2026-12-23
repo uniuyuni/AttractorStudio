@@ -48,6 +48,8 @@ export interface LoopConfig {
   guard?: 'tests-only' | 'tests-unchanged';
   /** The project's test command: with a baseline and a VM, the studio runs it once on the starting version. */
   testCmd?: string;
+  /** Whole-project review: which reviewers look at it (review.ts); absent = all. */
+  reviewers?: string[];
   /** The playbook this run follows (catalog/playbooks); absent = build. */
   playbook?: string;
   /** Where the run moves on its own when its work grows (e.g. a quick fix that turns out large); cleared once used. */
@@ -58,7 +60,8 @@ export interface LoopConfig {
 export interface PlaybookSwitch { round: number; attempt: number; from: string; to: string; reason: string; at: string }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'dissent' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify';
+export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'dissent' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify'
+  | 'review-code' | 'review-errors' | 'review-tests' | 'review-types' | 'review-comments';
 
 export interface RunSummary {
   role: RoleName;

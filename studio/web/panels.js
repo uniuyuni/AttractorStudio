@@ -4,7 +4,7 @@
 'use strict';
 
 const enc = encodeURIComponent;
-const PB_JA = { build: '新規構築', 'quick-fix': '小さな修正', inspect: '点検', diagnose: '診断', refactor: 'リファクタリング', 'add-tests': 'テスト追加', restructure: '構成整理', define: '案件定義' };
+const PB_JA = { build: '新規構築', 'quick-fix': '小さな修正', inspect: '点検', review: '全体レビュー', diagnose: '診断', refactor: 'リファクタリング', 'add-tests': 'テスト追加', restructure: '構成整理', define: '案件定義' };
 const pbName = (id) => PB_JA[id] || id;
 /** What the person typed into proposal cards, kept across the automatic refresh. */
 const nextDrafts = {};
@@ -61,26 +61,33 @@ async function afterRunCard(name, id, d, actions) {
 
 /** The person's own next run: pick a playbook, write the request, set the cap. */
 async function ownNextCard(name, defaultCap, pay) {
-  const { playbooks } = await api('GET', `/api/playbooks?project=${enc(name)}`);
+  const { playbooks, reviewers } = await api('GET', `/api/playbooks?project=${enc(name)}`);
   const k = `${name}|own`;
   const d = nextDrafts[k] || (nextDrafts[k] = { playbook: playbooks[0] ? playbooks[0].id : '', title: '', request: '', cap: String(defaultCap) });
   const sel = h('select', {}, playbooks.map((b) => h('option', { value: b.id, ...(b.id === d.playbook ? { selected: true } : {}) }, b.name)));
   const sum = h('p', { class: 'small muted' });
-  const upd = () => { d.playbook = sel.value; const b = playbooks.find((x) => x.id === sel.value); sum.textContent = b ? b.summary : ''; };
+  // A whole-project review: the person picks who reads. Everyone is ticked at first.
+  const picked = d.reviewers || (d.reviewers = (reviewers || []).map((r) => r.id));
+  const team = h('div', {}, h('label', {}, 'レビューする役'),
+    (reviewers || []).map((r) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: picked.includes(r.id), onchange: (e) => { d.reviewers = e.target.checked ? [...d.reviewers, r.id] : d.reviewers.filter((x) => x !== r.id); } }), `${r.name}（${r.about}）`)),
+    h('p', { class: 'small muted' }, '1役ずつ順に読みます。2万行ほどのプロジェクトを5役で読むと、費用は $6〜10 ほどの見込みです（推測）。上限は $15 が目安です。依頼が空なら全体を見ます。'));
+  const upd = () => { d.playbook = sel.value; const b = playbooks.find((x) => x.id === sel.value); sum.textContent = b ? b.summary : ''; team.hidden = sel.value !== 'review'; };
   sel.addEventListener('change', upd); upd();
+  // Six roles need more than the usual cap; one the person typed stays.
+  sel.addEventListener('change', () => { if (!d.capTyped) cap.value = d.cap = String(sel.value === 'review' ? Math.max(15, defaultCap) : defaultCap); });
   const title = h('input', { type: 'text', placeholder: '短い題（例: 設定画面の保存ボタンを直す）', value: d.title });
   title.addEventListener('input', () => { d.title = title.value; });
   const req = h('textarea', { class: 'short', placeholder: '何を、どこで、何は変えずに、どうなれば終わりか' }); req.value = d.request;
   req.addEventListener('input', () => { d.request = req.value; });
   const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '30', step: '0.5', value: d.cap });
-  cap.addEventListener('input', () => { d.cap = cap.value; });
+  cap.addEventListener('input', () => { d.cap = cap.value; d.capTyped = true; });
   const start = twoPress('始める', () => payAsk(sel.value === 'define' ? pay.draft : pay.run, cap.value, '実行する'), async (msg) => {
-    const r = await api('POST', '/api/next', { project: name, proposal: { playbook: sel.value, title: title.value || pbName(sel.value), request: req.value, maxCostUsd: Number(cap.value) } });
+    const r = await api('POST', '/api/next', { project: name, proposal: { playbook: sel.value, title: title.value || pbName(sel.value), request: req.value, maxCostUsd: Number(cap.value), ...(sel.value === 'review' ? { reviewers: d.reviewers } : {}) } });
     delete nextDrafts[k];
     if (r.define) { msg.textContent = '聞き取り役が草案を書いています'; render(); } else location.hash = `#/r/${enc(name)}/${enc(r.id)}`;
   });
   return h('div', { class: 'card' }, h('h2', {}, '自分で決めて始める'),
-    h('label', {}, '進め方の型'), sel, sum, h('label', {}, '題'), title, h('label', {}, '依頼'), req, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, start));
+    h('label', {}, '進め方の型'), sel, sum, team, h('label', {}, '題'), title, h('label', {}, '依頼'), req, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, start));
 }
 
 /** The stop button beside a helper role that is at work. */

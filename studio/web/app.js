@@ -78,9 +78,10 @@ function badge(status) {
   const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
   return h('span', { class: 'badge ' + cls }, k === 'aborted' ? `打ち切り（${REASON[r] || r}）` : STATUS[k] || k);
 }
-const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', dissent: '反証役', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び' };
+const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', dissent: '反証役', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び',
+  'review-code': 'レビュー: コード全般', 'review-errors': 'レビュー: エラー処理', 'review-tests': 'レビュー: テスト', 'review-types': 'レビュー: 型の設計', 'review-comments': 'レビュー: コメント' };
 const roleName = (r) => ROLE[r] || r;
-const isInspect = (s) => ['inspect', 'diagnose'].includes(s && s.config && s.config.playbook);
+const isInspect = (s) => ['inspect', 'review', 'diagnose'].includes(s && s.config && s.config.playbook);
 /** How a role's process ended, for the table of roles. */
 const END = { completed: '終了', end_turn: '終了', success: '終了', timeout: '時間切れ', 'no-result': '途中で切れた', budget_exceeded: '費用の上限', error_max_budget_usd: '費用の上限', error_max_turns: '手数の上限', max_turns: '手数の上限' };
 
@@ -228,7 +229,7 @@ function pipeline(s, active, running, models, efforts) {
   const COUNCIL = ['council', 'dissent', 'chair'];
   const todo = (r) => h('div', { class: 'pipe todo' }, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r]), effortNote(efforts[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
   const current = () => h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, modelName(active.model), active.model ? effortNote(efforts[activeRole]) : null), h('span', { class: 'small muted' }, `動作中 ${mins(Date.now() - active.startedAt)}`));
-  const plan = isInspect(s) ? ['inspect', 'verify'] : c.singleBuilder || !c.coder ? ['build', ...(c.lenses && c.lenses.codeReview ? ['lens-code-review', 'fix'] : []), 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
+  const plan = isInspect(s) ? [...(c.reviewers ? c.reviewers.map((r) => 'review-' + r) : ['inspect']), 'verify'] : c.singleBuilder || !c.coder ? ['build', ...(c.lenses && c.lenses.codeReview ? ['lens-code-review', 'fix'] : []), 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
   const rows = [];
   const rounds = new Map();
   const after = (s.lensRuns || []).filter((r) => r.role === 'learn'); // the learning step runs last, though it is not part of a round
@@ -302,24 +303,25 @@ function fixCard(name, id, s, d, pay) {
 
 /** The inspect playbook's result: each finding with the verifier's verdict, and the score against the answer key if one was given. */
 const SEV_JA = { critical: '重大', major: '中', minor: '軽微', unknown: '不明' };
-function inspectionCard(ins) {
+function inspectionCard(ins, title = '点検の結果') {
   const V = { confirmed: ['再現した', 'ok'], 'not-reproduced': ['再現しなかった', 'muted'], 'not-a-problem': ['問題ではない', 'muted'] };
   const sc = ins.score;
   const rows = ins.findings.map((f) => {
     const v = ins.verdicts.find((x) => x.id === f.id);
     const [label, cls] = v ? V[v.verdict] : ['未確認', 'warn'];
     const sv = v && v.severity && v.severity !== 'unknown' ? v.severity : f.severity;
-    return h('tr', {}, h('td', {}, h('b', {}, f.id), ' ', f.title, f.plain ? h('div', { class: 'small muted' }, f.plain) : null), h('td', {}, SEV_JA[sv] || sv), h('td', { class: 'small' }, f.where),
+    return h('tr', {}, h('td', {}, h('b', {}, f.id), ' ', f.title, f.plain ? h('div', { class: 'small muted' }, f.plain) : null, f.by ? h('div', { class: 'small muted' }, `見つけた役: ${f.by.map(roleName).join('、')}`) : null), h('td', {}, SEV_JA[sv] || sv), h('td', { class: 'small' }, f.where),
       h('td', { class: 'verdict v-' + (v ? v.verdict : 'none') }, label), h('td', { class: 'small muted' }, v ? v.note : ''));
   });
-  return h('div', { class: 'card' }, h('h2', {}, '点検の結果'),
+  return h('div', { class: 'card' }, h('h2', {}, title),
     sc ? h('div', { class: 'row' },
       h('div', { class: 'stat' }, h('b', {}, `${sc.found.length}/${sc.expected}`), h('span', { class: 'small muted' }, '既知の問題を発見')),
       h('div', { class: 'stat' }, h('b', {}, String(sc.confirmed)), h('span', { class: 'small muted' }, '再現した指摘')),
       h('div', { class: 'stat' + (sc.falseAlarms ? ' bad' : '') }, h('b', {}, String(sc.falseAlarms)), h('span', { class: 'small muted' }, '誤った指摘')),
       sc.missed.length ? h('span', { class: 'small muted' }, `見逃し: ${sc.missed.join(', ')}`) : null) : null,
-    ins.findings.length ? h('table', {}, h('tr', {}, h('th', {}, '指摘'), h('th', {}, '重さ'), h('th', {}, '場所'), h('th', {}, '確認役'), h('th', {}, 'メモ')), rows) : h('p', {}, '点検役は問題を見つけませんでした。'),
-    ins.problems.length ? h('p', { class: 'small warn' }, ins.problems.join(' / ')) : null);
+    ins.findings.length ? h('table', {}, h('tr', {}, h('th', {}, '指摘'), h('th', {}, '重さ'), h('th', {}, '場所'), h('th', {}, '確認役'), h('th', {}, 'メモ')), rows) : h('p', {}, '問題は見つかりませんでした。'),
+    ins.merged && ins.merged.length ? h('p', { class: 'small muted' }, `同じ問題だったので1件にまとめた指摘: ${ins.merged.map((m) => `${m.id} → ${m.into}`).join('、')}`) : null,
+    ins.problems.length ? h('ul', { class: 'small warn' }, ins.problems.map((p) => h('li', {}, p))) : null);
 }
 
 /** Runs the person has told to stop: the role at work ends first, so the button says so until it has. */
@@ -400,7 +402,7 @@ async function runView(show, name, id, tab = '') {
   const top = [head, tabs(base, [['', '状況'], ['log', '記録']], tab)];
   if (tab !== 'log') {
     const activeModel = live && live.running ? b.active?.model : runs.length ? model(runs[runs.length - 1][1].role, runs[runs.length - 1][1]) : null;
-    show(top, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins) : null,
+    show(top, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
       isInspect(s) && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, activeModel) : null);
     return running || d.stoppable ? 4000 : 15000;
   }

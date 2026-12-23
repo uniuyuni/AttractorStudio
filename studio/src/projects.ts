@@ -4,6 +4,7 @@
  * Records folders without `project.json` (runs started from the command line) are listed too, for monitoring and resuming.
  * Everything here is plain file I/O; starting processes lives in serve.ts.
  */
+import { REVIEWERS } from './review.ts';
 import { freeRulesFile, ownRulesDir, RULE_NAME, sharedRulesDir, type RuleChoice } from './rules.ts';
 import { TOOLKITS } from './toolkits.ts';
 import { checkAnswerKey, type AnswerKey } from './inspect.ts';
@@ -278,7 +279,7 @@ export function configuredRole(s: LoopState | null, role: string): RoleSetting |
 }
 export const configuredModel = (s: LoopState | null, role: string): string | null => configuredRole(s, role)?.model ?? null;
 
-const STEPS_SHOWN = ['build', 'plan', 'code', 'lens-code-review', 'fix', 'audit', 'inspect', 'verify'];
+const STEPS_SHOWN = ['build', 'plan', 'code', 'lens-code-review', 'fix', 'audit', 'inspect', 'verify', ...REVIEWERS.map((r) => r.role)];
 /** The models of the roles a round is made of, to show what comes next before it starts. */
 export const roleModels = (s: LoopState | null): Record<string, string | null> => Object.fromEntries(STEPS_SHOWN.map((r) => [r, configuredModel(s, r)]));
 /** The effort each of them was given; a role without one uses its model's default. */

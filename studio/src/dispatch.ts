@@ -74,6 +74,7 @@ export function checkTeam(raw: unknown, c: Catalog, models: string[], hasRequest
  */
 export function estimateUsd(t: Pick<Team, 'playbook' | 'models' | 'specReview' | 'codeReview' | 'council' | 'maxRounds'>, c: Catalog): { typical: number; worst: number } {
   const p = c.playbooks.find((x) => x.id === t.playbook);
+  if (p?.id === 'review') return { typical: 8, worst: 15 }; // five reviewers and the verifier; a guess from one inspection ($2.24)
   const single = p?.settings.builder === 'single';
   const singleModel = p?.settings.builderModel === 'coder' ? t.models.coder : t.models.build;
   const build = single ? (/sonnet|haiku/.test(singleModel) ? 0.4 : 0.9) : 1.85;

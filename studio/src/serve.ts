@@ -36,6 +36,7 @@ import { explainRun, probeJa } from './explain.ts';
 import { REOPENABLE } from './loopState.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
 import { playbook } from './catalog.ts';
+import { REVIEWERS } from './review.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
 import { approveDefinition, approveHistory, defineDir, defineDraft, givenDir } from './drafts.ts';
 import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, sourceOf } from './transcripts.ts';
@@ -368,7 +369,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'GET /api/playbooks': (q) => {
       const p = readProject(runsRootOf(q.get('project')));
-      return { playbooks: p ? startable(loadCatalog(), p).map((b) => ({ id: b.id, name: b.name, summary: b.summary, needsRequest: !!b.settings.needsRequest, draft: b.settings.runner === 'draft' })) : [] };
+      return { playbooks: p ? startable(loadCatalog(), p).map((b) => ({ id: b.id, name: b.name, summary: b.summary, needsRequest: !!b.settings.needsRequest, draft: b.settings.runner === 'draft' })) : [], reviewers: REVIEWERS.map((r) => ({ id: r.id, name: r.name, about: r.about })) };
     },
     // A next run (a candidate, the concierge's proposal or the person's own): the two-press start with its cap is the approval.
     'POST /api/next': (_q, b) => {

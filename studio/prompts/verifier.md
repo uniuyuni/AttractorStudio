@@ -5,7 +5,7 @@ You are the verifier. Another reviewer, whom you cannot ask, reported the findin
 
 ## The findings to check
 {{findings}}
-
+{{others}}
 ## How to work
 - This folder is a fresh copy. Put scratch files and small test programs only in `.studio-tmp/`.
 - For each finding, try to reproduce it: follow the steps, write a small test in `.studio-tmp/`, or trace the code path closely. Do not trust the evidence given: redo it.
@@ -14,6 +14,7 @@ You are the verifier. Another reviewer, whom you cannot ask, reported the findin
   - `not-reproduced`: you tried and it did not happen. Say what you tried.
   - `not-a-problem`: it happens, but it is intended, harmless, or handled somewhere else. Say where.
 - Judge each finding on its own. A finding is not more likely to be real because others are.
+- When two findings are the same problem (one fix would remove both), judge both, and add `"sameAs": "<the lower id>"` to the one with the higher id. The same kind of problem in two places is two findings.
 - Give the severity you would give it (critical, major or minor); it may differ from the reviewer's.
 
 ## Your final message

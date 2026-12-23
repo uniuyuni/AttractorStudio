@@ -40,6 +40,7 @@ import { escalation, loadCatalog, playbook } from './catalog.ts';
 import { dispatchTeam } from './dispatchRun.ts';
 import { commitAll, ensureRepo, headOf } from './gitOps.ts';
 import { isInspection } from './nextRun.ts';
+import { reviewersOf } from './review.ts';
 import { answerChat } from './chat.ts';
 import { refreshGuidance } from './guidanceRefresh.ts';
 import { checkModels, modelNews, refreshModels, saveCheck } from './modelCheck.ts';
@@ -76,6 +77,8 @@ const USAGE = `usage:
               evidence, a verifier reproduces each in another copy, the person picks what to fix; nothing in DIR changes.
               --spec and --criteria are optional here. KEY.json lists known problems {schema:1, items:[{id, summary,
               files:[...], keywords:[...]}]}: kept in the run folder, never shown to a role, used to count found / missed)
+              --playbook review [--request F] [--reviewer code|errors|tests|types|comments]...  (the whole project, read by one
+              reviewer per subject, all by default; then the verifier and the person's choice, as for inspect)
               (an existing --id resumes that run, --new-settings with the models and tools given now if it stopped before the work; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
@@ -134,7 +137,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'compare-base': { type: 'boolean' }, request: { type: 'string' }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'compare-base': { type: 'boolean' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   vendor: { type: 'string' }, 'skills-root': { type: 'string' }, 'skill-build': { type: 'string', multiple: true }, 'skill-audit': { type: 'string', multiple: true },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
@@ -368,6 +371,7 @@ async function main(): Promise<number> {
           allowRead: [...common.extraReadable, ...(skillDir ? [fs.realpathSync(skillDir)] : [])],
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
+          ...(pb.id === 'review' ? { reviewers: reviewersOf(v.reviewer).map((r) => r.id) } : {}),
           playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
           ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),

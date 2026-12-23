@@ -24,7 +24,9 @@ import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
 import { readPlain } from './safeFs.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
-import { checkAnswerKey, fixQuestions, fixRequest, parseFindings, parseVerdicts, renderFindings, renderInspection, scoreFindings, type InspectionScore } from './inspect.ts';
+import { checkAnswerKey, fixQuestions, fixRequest, foldDuplicates, othersSection, parseFindings, parseVerdicts, renderFindings, renderInspection, scoreFindings, type Finding, type InspectionScore } from './inspect.ts';
+import { batches, joinFindings, notCovered, reviewerCap, reviewerPrompt, reviewersOf } from './review.ts';
+import { roleJa } from './explain.ts';
 import { applicable, applySignals, LEARN_ROLES, learnedSection, loadInstincts, MAX_NEW, parseLearnerOutput, saveInstincts, skillCandidates } from './instincts.ts';
 
 export interface RoleCall {
@@ -393,7 +395,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     if (await runLens('lens-spec-review', wd, plan.prompt, LENS_BUDGET_USD.spec, { round: 0, attempt: 0 }, specReviewPath, s.lensRuns) === null) writeAtomic(specReviewPath, '');
   }
 
-  // The inspect playbook: inspector -> verifier -> (score) -> the person picks what to fix. Nothing in the work folder changes.
+  // The inspect playbook (and review, with several reviewers in the inspector's place): inspector -> verifier -> (score) -> the person picks what to fix. Nothing in the work folder changes.
   const inspect = async (): Promise<void> => {
     const scope = fs.existsSync(requestPath(dir)) ? fs.readFileSync(requestPath(dir), 'utf8') : baseSpec;
     ensureRepo(cfg.workdir);
@@ -408,7 +410,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     const a = cur();
     const reports = path.join(loopDir(dir), 'reports');
     /** One role in its own fresh copy of the project; one that left a usable report is reused on a resume. null = stop. */
-    const one = async (role: 'inspect' | 'verify', file: string, prompt: string, rc: RoleConfig, cap: number, problem: (report: string) => string | null): Promise<string | null> => {
+    const one = async (role: RoleName, file: string, prompt: string, rc: RoleConfig, cap: number, problem: (report: string) => string | null): Promise<string | null> => {
       if (fs.existsSync(file) && a.runs.some((r) => r.role === role && reusable(r))) { const t = fs.readFileSync(file, 'utf8'); if (!problem(t)) return t; }
       const over = outOfBudget();
       if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
@@ -421,30 +423,56 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       if (bad) { finish({ kind: 'aborted', reason: 'inspection-failed', detail: `${role}: ${bad} (the run ended with "${r.run.endReason}")` }); return null; }
       return r.report;
     };
-    const inspFile = path.join(reports, 'r1-a1-inspect.md');
-    // The inspector gets most of the cap; the verifier only has to redo what was found.
-    const report = await one('inspect', inspFile, framed('build', renderTemplate(loadPart(cfg.playbook === 'diagnose' ? 'diagnoser' : 'inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6,
-      (t) => (parseFindings(t).length || /^##\s*Findings\s*$/im.test(t) ? null : 'the report has no "## Findings" section'));
-    if (report === null) return;
-    a.reportFile = rel(dir, inspFile);
-    const findings = parseFindings(report);
     const problems: string[] = [];
-    let verdicts: ReturnType<typeof parseVerdicts>['verdicts'] = [];
-    if (findings.length) {
-      const text = await one('verify', path.join(reports, 'r1-a1-verify.md'), framed('audit', renderTemplate(loadPart('verifier'), { scope: scope.trim(), findings: renderFindings(findings) }), 'verify'), cfg.audit, remaining(),
-        (t) => { const v = parseVerdicts(t, findings.map((f) => f.id)); return v.verdicts.length ? null : v.problems[0] ?? 'no verdict was given'; });
-      if (text === null) return;
-      const v = parseVerdicts(text, findings.map((f) => f.id));
-      verdicts = v.verdicts; problems.push(...v.problems);
+    const noFindings = (t: string) => (parseFindings(t).length || /^##\s*Findings\s*$/im.test(t) ? null : 'the report has no "## Findings" section');
+    const inspFile = path.join(reports, 'r1-a1-inspect.md');
+    let findings: Finding[];
+    if (cfg.playbook === 'review') {
+      // One after another: the run's records, the throwaway VMs and the screen all know one working role at a time.
+      const team = reviewersOf(cfg.reviewers);
+      const parts: { role: RoleName; findings: Finding[] }[] = [];
+      for (const [i, r] of team.entries()) {
+        const text = await one(r.role, path.join(reports, `r1-a1-${r.role}.md`), framed('build', reviewerPrompt(r, scope), r.role), cfg.build, reviewerCap(cfg.limits.maxCostUsd, remaining(), team.length - i), noFindings);
+        if (text === null) return;
+        parts.push({ role: r.role, findings: parseFindings(text) });
+        const left = notCovered(text);
+        if (left) problems.push(`${r.name}の役が読めなかった部分: ${left}`);
+      }
+      findings = joinFindings(parts);
+    } else {
+      // The inspector gets most of the cap; the verifier only has to redo what was found.
+      const report = await one('inspect', inspFile, framed('build', renderTemplate(loadPart(cfg.playbook === 'diagnose' ? 'diagnoser' : 'inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6,
+        noFindings);
+      if (report === null) return;
+      a.reportFile = rel(dir, inspFile);
+      findings = parseFindings(report);
     }
+    let verdicts: ReturnType<typeof parseVerdicts>['verdicts'] = [];
+    // Many findings are checked in batches; each verifier also sees the others' titles, to name duplicates.
+    const ids = findings.map((f) => f.id);
+    const groups = batches(findings);
+    for (const [i, group] of groups.entries()) {
+      const file = path.join(reports, i ? `r1-a1-verify-${i + 1}.md` : 'r1-a1-verify.md');
+      if (i > 0 && !fs.existsSync(file) && outOfBudget()) { problems.push(`上限に達したため、${group[0]!.id} から後の指摘は確かめていません`); break; }
+      const others = findings.filter((f) => !group.includes(f));
+      const mine = group.map((f) => f.id);
+      const text = await one('verify', file,
+        framed('audit', renderTemplate(loadPart('verifier'), { scope: scope.trim(), findings: renderFindings(group), others: othersSection(others) }), 'verify'), cfg.audit, remaining() / (groups.length - i),
+        (t) => { const v = parseVerdicts(t, mine, ids); return v.verdicts.length ? null : v.problems[0] ?? 'no verdict was given'; });
+      if (text === null) return;
+      const v = parseVerdicts(text, mine, ids);
+      verdicts.push(...v.verdicts); problems.push(...v.problems);
+    }
+    const folded = foldDuplicates(findings, verdicts);
+    findings = folded.findings; verdicts = folded.verdicts;
     const keyFile = path.join(loopDir(dir), 'expect.json');
     let score: InspectionScore | null = null;
     if (fs.existsSync(keyFile)) score = scoreFindings(findings, verdicts, checkAnswerKey(JSON.parse(fs.readFileSync(keyFile, 'utf8'))));
-    writeAtomic(path.join(loopDir(dir), 'inspection.json'), JSON.stringify({ findings, verdicts, score, problems }, null, 2) + '\n');
-    writeAtomic(path.join(loopDir(dir), 'INSPECTION.md'), renderInspection(findings, verdicts, score, problems));
+    writeAtomic(path.join(loopDir(dir), 'inspection.json'), JSON.stringify({ findings, verdicts, score, problems, ...(folded.merged.length ? { merged: folded.merged } : {}) }, null, 2) + '\n');
+    writeAtomic(path.join(loopDir(dir), 'INSPECTION.md'), renderInspection(findings, verdicts, score, problems, { roleJa, ...(cfg.playbook === 'review' ? { title: '全体レビューの結果' } : {}) }));
     a.phase = 'audited'; save();
     // The person picks which confirmed findings to fix (question cards in the GUI); the choice becomes a quick fix's request.
-    const questions = fixQuestions(findings, verdicts);
+    const questions = fixQuestions(findings, verdicts, roleJa);
     let fix = '';
     if (questions && cfg.askPerson !== false) {
       const key = 'r1-a1-fix';

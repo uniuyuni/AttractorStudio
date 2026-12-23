@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "review-tests",
+  "name": "テスト担当（全体）",
+  "status": "active",
+  "purpose": "大事な動きのうちテストが無い所と、壊れても気づけないテストを探す。何も変えない。",
+  "sees": null,
+  "prompts": [
+    "whole-review.md",
+    "../vendor/pr-review-toolkit/agents/pr-test-analyzer.md"
+  ],
+  "output": "指摘の一覧（重さ、場所、起きること、根拠、確信度）",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "報告に ## Findings の節がある（問題なしも可）",
+  "model": "build",
+  "runsAs": [
+    "review-tests"
+  ]
+}

@@ -16,6 +16,7 @@ import { rolesArgs } from './roles.ts';
 import { execFileSync } from 'node:child_process';
 import { CATALOG_DIR, loadCatalog, playbook as activePlaybook, type Catalog, type Playbook } from './catalog.ts';
 import { inputsDir, readState, ruleArgs, skillArgs, type Project } from './projects.ts';
+import { REVIEWERS, reviewersOf } from './review.ts';
 import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
 
@@ -30,11 +31,13 @@ export interface NextRun {
   why?: string;
   /** The run it follows on from. */
   from?: string;
+  /** A whole-project review: which reviewers (review.ts); absent = all. */
+  reviewers?: string[];
 }
 
 export const MAX_NEXT_CAP = 30;
 export const SPECS_DIR = path.join(CATALOG_DIR, 'specs');
-const INSPECTIONS = ['inspect', 'diagnose'];
+const INSPECTIONS = ['inspect', 'review', 'diagnose'];
 export const isInspection = (playbook: string | undefined) => !!playbook && INSPECTIONS.includes(playbook);
 
 export const hasSpec = (p: Project) => fs.existsSync(path.join(inputsDir(p.runsRoot), 'spec.md'));
@@ -58,11 +61,14 @@ export function checkNextRun(raw: unknown, c: Catalog, p: Project): { next: Next
   if (!(cap > 0 && cap <= MAX_NEXT_CAP)) problems.push(`費用の上限は0より大きく${MAX_NEXT_CAP}ドルまでにしてください`);
   if (o.why !== undefined && typeof o.why !== 'string') problems.push('理由は文で書いてください');
   if (o.from !== undefined && (typeof o.from !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(o.from))) problems.push('もとにする実行の番号が正しくありません');
+  const reviewers = pb?.id === 'review' ? o.reviewers : undefined;
+  if (reviewers !== undefined && !(Array.isArray(reviewers) && reviewers.length && reviewers.every((r) => REVIEWERS.some((x) => x.id === r)))) problems.push('レビューする役を1つ以上選んでください');
   if (problems.length) return { next: null, problems };
   return {
     next: {
       playbook: pb!.id, title: (o.title as string).trim(), request: (o.request as string).trim(), maxCostUsd: Math.round(cap * 100) / 100,
       ...(typeof o.why === 'string' && o.why.trim() ? { why: o.why.trim() } : {}), ...(typeof o.from === 'string' ? { from: o.from } : {}),
+      ...(reviewers !== undefined ? { reviewers: reviewersOf(reviewers as string[]).map((r) => r.id) } : {}),
     },
     problems,
   };
@@ -100,6 +106,7 @@ export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c:
   if (f.spec) a.push('--spec', f.spec);
   if (f.criteria) a.push('--criteria', f.criteria);
   if (pb.settings.existing && !isInspection(pb.id)) a.push('--compare-base');
+  for (const r of pb.id === 'review' ? n.reviewers ?? [] : []) a.push('--reviewer', r);
   if (pb.id === 'build') {
     a.push('--max-rounds', String(o.maxRounds));
     if (o.singleBuilder) a.push('--single-builder');
