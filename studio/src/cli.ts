@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { tidyArchives } from './archive.ts';
 import { moveIfNeeded, moveNeeded, oldPlaces } from './moveHome.ts';
 import { cacheDir, ensureHome, homeOf, studioHome } from './places.ts';
 import { describeToolkits, toolkitNames } from './toolkits.ts';
@@ -238,7 +239,9 @@ async function main(): Promise<number> {
       if (moveNeeded(studioHome(), old) && !(await portFree(port))) throw new Error(`${port} 番は使用中です。前の studio の画面が動いていれば、終わらせてから、もう一度起動してください`);
       moveIfNeeded(studioHome(), (l) => console.log(l), old);
     }
-    const { url } = await serve({ root: homeDir(usual ? undefined : v.root), port });
+    const root = homeDir(usual ? undefined : v.root);
+    const { url } = await serve({ root, port });
+    tidyArchives(root);
     console.log(`AttractorStudio GUI: ${url}  (this machine only; stop with Ctrl-C, runs keep going)`);
     return new Promise<number>(() => { /* serve until stopped */ });
   }

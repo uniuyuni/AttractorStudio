@@ -618,6 +618,7 @@ async function render(auto = false) {
     if (parts[0] === 'new') again = await newView(shown);
     else if (parts[0] === 'import') again = await importView(shown);
     else if (parts[0] === 'vms') again = await vmsView(shown);
+    else if (parts[0] === 'archive') again = await archiveView(shown);
     else if (parts[0] === 'ai') again = await aiView(shown);
     else if (parts[0] === 'instructions') again = await instructionsView(shown);
     else if (parts[0] === 'usage' && parts[1]) again = await usageView(shown, parts[1]);

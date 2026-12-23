@@ -31,6 +31,7 @@ import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
 import { answersPath, type LoopContext } from './loop.ts';
 import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
+import { archiveProject, deleteArchive, deleteProject, listArchives, projectParts, restoreProject } from './archive.ts';
 import { chainAlive, chainGui, chainLog, chainOf, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, saveChain } from './fixChain.ts';
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck, leaveOwnBranch, ownBranchState } from './gitOps.ts';
@@ -173,6 +174,13 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   };
   const historyGui = (runsRoot: string) => path.join(historyDir(runsRoot), 'gui.json');
   const preflightGui = (runsRoot: string) => path.join(runsRoot, 'preflight', 'gui.json');
+  /** Something of this project is at work: a run, or one of its helper roles. */
+  const going = (runsRoot: string) => busy(runsRoot) || [chatGui, defineGui, dispatchGui, historyGui, preflightGui].some((g) => alive(g(runsRoot)));
+  const leave = async <T>(name: unknown, act: (name: string) => T | Promise<T>): Promise<T> => {
+    const runsRoot = runsRootOf(name);
+    if (going(runsRoot)) throw new HttpError(409, 'このプロジェクトでは、いま実行か役が動いています。終わるか止めるかしてから、もう一度試してください');
+    try { return await act(path.basename(runsRoot)); } catch (e) { throw new HttpError(409, (e as Error).message); }
+  };
   const vmJobsDir = () => path.join(cacheDir(root), 'vm-jobs');
   const projectVms = (): Record<string, string[]> => {
     const m: Record<string, string[]> = {};
@@ -490,6 +498,16 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/project-title': (_q, b) => {
       try { return setTitle(runsRootOf(b?.project), b?.title); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, (e as Error).message); }
     },
+    // ---- taking a project out of the studio (its own folder is never touched) ----
+    'GET /api/project-parts': async (q) => {
+      const runsRoot = runsRootOf(q.get('project'));
+      try { return { ...await projectParts(root, path.basename(runsRoot)), going: going(runsRoot) }; } catch (e) { throw new HttpError(409, (e as Error).message); }
+    },
+    'POST /api/project-delete': (_q, b) => leave(b?.project, (name) => ({ trash: deleteProject(root, name) })),
+    'POST /api/project-archive': (_q, b) => leave(b?.project, (name) => archiveProject(root, name)),
+    'GET /api/archives': () => ({ archives: listArchives(root) }),
+    'POST /api/archive-restore': async (_q, b) => { try { return { project: await restoreProject(root, b?.id) }; } catch (e) { throw new HttpError(409, (e as Error).message); } },
+    'POST /api/archive-delete': (_q, b) => { try { return { trash: deleteArchive(root, b?.id) }; } catch (e) { throw new HttpError(409, (e as Error).message); } },
     'GET /api/define': (q) => {
       const runsRoot = runsRootOf(q.get('project'));
       const d = defineDraft(runsRoot);
@@ -656,7 +674,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project|usage)\.js$|^\/style\.css$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project|usage|archive)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];

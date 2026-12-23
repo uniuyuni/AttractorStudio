@@ -15,7 +15,7 @@ function tabs(base, items, current) {
 async function projectView(show, name, tab = '') {
   const { projects } = await api('GET', '/api/projects');
   const p = projects.find((x) => x.name === name);
-  if (!p) return show(h('p', { class: 'err' }, 'プロジェクトが見つかりません'));
+  if (!p) return show(h('p', {}, 'このプロジェクトは、いまの一覧にありません。アーカイブしたものは ', h('a', { href: '#/archive' }, 'アーカイブの画面'), ' にあります。'));
   const base = `#/p/${enc(name)}`;
   const head = [
     h('div', { class: 'row spread' }, h('div', { class: 'row grow' }, tile(p, 'big'), titleBox(name, p)),
@@ -27,7 +27,8 @@ async function projectView(show, name, tab = '') {
   ];
   flash = null;
   const running = p.runs.find((r) => r.status === 'running');
-  const body = !p.managed || tab === '' ? await projectNow(name, p, running) : tab === 'start' ? await projectStart(name, p, !!running) : [await settingsCard(name, p, !!running), await projectRulesCard(name), await historyCard(name)];
+  const body = !p.managed || tab === '' ? await projectNow(name, p, running) : tab === 'start' ? await projectStart(name, p, !!running) : [await settingsCard(name, p, !!running), await projectRulesCard(name), await historyCard(name), leaveCard(name)];
+  if (!p.managed) body.push(leaveCard(name)); // started from the command line: it has no settings page
   show(head, body);
   return running || p.define === 'running' ? 5000 : 10000;
 }

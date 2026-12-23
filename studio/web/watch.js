@@ -184,7 +184,7 @@ async function renderSide() {
     h('nav', { class: 'side-list' }, list.length ? null : h('p', { class: 'small muted' }, 'まだありません'),
       pins.length ? h('div', { class: 'side-group' }, '📌 ピン留め') : null, pins.map(row),
       pins.length && rest.length ? h('div', { class: 'side-group' }, 'そのほか') : null, rest.map(row)),
-    h('div', { class: 'side-foot' }, h('a', { href: '#/import' }, 'フォルダを取り込む'), h('a', { href: '#/ai' }, 'AI とモデル'), h('a', { href: '#/rules' }, 'ルール'), h('a', { href: '#/skills' }, 'スキル'), h('a', { href: '#/vms' }, 'VM')));
+    h('div', { class: 'side-foot' }, h('a', { href: '#/import' }, 'フォルダを取り込む'), h('a', { href: '#/ai' }, 'AI とモデル'), h('a', { href: '#/rules' }, 'ルール'), h('a', { href: '#/skills' }, 'スキル'), h('a', { href: '#/vms' }, 'VM'), h('a', { href: '#/archive' }, 'アーカイブ')));
   side.scrollTop = place;
 }
 function initSide() {

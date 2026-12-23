@@ -915,6 +915,8 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       if (s.accepted) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(snap, PREV_DIR)); // lets the auditor tell 'broke now' from 'was always broken'
       if (cfg.baseline) exportSnapshot(cfg.workdir, cfg.baseline, path.join(snap, BASE_DIR)); // a fix is judged against where it started
       a.snapshotDir = snap; a.phase = 'snapshotted'; save();
+    } else if (step.kind === 'audit' && !fs.existsSync(a.snapshotDir!)) {
+      a.phase = 'committed'; save(); // the cache was cleared since (or the project was archived): take the copy again
     } else if (step.kind === 'audit') {
       const report = !sees(vis, 'audit', 'builderReport') ? WITHHELD_REPORT : a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
       const since = s.accepted?.commit ?? cfg.baseline;

@@ -35,6 +35,7 @@ One folder, `~/.attractorstudio` (`serve --root DIR` or `STUDIO_HOME` for anothe
 | `projects/<name>/` | one project's settings, inputs and run records | back up |
 | `data/` | lessons over all projects, the ledger | back up |
 | `cache/` | copies for the roles, VM build output, logs | may be deleted while nothing runs |
+| `archives/` | projects taken out of the studio, one compressed file each (`src/archive.ts`; restored on the page アーカイブ) | back up |
 | `tools/`, `secrets/` | Tart, the skill checker; Codex sign-in, the VM key | can be made again; `secrets/` never into git |
 
 A new project's own folder is `~/Projects/<name>` unless the person names one (`DIR/work/<name>` with another studio folder).

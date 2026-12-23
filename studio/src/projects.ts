@@ -125,7 +125,12 @@ export function chooseWorkdir(root: string, name: string, folder?: string, opts:
 }
 
 /** Records always live in the studio folder, whatever the work folder. */
-export const runsRootFor = (root: string, name: string) => path.join(projectsDir(fs.realpathSync(root)), name);
+export function runsRootFor(root: string, name: string): string {
+  const dir = projectsDir(fs.realpathSync(root));
+  // Its records are being packed or unpacked right now (archive.ts).
+  if (['archiving', 'restoring'].some((w) => fs.existsSync(path.join(dir, `.${w}-${name}`)))) throw new Error(`同じ名前のプロジェクトをアーカイブしているか、戻しているところです: ${name}`);
+  return path.join(dir, name);
+}
 
 /** The person renames a project: only the name shown changes (folders and run ids keep the fixed key). */
 export function setTitle(runsRoot: string, title: string): Project {

@@ -3,12 +3,13 @@
  *
  *   settings/   the person's: skills, rules, rule samples, instructions, models. May be kept under git.
  *   projects/   per project (projects/<name>): its settings, inputs and the records of its runs
+ *   archives/   projects taken out of the studio: their records, one compressed file each (archive.ts)
  *   data/       what was learned over all projects, and the ledger of runs
  *   cache/      can be deleted while nothing runs: copies for the roles, VM build output, logs, fetched lists
  *   tools/      can be installed again: Tart, the skill checker
  *   secrets/    sign-in of the studio's own Codex, the key into the VMs. Never under git.
  *
- * To back up: settings, projects and data. The projects' own code is elsewhere (workBase, or the folder the person chose).
+ * To back up: settings, projects, archives and data. The projects' own code is elsewhere (workBase, or the folder the person chose).
  */
 import fs from 'node:fs';
 import os from 'node:os';
