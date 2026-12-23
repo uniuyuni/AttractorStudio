@@ -4,6 +4,7 @@
  * Each works confined in an empty scratch folder holding only what it is given; the person edits and approves the
  * draft in the GUI, and only the approval writes into the project.
  */
+import { homeOf } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { frame, loadFixedRules, loadInstructions } from './context.ts';
@@ -25,13 +26,13 @@ export const defineDraft = (runsRoot: string) => path.join(defineDir(runsRoot), 
 async function scratchRole(p: Project, kind: string, records: string, prompt: string, inputs: Record<string, string>, model: string, budgetUsd: number, launch: Launch, now: string):
   Promise<{ dir: string; problem: string | null; costUsd: number }> {
   const stamp = now.replace(/[^0-9]/g, '').slice(0, 14);
-  const dir = path.join(snapshotsRootOf(p.runsRoot, p.workdir), `${kind}-${stamp}`);
+  const dir = path.join(snapshotsRootOf(p.runsRoot), `${kind}-${stamp}`);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   for (const [name, text] of Object.entries(inputs)) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text); }
   fs.mkdirSync(records, { recursive: true });
   const promptFile = path.join(records, `${stamp}.prompt.txt`);
-  fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), person: loadInstructions(path.dirname(p.runsRoot)), projectRules: null, skills: [] }));
+  fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), person: loadInstructions(homeOf(p.runsRoot)), projectRules: null, skills: [] }));
   const res = await launch({ workdir: dir, runsRoot: records, runId: `${kind}-${stamp}`, role: kind, promptFile, model, budgetUsd });
   if (res.status === 'preflight-failed') return { dir, problem: '事前確認（閉じ込めの確認）が通らなかったので、役を動かしていません', costUsd: 0 };
   const costUsd = res.record.costUsd ?? 0;

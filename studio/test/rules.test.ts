@@ -112,7 +112,7 @@ test('the pages: shared rules, a project of its own, and what the next run is st
     assert.deepEqual(await seen(), ['project:python']);
     const args = loopArgs(readProject(p.runsRoot)!, 'r1');
     assert.ok(args.join('\n').includes(ruleArgs(readProject(p.runsRoot)!).join('\n')));
-    assert.ok(args.includes('common=never') && args.includes(path.join(root, 'rules')));
+    assert.ok(args.includes('common=never') && args.includes(path.join(root, 'settings', 'rules')));
     assert.equal(await post('/api/rule-choice', { project: 'app', name: 'common', choice: 'auto' }), 200);
     assert.equal(readProject(p.runsRoot)!.options.rules, undefined);
     assert.equal(await post('/api/rule-remove', { project: 'app', name: 'python' }), 200);

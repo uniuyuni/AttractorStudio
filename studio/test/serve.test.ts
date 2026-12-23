@@ -49,12 +49,12 @@ test('the GUI answers only its own host, needs the token for changes, and never 
     const bad = await call('POST', '/api/projects', { name: 'Bad Name', spec: '', criteria: { schema: 1, title: 't', items: [] }, options: { maxCostUsd: 500 } });
     assert.equal(bad.code, 400);
     assert.match(bad.data.error, /名前/); assert.match(bad.data.error, /仕様が空/); assert.match(bad.data.error, /費用の上限/);
-    assert.deepEqual(fs.readdirSync(root), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'projects')), []);
 
     const made = await call('POST', '/api/projects', { name: 'hello', spec: 'Print hello.', criteria: CRIT, rules: 'Use Node.', options: { maxCostUsd: 4, requireCmds: ['node'], codeReview: true } });
     assert.equal(made.code, 200, JSON.stringify(made.data));
-    assert.deepEqual(fs.readdirSync(path.join(root, 'hello')), []); // an empty work folder
-    for (const f of ['project.json', 'project/spec.md', 'project/criteria.json', 'project/rules.md']) assert.ok(fs.existsSync(path.join(root, 'hello-studio-runs', f)), f);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'work', 'hello')), []); // an empty work folder
+    for (const f of ['project.json', 'project/spec.md', 'project/criteria.json', 'project/rules.md']) assert.ok(fs.existsSync(path.join(root, 'projects', 'hello', f)), f);
     assert.equal((await call('POST', '/api/projects', { name: 'hello', spec: 'again', criteria: CRIT, options: {} })).code, 400); // never overwrites
 
     // start: one detached process with the project's arguments and the cap typed on the screen
@@ -73,7 +73,7 @@ test('the GUI answers only its own host, needs the token for changes, and never 
     const run = await call('GET', '/api/run?project=hello&id=hello-build');
     assert.equal(run.data.stoppable, true);
     // files: only inside the run, never hidden ones, never through ..
-    fs.writeFileSync(path.join(root, 'hello-studio-runs', 'runs', 'hello-build', 'STATUS.md'), '# ok');
+    fs.writeFileSync(path.join(root, 'projects', 'hello', 'runs', 'hello-build', 'STATUS.md'), '# ok');
     assert.equal((await call('GET', '/api/file?project=hello&id=hello-build&path=STATUS.md')).data.text, '# ok');
     assert.equal((await call('GET', '/api/file?project=hello&id=hello-build&path=../../project.json')).code, 400);
     assert.equal((await call('GET', '/api/file?project=..&id=hello-build&path=STATUS.md')).code, 400);
@@ -90,7 +90,7 @@ test('a run started from the command line is listed and can be resumed with only
   const calls: { args: string[]; log: string }[] = [];
   const { root, server, call } = await start(sleeper(calls));
   try {
-    const runRoot = path.join(root, 'old-studio-runs', 'runs', 'old-1');
+    const runRoot = path.join(root, 'projects', 'old', 'runs', 'old-1');
     fs.mkdirSync(path.join(runRoot, 'loop'), { recursive: true });
     fs.writeFileSync(path.join(runRoot, 'loop', 'state.json'), JSON.stringify({ final: null, costUsd: 1.2, passHistory: [5], attempts: [{ round: 1, runs: [] }], config: { workdir: path.join(root, 'old'), limits: { maxCostUsd: 8 } } }));
     const list = await call('GET', '/api/projects');
@@ -100,13 +100,13 @@ test('a run started from the command line is listed and can be resumed with only
     assert.equal((await call('POST', '/api/start', { project: 'old' })).code, 400); // not created here
     const r = await call('POST', '/api/resume', { project: 'old', id: 'old-1' });
     assert.equal(r.code, 200, JSON.stringify(r.data));
-    assert.deepEqual(calls[0]!.args, ['loop', '--workdir', path.join(root, 'old'), '--runs-root', path.join(root, 'old-studio-runs'), '--id', 'old-1']);
+    assert.deepEqual(calls[0]!.args, ['loop', '--workdir', path.join(root, 'old'), '--runs-root', path.join(root, 'projects', 'old'), '--id', 'old-1']);
     await call('POST', '/api/stop', { project: 'old', id: 'old-1' });
   } finally { server.close(); }
 });
 
 test('project helpers: arguments follow the options; a file outside the run is refused; the toolchain suggestion is never the home folder', () => {
-  const p: Project = { schema: 1, name: 'n', createdAt: 't', workdir: '/w/n', runsRoot: '/w/n-studio-runs', options: { buildModel: 'B', coderModel: 'C', auditModel: '', singleBuilder: true, specReview: true, codeReview: false, council: false, maxCostUsd: 6, maxRounds: 4, allowRead: ['/x/env'], requireCmds: [], toolkits: ['swift'], vm: 'vm-x', vmNote: 'python 3.11' } };
+  const p: Project = { schema: 1, name: 'n', createdAt: 't', workdir: '/w/n', runsRoot: '/w/projects/n', options: { buildModel: 'B', coderModel: 'C', auditModel: '', singleBuilder: true, specReview: true, codeReview: false, council: false, maxCostUsd: 6, maxRounds: 4, allowRead: ['/x/env'], requireCmds: [], toolkits: ['swift'], vm: 'vm-x', vmNote: 'python 3.11' } };
   assert.deepEqual(loopArgs(p, 'n-1').slice(loopArgs(p, 'n-1').indexOf('--toolkit'), loopArgs(p, 'n-1').indexOf('--toolkit') + 2), ['--toolkit', 'swift']);
   const a = loopArgs(p, 'n-1');
   assert.ok(a.includes('--no-council') && a.includes('--single-builder') && a.includes('--spec-review') && !a.includes('--coder-model') && !a.includes('--audit-model'));
@@ -124,7 +124,7 @@ test('a finished inspection starts a quick fix of the chosen findings, only on t
   const calls: { args: string[]; log: string }[] = [];
   const { root, server, call } = await start((args, log) => { calls.push({ args, log }); return 2 ** 22 + 7; }); // a pid that is not running
   try {
-    const wd = path.join(root, 'qa'); fs.mkdirSync(wd);
+    const wd = path.join(root, 'work', 'qa'); fs.mkdirSync(wd, { recursive: true });
     fs.writeFileSync(path.join(wd, 'a.swift'), 'let x = 1\n');
     const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@y', ...a], { cwd: wd, encoding: 'utf8' }).trim();
     g('init', '-q'); g('add', '-A'); g('commit', '-qm', 's');
@@ -170,7 +170,7 @@ test('the screen starts a next run, talks in the project chat, changes settings,
     return { code: res.status, data: await res.json().catch(() => null) as any };
   };
   try {
-    fs.mkdirSync(path.join(root, 'app'));
+    fs.mkdirSync(path.join(root, 'work', 'app'), { recursive: true });
     adoptInspection(root, { name: 'app', request: 'look' });
     // a refactor on existing code: its own spec and criteria, the starting version for the auditor
     const bad = await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'build', title: 't', request: 'r', maxCostUsd: 2 } });
@@ -180,11 +180,11 @@ test('the screen starts a next run, talks in the project chat, changes settings,
     assert.equal(r.data.id, 'app-refactor');
     const a = calls[0]!.args;
     assert.ok(a.includes('--compare-base') && a[a.indexOf('--playbook') + 1] === 'refactor');
-    assert.ok(fs.existsSync(path.join(root, 'app-studio-runs', 'next', 'app-refactor', 'criteria.json')));
+    assert.ok(fs.existsSync(path.join(root, 'projects', 'app', 'next', 'app-refactor', 'criteria.json')));
     assert.equal((await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'inspect', title: 't', request: 'r', maxCostUsd: 2 } })).code, 409, 'one run at a time');
     // settings wait for the run to stop
     assert.equal((await call('POST', '/api/project-options', { project: 'app', options: { maxCostUsd: 7 } })).code, 409);
-    process.kill(JSON.parse(fs.readFileSync(path.join(root, 'app-studio-runs', 'runs', 'app-refactor', 'gui.json'), 'utf8')).pid);
+    process.kill(JSON.parse(fs.readFileSync(path.join(root, 'projects', 'app', 'runs', 'app-refactor', 'gui.json'), 'utf8')).pid);
     await new Promise((res) => setTimeout(res, 200));
     const o = await call('POST', '/api/project-options', { project: 'app', options: { maxCostUsd: 7, playbook: undefined } });
     assert.equal(o.code, 200); assert.equal(o.data.options.maxCostUsd, 7); assert.equal(o.data.options.playbook, 'inspect');
@@ -209,7 +209,7 @@ test('the screen starts a next run, talks in the project chat, changes settings,
     const v = await call('GET', '/api/version');
     assert.equal(v.code, 200); assert.equal(v.data.changed, false);
   } finally {
-    for (const f of [path.join(root, 'app-studio-runs', 'chat', 'gui.json'), path.join(root, '.vm-jobs', 'studio-x.json')]) try { process.kill(JSON.parse(fs.readFileSync(f, 'utf8')).pid); } catch { /* gone */ }
+    for (const f of [path.join(root, 'projects', 'app', 'chat', 'gui.json'), path.join(root, 'cache', 'vm-jobs', 'studio-x.json')]) try { process.kill(JSON.parse(fs.readFileSync(f, 'utf8')).pid); } catch { /* gone */ }
     server.close();
   }
 });

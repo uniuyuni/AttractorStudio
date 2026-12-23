@@ -5,6 +5,7 @@
  *  - a role that ran into the limit has not failed: the run waits for the window to come back and does that role again.
  * API keys are not covered: they have no windows, and every run has its spend cap.
  */
+import { settingsDir, writeJson } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { vendorOf } from './models.ts';
@@ -13,14 +14,14 @@ import { planUsage, refreshPlan, type Asker, type PlanUsage, type UsageWindow } 
 
 export const DEFAULT_KEEP_PCT = 10;
 export const MAX_KEEP_PCT = 90;
-const keepFile = (root: string) => path.join(root, 'studio-plan.json');
+const keepFile = (root: string) => path.join(settingsDir(root), 'plan.json');
 /** How much of each window the studio leaves alone, in percent; 0 = it may use everything. */
 export function keepPct(root: string): number {
   try { const n = JSON.parse(fs.readFileSync(keepFile(root), 'utf8')).keepPct; return typeof n === 'number' ? n : DEFAULT_KEEP_PCT; } catch { return DEFAULT_KEEP_PCT; }
 }
 export function saveKeepPct(root: string, n: unknown): void {
   if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > MAX_KEEP_PCT) throw new Error(`残しておく割合は 0〜${MAX_KEEP_PCT} の整数で入れてください`);
-  fs.writeFileSync(keepFile(root), JSON.stringify({ keepPct: n }, null, 2) + '\n');
+  writeJson(keepFile(root), { keepPct: n });
 }
 
 /** Why no role can start now, and when that changes (null = the vendor did not say). `why` is shown to the person. */

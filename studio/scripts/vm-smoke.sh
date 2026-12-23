@@ -4,7 +4,7 @@
 # VM through the same helper (.studio-vm/vm) the roles get.
 #
 # Usage: scripts/vm-smoke.sh VM_NAME APP_DIR OUT_DIR
-#   e.g. scripts/vm-smoke.sh studio-dev ~/Prototype/AttractorStudio/deliverables/color-enhancer/color-enhancer-claude-baseline ~/Prototype/AttractorStudio/vm-logs/smoke
+#   e.g. scripts/vm-smoke.sh studio-dev ~/Prototype/AttractorStudio/deliverables/color-enhancer/color-enhancer-claude-baseline ~/.attractorstudio/cache/vm-logs/smoke
 # APP_DIR is copied (without .venv and .git), never changed.
 set -uo pipefail
 VM_NAME=${1:?VM_NAME}; APP=${2:?APP_DIR}; OUT=${3:?OUT_DIR}
@@ -21,7 +21,7 @@ LOG="$OUT/smoke.log"; : >"$LOG"
 NODE=$(cd "$HERE" && pixi run --manifest-path ../pixi.toml bash -c 'command -v node')
 (cd "$HERE" && exec "$NODE" src/cli.ts vm-broker --workdir "$WORK" --golden "$VM_NAME") >"$OUT/broker.log" 2>&1 &
 BROKER=$!
-TART="$HOME/.studio-vm/tart-2.43.0/tart.app/Contents/MacOS/tart"
+. "$(dirname "$0")/places.sh"
 cleanup() {
   kill -INT $BROKER 2>/dev/null; for _ in $(seq 30); do kill -0 $BROKER 2>/dev/null || break; sleep 1; done; kill -9 $BROKER 2>/dev/null
   # Fallback: throwaway copies the broker may have left behind (never the prepared VMs).

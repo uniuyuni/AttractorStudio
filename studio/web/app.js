@@ -487,7 +487,7 @@ async function newView(show) {
   const f = {
     name: h('input', { type: 'text', placeholder: '例: color-enhancer（英小文字・数字・ハイフン）' }),
     title: h('input', { type: 'text', maxlength: '60', placeholder: '任意。画面に出す名前（日本語可、あとから変えられます）' }),
-    folder: h('input', { type: 'text', placeholder: `任意。絶対パス。空なら ${def.root}/<名前> に新しく作ります` }),
+    folder: h('input', { type: 'text', placeholder: `任意。絶対パス。空なら ${def.workBase}/<名前> に新しく作ります` }),
     wish: h('textarea', { placeholder: '任意。作りたいもの、直したいこと（ざっくりで構いません）。書くと、聞き取り役が仕様と合格基準の草案を書き、あなたが直して承認します。' }),
     spec: h('textarea', { placeholder: '任意。何を作るか。入力、出力、守るべきこと、作ってはいけないもの。書きかけでも構いません。' }),
     rules: h('textarea', { placeholder: '任意。このプロジェクトだけの決まり（使う言語や道具、テストの流儀など）。' }),
@@ -571,7 +571,7 @@ async function newView(show) {
     h('div', { class: 'card' },
       h('div', { class: 'two' }, h('div', {}, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), f.name), h('div', {}, h('label', {}, '表示名'), f.title)),
       h('label', {}, '作業フォルダ'), f.folder,
-      h('p', { class: 'small muted' }, `既にファイルがあるフォルダを指定すると、写さずにそのまま使います（実行の前に git の状態を確かめ、今のブランチにコミットを積みます）。記録は ${def.root}/<名前>-studio-runs に入ります。`)),
+      h('p', { class: 'small muted' }, `既にファイルがあるフォルダを指定すると、写さずにそのまま使います（実行の前に git の状態を確かめ、今のブランチにコミットを積みます）。記録は ${def.workBase}/<名前>-studio-runs に入ります。`)),
     h('div', { class: 'card' }, h('label', {}, '要望'), f.wish,
       h('label', {}, '仕様', h('span', { class: 'small muted' }, '（ファイルから読み込む: '), specFile, h('span', { class: 'small muted' }, '）')), f.spec),
     h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h2', {}, '合格基準'), h('span', { class: 'small' }, 'criteria.json から読み込む: ', critFile)),

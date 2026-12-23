@@ -161,7 +161,7 @@ export async function answerChat(o: ConciergeOptions): Promise<ChatEntry> {
   const chat = timeline(o.runsRoot);
   const stamp = now().replace(/[^0-9]/g, '').slice(0, 14);
   // An empty folder beside the project's snapshots: the concierge reads nothing but its prompt.
-  const scratch = path.join(snapshotsRootOf(p.runsRoot, p.workdir), `chat-${stamp}`);
+  const scratch = path.join(snapshotsRootOf(p.runsRoot), `chat-${stamp}`);
   fs.rmSync(scratch, { recursive: true, force: true });
   fs.mkdirSync(scratch, { recursive: true });
   fs.mkdirSync(chatDir(o.runsRoot), { recursive: true });

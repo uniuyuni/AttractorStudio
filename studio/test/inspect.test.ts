@@ -97,7 +97,7 @@ test('inspect run: inspector and verifier work in copies, the work folder is unt
   const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
   fs.writeFileSync(path.join(workdir, 'app.swift'), 'let x = 1\n');
   fs.writeFileSync(path.join(root, 'scope.md'), 'Look at the git service.');
-  const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
+  const dir = openRunDir(path.join(root, 'projects', 'work'), 'rid');
   createLoop({
     dir, specFile: path.join(import.meta.dirname, '..', 'trials', 'inspect', 'spec.md'), criteriaFile: path.join(import.meta.dirname, '..', 'trials', 'inspect', 'criteria.json'),
     requestFile: path.join(root, 'scope.md'), now: 't0',
@@ -151,7 +151,7 @@ test('inspect run: inspector and verifier work in copies, the work folder is unt
   assert.match(fs.readFileSync(plan.spec, 'utf8'), /Fix exactly the findings in the request/);
   const crit = readCriteria(plan.criteria);
   assert.deepEqual(crit.items.map((i) => [i.id, i.required]), [['F1', true], ['T1', true], ['S1', true], ['R1', true]]);
-  const p = { schema: 1 as const, name: 'work', createdAt: 't', workdir, runsRoot: path.join(root, 'work-studio-runs'), options: { ...defaultOptions(), playbook: 'inspect' as const, toolkits: ['swift'] } };
+  const p = { schema: 1 as const, name: 'work', createdAt: 't', workdir, runsRoot: path.join(root, 'projects', 'work'), options: { ...defaultOptions(), playbook: 'inspect' as const, toolkits: ['swift'] } };
   const args = fixArgs(p, plan, 6);
   assert.deepEqual(args.slice(0, 3), ['loop', '--playbook', 'quick-fix']);
   for (const [k, v] of [['--id', 'rid-fix'], ['--request', plan.request], ['--spec', plan.spec], ['--criteria', plan.criteria], ['--max-cost', '6'], ['--toolkit', 'swift'], ['--workdir', workdir]]) assert.equal(args[args.indexOf(k!) + 1], v);
@@ -187,7 +187,7 @@ test('inspect run: a project that is already a git repo gets no commit, and its 
   g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'snapshot');
   const head = g('rev-parse', 'HEAD');
   fs.writeFileSync(path.join(root, 'scope.md'), 'Look at the git service.');
-  const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
+  const dir = openRunDir(path.join(root, 'projects', 'work'), 'rid');
   createLoop({
     dir, specFile: path.join(import.meta.dirname, '..', 'trials', 'inspect', 'spec.md'), criteriaFile: path.join(import.meta.dirname, '..', 'trials', 'inspect', 'criteria.json'),
     requestFile: path.join(root, 'scope.md'), now: 't0',

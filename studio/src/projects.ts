@@ -1,5 +1,5 @@
 /**
- * Projects for the GUI: a project is a work folder `<root>/<name>` plus its records folder `<root>/<name>-studio-runs`,
+ * Projects for the GUI: a project is a work folder anywhere plus its records folder `projects/<name>` in the studio folder,
  * which holds `project.json` and the inputs (`project/spec.md`, `project/criteria.json`, optional `project/rules.md`).
  * Records folders without `project.json` (runs started from the command line) are listed too, for monitoring and resuming.
  * Everything here is plain file I/O; starting processes lives in serve.ts.
@@ -16,7 +16,7 @@ import { isAlive, LOCK_NAME, lockState } from './runLock.ts';
 import { PRESET_ID, presetPath, rolesArgs } from './roles.ts';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
-import { defaultRunsRoot } from './runDir.ts';
+import { homeOf, projectsDir, workBase } from './places.ts';
 import { maskSecrets } from './secrets.ts';
 import type { Team } from './dispatch.ts';
 
@@ -73,7 +73,6 @@ export interface Project {
 export interface NewProject { name: string; spec: string; criteria: unknown; rules?: string; options: Partial<ProjectOptions>; /** Work folder anywhere (new or empty); absent = <root>/<name>. */ folder?: string; title?: string }
 
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const RUNS_SUFFIX = '-studio-runs';
 const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MODEL_RE = /^[A-Za-z0-9._:-]*$/;
 const CMD_RE = /^[A-Za-z0-9._+-]+$/;
@@ -89,7 +88,7 @@ const SYSTEM_TOPS = ['System', 'Library', 'Applications', 'usr', 'bin', 'sbin', 
 const HOME_KEEP = ['Library', '.claude', '.codex', '.agents', '.gemini', '.attractorstudio', '.ssh', '.config', '.studio-vm'];
 
 /**
- * The work folder of a new project: <root>/<name> by default, or a folder the person chose anywhere. A folder that
+ * The work folder of a new project: under workBase by default, or a folder the person chose anywhere. A folder that
  * already holds files is used in place (`existing`): the runs commit there, after a git check the person sees
  * (gitOps.gitCheck). Never the home folder or above it, a system folder, a hidden settings folder of the home, the
  * studio's records, or a folder another project already works in. `emptyOnly` is for a destination (an imported copy).
@@ -98,9 +97,8 @@ export function chooseWorkdir(root: string, name: string, folder?: string, opts:
   const home = opts.home ?? os.homedir();
   const realRoot = fs.realpathSync(root);
   if (!folder) {
-    const w = path.join(realRoot, name);
-    if (['rules', 'skills', 'guidance', 'studio-presets', 'rule-library'].includes(name)) throw new Error(`この名前は studio が使っています。別の名前にしてください: ${name}`);
-    if (fs.existsSync(w)) throw new Error(`もうあります: ${w}`);
+    const w = path.join(workBase(realRoot), name);
+    if (fs.existsSync(w)) throw new Error(`もうあります: ${w}（そのフォルダを使うときは、作業フォルダに指定してください）`);
     return { workdir: w, existing: false };
   }
   if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('作業フォルダは絶対パスで書いてください');
@@ -124,8 +122,8 @@ export function chooseWorkdir(root: string, name: string, folder?: string, opts:
   return { workdir: real, existing: files.length > 0 };
 }
 
-/** Records always live under the projects root, whatever the work folder. */
-export const runsRootFor = (root: string, name: string) => path.join(fs.realpathSync(root), `${name}${RUNS_SUFFIX}`);
+/** Records always live in the studio folder, whatever the work folder. */
+export const runsRootFor = (root: string, name: string) => path.join(projectsDir(fs.realpathSync(root)), name);
 
 /** The person renames a project: only the name shown changes (folders and run ids keep the fixed key). */
 export function setTitle(runsRoot: string, title: string): Project {
@@ -191,11 +189,11 @@ export function createProject(root: string, input: NewProject, now = new Date().
   return p;
 }
 
-export interface AdoptInspection { name: string; request: string; expect?: unknown; options?: Partial<ProjectOptions>; update?: boolean }
+export interface AdoptInspection { name: string; request: string; expect?: unknown; options?: Partial<ProjectOptions>; update?: boolean; /** Absent = where a new project's folder would be. */ workdir?: string }
 
 /**
- * An inspection project for a work folder that already exists at <root>/<name> (made by a preparation script, such as
- * trials/quadfinder/prepare-a.sh). The folder is not touched; only the records folder beside it is created.
+ * An inspection project for a work folder that already exists (made by a preparation script, such as
+ * trials/quadfinder/prepare-a.sh). The folder is not touched; only the records folder is created.
  */
 export function adoptInspection(root: string, input: AdoptInspection, now = new Date().toISOString()): Project {
   const errs: string[] = [];
@@ -206,9 +204,9 @@ export function adoptInspection(root: string, input: AdoptInspection, now = new 
   let options: ProjectOptions | null = null;
   try { options = checkOptions({ ...input.options, playbook: 'inspect' }); } catch (e) { errs.push((e as Error).message); }
   if (errs.length) throw new Error(errs.join('; '));
-  const workdir = path.join(fs.realpathSync(root), input.name);
+  const workdir = input.workdir ? path.resolve(input.workdir) : path.join(workBase(fs.realpathSync(root)), input.name);
   if (!fs.existsSync(workdir) || !fs.statSync(workdir).isDirectory()) throw new Error(`点検する作業フォルダがありません: ${workdir}`);
-  const runsRoot = defaultRunsRoot(workdir);
+  const runsRoot = runsRootFor(root, input.name);
   const old = readProject(runsRoot);
   if (old && !input.update) throw new Error(`もうプロジェクトになっています: ${runsRoot}`);
   if (old && old.options.playbook !== 'inspect') throw new Error(`点検のプロジェクトではありません: ${runsRoot}`);
@@ -363,14 +361,18 @@ export function runBrief(runRoot: string): RunBrief {
 
 export interface ProjectBrief { name: string; runsRoot: string; workdir: string; managed: boolean; project: Project | null; runs: RunBrief[]; request?: string }
 
-/** Every records folder directly under `root`, newest run first inside each. */
+/** Started from the command line, so without project.json: the folder its newest run worked in. */
+const workdirOf = (runsRoot: string, runs: RunBrief[]) => runs.map((r) => readState(path.join(runsRoot, 'runs', r.id))?.config.workdir).find(Boolean);
+
+/** Every project of the studio folder `root`, newest run first inside each. */
 export function listProjects(root: string): ProjectBrief[] {
-  if (!fs.existsSync(root)) return [];
+  const dir = projectsDir(root);
+  if (!fs.existsSync(dir)) return [];
   const out: ProjectBrief[] = [];
-  for (const e of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!e.isDirectory() || !e.name.endsWith(RUNS_SUFFIX)) continue;
-    const runsRoot = path.join(root, e.name);
-    const name = e.name.slice(0, -RUNS_SUFFIX.length);
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isDirectory() || e.name.startsWith('.')) continue;
+    const runsRoot = path.join(dir, e.name);
+    const name = e.name;
     const runsDir = path.join(runsRoot, 'runs');
     const runs = fs.existsSync(runsDir)
       ? fs.readdirSync(runsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => runBrief(path.join(runsDir, d.name)))
@@ -379,7 +381,7 @@ export function listProjects(root: string): ProjectBrief[] {
     const project = readProject(runsRoot);
     const req = path.join(inputsDir(runsRoot), 'request.md');
     const request = project?.options.playbook === 'inspect' && fs.existsSync(req) ? fs.readFileSync(req, 'utf8') : undefined;
-    out.push({ name, runsRoot, workdir: project?.workdir ?? path.join(root, name), managed: !!project, project, runs, ...(request !== undefined ? { request } : {}) });
+    out.push({ name, runsRoot, workdir: project?.workdir ?? workdirOf(runsRoot, runs) ?? path.join(workBase(root), name), managed: !!project, project, runs, ...(request !== undefined ? { request } : {}) });
   }
   return out.sort((a, b) => (b.runs[0]?.lastActivity ?? 0) - (a.runs[0]?.lastActivity ?? 0));
 }
@@ -411,20 +413,20 @@ export interface TeamChoice { team: Team; teamFile: string; requestFile: string 
 /** The project's skills, as flags for the loop. */
 export function skillArgs(p: Project): string[] {
   const s = p.options.skills;
-  return s ? ['--skills-root', path.dirname(p.runsRoot), ...s.build.flatMap((n) => ['--skill-build', n]), ...s.audit.flatMap((n) => ['--skill-audit', n])] : [];
+  return s ? ['--skills-root', homeOf(p.runsRoot), ...s.build.flatMap((n) => ['--skill-build', n]), ...s.audit.flatMap((n) => ['--skill-audit', n])] : [];
 }
 
 /** The person's rules (see rules.ts). Which of them a run gets is decided when it starts, from its work folder. */
 export function ruleArgs(p: Project): string[] {
   const free = freeRulesFile(p.runsRoot);
-  return ['--rules-shared', sharedRulesDir(path.dirname(p.runsRoot)), '--rules-own', ownRulesDir(p.runsRoot),
+  return ['--rules-shared', sharedRulesDir(homeOf(p.runsRoot)), '--rules-own', ownRulesDir(p.runsRoot),
     ...Object.entries(p.options.rules ?? {}).flatMap(([n, c]) => ['--rule-choice', `${n}=${c}`]), ...(fs.existsSync(free) ? ['--rules', free] : [])];
 }
 
 /** An inspection: the request and the answer key live in the records folder, where no role can read them. */
 function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
   const o = p.options;
-  const a = ['loop', '--playbook', 'inspect', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot), p.options.preset), ...skillArgs(p),
+  const a = ['loop', '--playbook', 'inspect', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(homeOf(p.runsRoot), p.options.preset), ...skillArgs(p),
     '--request', path.join(inputsDir(p.runsRoot), 'request.md'), '--max-cost', String(maxCostUsd ?? o.maxCostUsd)];
   const key = path.join(inputsDir(p.runsRoot), 'expect.json');
   if (fs.existsSync(key)) a.push('--expect', key);
@@ -437,7 +439,7 @@ function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
 /** A quick fix of the findings an inspection run's person chose (see fixFromInspection.ts), on the same work folder. */
 export function fixArgs(p: Project, plan: { runId: string; request: string; spec: string; criteria: string }, maxCostUsd: number): string[] {
   const o = p.options;
-  const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, ...rolesArgs(path.dirname(p.runsRoot), p.options.preset), ...skillArgs(p),
+  const a = ['loop', '--playbook', 'quick-fix', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', plan.runId, ...rolesArgs(homeOf(p.runsRoot), p.options.preset), ...skillArgs(p),
     '--request', plan.request, '--spec', plan.spec, '--criteria', plan.criteria, '--max-cost', String(maxCostUsd), '--compare-base',
     '--code-review']; // a fix to existing code always gets an independent review (what the change makes grow, among others)
   a.push(...ruleArgs(p));
@@ -457,7 +459,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   const o: ProjectOptions = t
     ? { ...p.options, buildModel: t.models.build, coderModel: t.models.coder, auditModel: t.models.audit, singleBuilder: false, specReview: t.specReview, codeReview: t.codeReview, council: t.council, maxRounds: t.maxRounds }
     : p.options;
-  const a = ['loop', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot), p.options.preset), ...skillArgs(p),
+  const a = ['loop', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(homeOf(p.runsRoot), p.options.preset), ...skillArgs(p),
     '--spec', path.join(inputsDir(p.runsRoot), 'spec.md'), '--criteria', path.join(inputsDir(p.runsRoot), 'criteria.json'),
     '--max-cost', String(maxCostUsd ?? o.maxCostUsd), '--max-rounds', String(o.maxRounds)];
   a.push(...ruleArgs(p));
@@ -486,7 +488,7 @@ export function updateOptions(runsRoot: string, change: Partial<ProjectOptions>)
   const { playbook: _ignored, ...rest } = change ?? {};
   const next: Project = { ...p, options: checkOptions({ ...p.options, ...rest, ...(p.options.playbook ? { playbook: p.options.playbook } : {}) }) };
   if (!next.options.playbook) delete next.options.playbook;
-  if (next.options.preset) presetPath(path.dirname(runsRoot), next.options.preset);
+  if (next.options.preset) presetPath(homeOf(runsRoot), next.options.preset);
   fs.writeFileSync(projectFile(runsRoot), JSON.stringify(next, null, 2) + '\n');
   return next;
 }
@@ -513,7 +515,7 @@ export function createBlank(root: string, name: string, options: Partial<Project
  */
 export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
   const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId];
-  return settings ? [...a, '--new-settings', ...rolesArgs(path.dirname(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs(settings.options)] : a;
+  return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs(settings.options)] : a;
 }
 const modelArgs = (o: ProjectOptions): string[] => [
   ...(o.buildModel ? ['--build-model', o.buildModel] : []), ...(o.coderModel && !o.singleBuilder ? ['--coder-model', o.coderModel] : []), ...(o.auditModel ? ['--audit-model', o.auditModel] : []),

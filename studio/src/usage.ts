@@ -8,13 +8,14 @@
  * API keys: no vendor tells an ordinary key its balance. The person may note the balance they saw on the vendor's page; what the
  * studio spent since then is taken off. Use of the same key elsewhere is not in that figure.
  */
+import { cacheDir, projectsDir, settingsDir, studioHome, writeJson } from './places.ts';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { codexEnv } from './adapters/codex.ts';
 import { findBin, pathWithNode } from './bins.ts';
-import { studioHome, vendorOf, VENDORS, type Vendor } from './models.ts';
+import { vendorOf, VENDORS, type Vendor } from './models.ts';
 import type { RunRecord } from './record.ts';
 
 export interface UsageWindow { kind: '5h' | 'week' | 'other'; /** Which models it is for; null = all of them. */ scope: string | null; minutes: number | null; leftPct: number; resetsAt: string | null }
@@ -90,7 +91,7 @@ export async function askCodex(bin: string, ask: Ask = askCli): Promise<Pick<Pla
 
 const EMPTY: PlanUsage = { at: null, plan: null, windows: [], note: null, triedAt: null };
 const NOT_ASKED = '個人の契約の残りを他のアプリから読むことは、Google の担当者が公式フォーラムで「対応していない」と答えているため、ここには出しません';
-const planFile = () => path.join(studioHome(), 'usage.json');
+const planFile = () => path.join(cacheDir(studioHome()), 'usage.json');
 const saved = (): Partial<Record<Vendor, PlanUsage>> => { try { return JSON.parse(fs.readFileSync(planFile(), 'utf8')); } catch { return {}; } };
 export function planUsage(vendor: Vendor): PlanUsage { return vendor === 'google' ? { ...EMPTY, note: NOT_ASKED } : saved()[vendor] ?? EMPTY; }
 
@@ -118,10 +119,10 @@ export function refreshPlan(vendor: 'anthropic' | 'openai', maxAgeMs: number, as
 // ---- API keys ----
 
 /** Build output kept beside the records: large, and never holds one. */
-const HEAVY = new Set(['vm-cache', 'node_modules', '.git', '.build']);
+const HEAVY = new Set(['node_modules', '.git', '.build']);
 interface Spent { at: number; vendor: Vendor; model: string; api: boolean; usd: number }
 const seen = new Map<string, { mtime: number; spent: Spent | null }>();
-/** One entry per finished role run anywhere under the projects root. A record is read once. */
+/** One entry per finished role run in the studio folder. A record is read once. */
 export function spending(root: string): Spent[] {
   const out: Spent[] = [];
   const walk = (dir: string, depth: number) => {
@@ -137,8 +138,8 @@ export function spending(root: string): Spent[] {
       }
     }
   };
-  // Records only: the projects' own folders can be huge and hold none.
-  for (const e of fs.readdirSync(root, { withFileTypes: true })) if (e.isDirectory() && (e.name.endsWith('-studio-runs') || e.name.startsWith('.'))) walk(path.join(root, e.name), 5);
+  walk(projectsDir(root), 6);
+  for (const d of ['checks', 'guidance']) walk(path.join(cacheDir(root), d), 5); // not the copies for the roles: huge, and no records in them
   return out;
 }
 function readSpent(file: string, at: number): Spent | null {
@@ -150,7 +151,7 @@ function readSpent(file: string, at: number): Spent | null {
 }
 
 export interface ApiUsage { monthUsd: number; /** The balance the person noted, and what is left of it by the studio's own records. */ balance: { usd: number; at: string; leftUsd: number } | null }
-const balanceFile = (root: string) => path.join(root, 'studio-balance.json');
+const balanceFile = (root: string) => path.join(settingsDir(root), 'balance.json');
 const balances = (root: string): Partial<Record<Vendor, { usd: number; at: string }>> => { try { return JSON.parse(fs.readFileSync(balanceFile(root), 'utf8')); } catch { return {}; } };
 /** null takes the note away. */
 export function saveBalance(root: string, vendor: Vendor, usd: unknown): void {
@@ -158,7 +159,7 @@ export function saveBalance(root: string, vendor: Vendor, usd: unknown): void {
   if (usd === null) delete all[vendor];
   else if (typeof usd === 'number' && usd >= 0 && usd <= 100_000) all[vendor] = { usd, at: new Date().toISOString() };
   else throw new Error('残高は 0 以上のドルの数字で入れてください');
-  fs.writeFileSync(balanceFile(root), JSON.stringify(all, null, 2) + '\n');
+  writeJson(balanceFile(root), all);
 }
 
 export interface VendorUsage { vendor: Vendor; plan: PlanUsage; api: ApiUsage; /** This month, by model. List prices; with a subscription nothing is charged. */ models: { model: string; runs: number; apiUsd: number; planUsd: number }[] }

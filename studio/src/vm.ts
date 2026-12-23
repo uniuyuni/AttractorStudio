@@ -5,6 +5,7 @@
  * The VM has no network (its own firewall) and sees no host folder; only a copy of the workdir goes in, and only
  * screenshots come back.
  */
+import { secretsDir, toolsDir } from './places.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,9 +13,9 @@ import { Broker, int, name, q, type GuestHost, type HostResult } from './broker.
 import { writePlain } from './safeFs.ts';
 
 export const VM_DIR = '.studio-vm';
-const STUDIO_VM_HOME = path.join(os.homedir(), '.studio-vm');
-export const TART_BIN = path.join(STUDIO_VM_HOME, 'tart-2.43.0/tart.app/Contents/MacOS/tart');
-const SSH_KEY = path.join(STUDIO_VM_HOME, 'id_ed25519');
+const TART = 'tart-2.43.0/tart.app/Contents/MacOS/tart';
+export const tartBin = () => path.join(toolsDir(), TART);
+const sshKey = () => path.join(secretsDir(), 'vm', 'id_ed25519');
 
 const KEY_NAME = /^[a-z0-9-]{1,24}$/;
 /** Never `..`, an option, or anything a shell reads. */
@@ -212,11 +213,11 @@ export class VmBroker extends Broker {
 
   constructor(o: BrokerOptions) {
     super({ dir: VM_DIR, command: 'vm', what: 'the macOS test VM' }, o);
-    this.golden = o.golden; this.tart = o.tart ?? TART_BIN; this.cacheDir = o.cacheDir;
+    this.golden = o.golden; this.tart = o.tart ?? tartBin(); this.cacheDir = o.cacheDir;
   }
 
   private sshArgs(): string[] {
-    return ['-i', SSH_KEY, '-o', 'UserKnownHostsFile=/dev/null', '-o', 'StrictHostKeyChecking=no', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes'];
+    return ['-i', sshKey(), '-o', 'UserKnownHostsFile=/dev/null', '-o', 'StrictHostKeyChecking=no', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes'];
   }
 
   private async ssh(cmd: string, timeoutMs: number): Promise<HostResult> {

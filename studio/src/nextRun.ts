@@ -9,6 +9,7 @@
  * Playbooks for an existing project (catalog settings.existing) bring their own specification and criteria from
  * catalog/specs/ when the project has none, and a file rule (settings.guard) that the studio checks before every audit.
  */
+import { homeOf } from './places.ts';
 import { REOPENABLE } from './loopState.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -105,7 +106,7 @@ export function prepareNextRun(p: Project, n: NextRun, runId: string, c: Catalog
 export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c: Catalog = loadCatalog()): string[] {
   const pb = activePlaybook(c, n.playbook);
   const o = p.options;
-  const a = ['loop', '--playbook', pb.id, '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(path.dirname(p.runsRoot), p.options.preset), ...skillArgs(p),
+  const a = ['loop', '--playbook', pb.id, '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(homeOf(p.runsRoot), p.options.preset), ...skillArgs(p),
     '--request', f.request, '--max-cost', String(n.maxCostUsd)];
   if (f.spec) a.push('--spec', f.spec);
   if (f.criteria) a.push('--criteria', f.criteria);

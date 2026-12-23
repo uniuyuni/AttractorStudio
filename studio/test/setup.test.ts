@@ -41,7 +41,7 @@ test('CLI status asks only yes-or-no questions; a key goes to the keychain on st
     await assert.rejects(storeKey('codex', 'aaaaaaaaaaaaaaaaaaaaaaaa"\ndelete', run), /形ではありません/);
     await assert.rejects(storeKey('gemini', key, run), /知りません/);
     const l = loginCommand('codex', () => '/x/codex');
-    assert.equal(l.env.CODEX_HOME, path.join(process.env.STUDIO_HOME, 'codex'), 'not the person\'s everyday Codex home');
+    assert.equal(l.env.CODEX_HOME, path.join(process.env.STUDIO_HOME, 'secrets', 'codex'), 'not the person\'s everyday Codex home');
     assert.throws(() => loginCommand('gemini', () => '/x/gemini'), /サインインがありません/);
   } finally { delete process.env.STUDIO_HOME; }
 });
@@ -82,7 +82,7 @@ test('a skill is used only after approval, and any change to it takes the approv
   assert.throws(() => approveSkill(root, 'tidy-up', 'something else'), /変わりました/);
   approveSkill(root, 'tidy-up', s.meta.hash);
   assert.equal(skillInfo(root, 'tidy-up')!.approved, true);
-  fs.appendFileSync(path.join(root, 'skills/tidy-up/refs/list.md'), 'y');
+  fs.appendFileSync(path.join(root, 'settings/skills/tidy-up/refs/list.md'), 'y');
   assert.deepEqual([skillInfo(root, 'tidy-up')!.approved, skillInfo(root, 'tidy-up')!.changed], [false, true]);
   importSkill(root, path.join(src, 'tidy-up')); // the approved content again
   assert.equal(skillInfo(root, 'tidy-up')!.approved, true);
@@ -157,7 +157,7 @@ test('a skill with much reference data fits; a folder far too big is refused wit
 
 test('a project carries its skills to the loop', () => {
   const options = checkOptions({ skills: { build: ['a-b'], audit: ['c'] } });
-  const p = { schema: 1, name: 'p', createdAt: '', workdir: '/r/p', runsRoot: '/r/p-studio-runs', options } as Project;
+  const p = { schema: 1, name: 'p', createdAt: '', workdir: '/r/p', runsRoot: '/r/projects/p', options } as Project;
   const a = loopArgs(p, 'p-1');
   assert.deepEqual(a.slice(a.indexOf('--skills-root'), a.indexOf('--skills-root') + 6), ['--skills-root', '/r', '--skill-build', 'a-b', '--skill-audit', 'c']);
   assert.equal(checkOptions({ skills: { build: [], audit: [] } }).skills, undefined);
@@ -201,7 +201,7 @@ test('a combination is saved under a name, used by the projects that name it, an
 
     const no = await call('POST', '/api/preset-remove', { id });
     assert.equal(no.code, 400); assert.match(no.data.error, /demo/);
-    fs.rmSync(path.join(root, 'studio-presets', `${id}.json`)); // by hand
+    fs.rmSync(path.join(root, 'settings', 'presets', `${id}.json`)); // by hand
     assert.equal((await call('GET', '/api/projects')).code, 200);
     const gone = await call('POST', '/api/dispatch', { project: 'demo' });
     assert.equal(gone.code, 409); assert.match(gone.data.error, /組み合わせが見つかりません/);

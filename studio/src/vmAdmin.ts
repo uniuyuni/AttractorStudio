@@ -4,12 +4,13 @@
  * (tmp-studio-*, stopped, while no run is going) and needs the person's two presses in the GUI.
  * Installing Tart itself (scripts/vm-setup.sh) stays in the Terminal.
  */
+import { cacheDir, studioHome } from './places.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { findSdk } from './android.ts';
-import { TART_BIN } from './vm.ts';
+import { tartBin } from './vm.ts';
 
 export interface VmRow { name: string; state: string; sizeGb: number | null; kind: 'golden' | 'project' | 'leftover' | 'temp' | 'other'; usedBy: string[] }
 export interface VmRecipe { id: string; label: string; /** Run in this order. */ scripts: string[]; detail: string; xcode?: boolean;
@@ -19,7 +20,6 @@ export interface VmRecipe { id: string; label: string; /** Run in this order. */
 
 export const GOLDEN = 'studio-gui-base';
 export const LEFTOVER_RE = /^tmp-studio-[a-z0-9]+-[a-z0-9]+$/;
-export const VM_LOG_DIR = path.join(os.homedir(), 'Prototype', 'AttractorStudio', 'vm-logs');
 
 /** What a project VM can be made with (paths inside studio/). */
 export const RECIPES: VmRecipe[] = [
@@ -32,7 +32,7 @@ export const RECIPES: VmRecipe[] = [
   { id: 'python-kivy', label: 'Python と Kivy', scripts: ['trials/color-enhancer/vm-prepare.sh'], detail: '色補正の題材で使った Python の画面アプリ用です。' },
 ];
 
-export const tartAvailable = (tart = TART_BIN) => fs.existsSync(tart);
+export const tartAvailable = (tart = tartBin()) => fs.existsSync(tart);
 
 /** Parses `tart list --format json` (field names differ a little between Tart versions). */
 export function parseTartList(json: string, projectVms: Record<string, string[]>): VmRow[] {
@@ -48,14 +48,14 @@ export function parseTartList(json: string, projectVms: Record<string, string[]>
   }).filter((r) => r.name);
 }
 
-export function listVms(projectVms: Record<string, string[]>, tart = TART_BIN): { available: boolean; vms: VmRow[] } {
+export function listVms(projectVms: Record<string, string[]>, tart = tartBin()): { available: boolean; vms: VmRow[] } {
   if (!tartAvailable(tart)) return { available: false, vms: [] };
   const out = execFileSync(tart, ['list', '--format', 'json'], { encoding: 'utf8', timeout: 30_000 });
   return { available: true, vms: parseTartList(out, projectVms) };
 }
 
 /** Deletes one leftover; refuses anything else. */
-export function deleteLeftover(name: string, anyRunGoing: boolean, projectVms: Record<string, string[]>, tart = TART_BIN): void {
+export function deleteLeftover(name: string, anyRunGoing: boolean, projectVms: Record<string, string[]>, tart = tartBin()): void {
   if (!LEFTOVER_RE.test(name)) throw new Error('ここで消せるのは、実行が残した使い捨ての写し（tmp-studio-…）だけです');
   if (anyRunGoing) throw new Error('実行中の回があります。その VM かもしれないので、終わってから消してください');
   const row = listVms(projectVms, tart).vms.find((v) => v.name === name);
@@ -64,7 +64,7 @@ export function deleteLeftover(name: string, anyRunGoing: boolean, projectVms: R
   execFileSync(tart, ['delete', name], { timeout: 120_000 });
 }
 
-export const vmLogFile = (name: string) => path.join(VM_LOG_DIR, `prepare-${name}.log`);
+export const vmLogFile = (name: string) => path.join(cacheDir(studioHome()), 'vm-logs', `prepare-${name}.log`);
 
 /** The command that makes (or updates) a project VM; serve.ts starts it detached. */
 export function prepareCommand(studioDir: string, name: string, recipeId: string, reuse: boolean, host: { xcodePath?: () => string; sdk?: string | null; projectDir?: string } = {}):

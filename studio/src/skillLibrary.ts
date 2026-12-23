@@ -1,13 +1,14 @@
 /**
  * The person's skill library: procedures a role can be given, in the open Agent Skills form (a folder with SKILL.md).
  *
- *   <projects root>/skills/<name>/            the skill as it was brought in
- *   <projects root>/skills/<name>.studio.json where it came from, its hash, and the hash the person approved
+ *   settings/skills/<name>/            the skill as it was brought in
+ *   settings/skills/<name>.studio.json where it came from, its hash, and the hash the person approved
  *
  * A skill is text that steers an agent, so: only the person brings one in and approves it, after seeing all of it;
  * the approval is for that exact content (any change needs a new one); and its scripts only ever run where the role
  * runs, inside the confinement. Projects switch approved skills on, separately for the makers and for the checkers.
  */
+import { cacheDir, settingsDir } from './places.ts';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -27,7 +28,7 @@ const TEXT = /\.(md|txt|json|ya?ml|toml|py|js|mjs|ts|sh|rb|swift|css|html|csv|xm
 export interface SkillMeta { source: string; importedAt: string; hash: string; approvedHash?: string; approvedAt?: string }
 export interface SkillInfo { name: string; description: string; files: { path: string; bytes: number }[]; meta: SkillMeta; approved: boolean; /** Approved once, changed since. */ changed: boolean; warnings: string[]; /** Signs of hidden or hostile instructions: approved only one by one, after reading. */ serious: boolean; inline: boolean; /** The automatic check of exactly this content (skillScan.ts); null = not done. */ scan: SkillScan | null }
 
-export const libraryDir = (root: string) => path.join(root, 'skills');
+export const libraryDir = (root: string) => path.join(settingsDir(root), 'skills');
 const dirOf = (root: string, name: string) => path.join(libraryDir(root), checkName(name));
 const metaFile = (root: string, name: string) => path.join(libraryDir(root), `${checkName(name)}.studio.json`);
 function checkName(name: unknown): string {
@@ -256,7 +257,7 @@ export function localSkills(root: string, home = os.homedir()): FoundSkill[] {
 /** The same finds, compared again with what is in the library now. */
 export const refound = (root: string, list: FoundSkill[]): FoundSkill[] => list.map((f) => (fs.existsSync(path.join(f.from, 'SKILL.md')) ? found(root, f.from, f.place) : f));
 
-const fetchDir = (root: string) => path.join(root, '.skill-fetch');
+const fetchDir = (root: string) => path.join(cacheDir(root), 'skill-fetch');
 
 /** `https://github.com/OWNER/REPO` or a folder in it (`/tree/BRANCH/PATH`). */
 export function parseGitHub(url: string): { repo: string; branch: string | null; sub: string } {

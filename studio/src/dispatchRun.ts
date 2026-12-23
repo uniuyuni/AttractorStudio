@@ -58,7 +58,7 @@ export async function dispatchTeam(o: DispatchOptions): Promise<{ ok: boolean; f
 
   // An empty folder beside the project's snapshots: the dispatcher reads nothing of the project but this prompt.
   const stamp = now().replace(/[^0-9]/g, '').slice(0, 14);
-  const scratch = path.join(snapshotsRootOf(p.runsRoot, p.workdir), `dispatch-${stamp}`);
+  const scratch = path.join(snapshotsRootOf(p.runsRoot), `dispatch-${stamp}`);
   fs.rmSync(scratch, { recursive: true, force: true });
   fs.mkdirSync(scratch, { recursive: true });
   const records = path.join(o.runsRoot, 'dispatch');

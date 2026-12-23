@@ -39,7 +39,7 @@ test('a role follows its vendor\'s billing, and the choice is passed on only onc
   saveRoles(root, { billing, models: { build: 'claude-opus-5-5', audit: 'gpt-6.3-astra' }, council: { members: ['claude-opus-5-5', 'gemini-4-carbon'], chair: 'claude-opus-5-5' } });
   const r = rolesFor(root);
   assert.equal(r.audit.auth, 'subscription');
-  assert.deepEqual(rolesArgs(root), ['--roles', path.join(root, 'studio-roles.json')]);
+  assert.deepEqual(rolesArgs(root), ['--roles', path.join(root, 'settings', 'roles.json')]);
   assert.deepEqual(clisOf(r).map((c) => `${c.cli}:${c.auth}`).sort(), ['agy:subscription', 'claude:apiKey', 'codex:subscription']);
   assert.throws(() => saveRoles(root, { billing, models: { build: 'gpt-99', audit: 'claude-opus-5-5' } }), /not in the studio's list/);
   assert.throws(() => parseRoles({ schema: 1, billing: { openai: 'free' }, build: { model: 'a' }, audit: { model: 'a' }, preflight: { model: 'a' } }), /billing\.openai/);

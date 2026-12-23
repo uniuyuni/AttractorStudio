@@ -7,14 +7,15 @@
  *   patterns, report that a known pattern was seen again, and say for each pattern that was given to this run whether
  *   it helped, hurt or showed nothing. It only gives signals; the numbers below decide.
  * - A pattern at or above APPLY_AT is given to the roles it names, inside their instructions ("Learned patterns").
- * - Two stores: the project's own (`<runs root>/project/instincts.json`) and the common one (studio/data/instincts.json).
+ * - Two stores: the project's own (`<runs root>/project/instincts.json`) and the common one (data/instincts.json of the studio folder).
  * - A pattern that stays high over several uses is offered to the person as a skill; it never becomes one by itself.
  */
+import { dataDir, homeOf } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const COMMON_INSTINCTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'instincts.json');
+export const commonInstinctsFile = (runsRoot: string) => path.join(dataDir(homeOf(runsRoot)), 'instincts.json');
 export const projectInstinctsFile = (runsRoot: string) => path.join(runsRoot, 'project', 'instincts.json');
 
 export const START = 0.3;

@@ -68,7 +68,7 @@ Google's models run on Antigravity CLI (`agy`) with either billing [7]; Gemini C
    `codex debug models`, Google's API or `agy models`. It reports newer versions, new lines and models about to end.
 2. `studio models-refresh`: one web reader, at most $1, started by the person. It drafts prices and scores. The
    studio checks the draft: a new or changed price needs the vendor's own page as its source, and no model may disappear.
-3. The person approves in the GUI. The approved list is `~/.attractorstudio/models.json`; it is merged with
+3. The person approves in the GUI. The approved list is `~/.attractorstudio/settings/models.json`; it is merged with
    `config/models.json`, and the one checked later wins.
 
 5. https://officechai.com/ai/claude-opus-5-6-benchmarks-sonnet-5-6-benchmarks/
@@ -77,8 +77,8 @@ Google's models run on Antigravity CLI (`agy`) with either billing [7]; Gemini C
 
 ## 2026-12-22 (night): no built-in combinations; the person saves their own
 The owner asked for it. The tables above stay as advice; nothing in the GUI offers them any more. A combination (models of all
-roles, council, billing) is saved under a name in `<projects root>/studio-presets/`, and a project may name one
-(`preset` in its settings); every other project uses the choice in `studio-roles.json`, or `config/roles.json`.
+roles, council, billing) is saved under a name in `settings/presets/`, and a project may name one
+(`preset` in its settings); every other project uses the choice in `settings/roles.json`, or `config/roles.json`.
 A project whose combination is gone does not start: it never falls back to other models by itself.
 
 ### Google's models, by plan
@@ -92,6 +92,6 @@ studio adds `-high`. In Antigravity, Helium and Hydrogen are on every plan, Carb
 10. https://cloud.google.com/model-garden/pricing ; Helium, Carbon, Neon, Hydrogen: https://ai.google.dev/gemini-api/docs/pricing
 
 ## 2026-12-22 (midnight): effort per role
-Each role in `studio-roles.json` or a combination may have an `effort` (low to max); the council has one for all its seats. Without it the CLI's own
+Each role in `settings/roles.json` or a combination may have an `effort` (low to max); the council has one for all its seats. Without it the CLI's own
 default is used (`defaultEffort` in `config/models.json`: medium for Claude, low or medium for GPT in Codex, high for Gemini as the studio asks for it).
 A level the model lacks becomes the highest one below it. No level is recommended yet: nothing has been measured here.

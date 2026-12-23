@@ -5,6 +5,7 @@
  * (sent in a custom header, which a page on another site cannot send without a CORS preflight that is never granted).
  * Runs are started detached, so they keep going when the page or this server is closed.
  */
+import { cacheDir, ensureHome, projectsDir, workBase } from './places.ts';
 import { describeToolkits, TOOLKITS } from './toolkits.ts';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -101,7 +102,7 @@ export function suggestedAllowRead(execPath = process.execPath, home = os.homedi
 
 export function createServer(o: ServeOptions): { server: http.Server; token: string } {
   const token = o.token ?? randomBytes(16).toString('hex');
-  const root = fs.realpathSync(o.root);
+  const root = ensureHome(fs.realpathSync(o.root));
   const spawner = o.spawner ?? realSpawner;
   const allowedHosts = () => {
     const port = (server.address() as { port: number } | null)?.port ?? o.port;
@@ -110,7 +111,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
 
   const runsRootOf = (name: unknown) => {
     if (typeof name !== 'string' || !SAFE.test(name)) throw new HttpError(400, 'プロジェクトの名前が正しくありません');
-    const r = path.join(root, `${name}-studio-runs`);
+    const r = path.join(projectsDir(root), name);
     if (!fs.existsSync(r)) throw new HttpError(404, 'そのプロジェクトはありません');
     return r;
   };
@@ -172,7 +173,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   };
   const historyGui = (runsRoot: string) => path.join(historyDir(runsRoot), 'gui.json');
   const preflightGui = (runsRoot: string) => path.join(runsRoot, 'preflight', 'gui.json');
-  const vmJobsDir = () => path.join(root, '.vm-jobs');
+  const vmJobsDir = () => path.join(cacheDir(root), 'vm-jobs');
   const projectVms = (): Record<string, string[]> => {
     const m: Record<string, string[]> = {};
     for (const pb of listProjects(root)) if (pb.project?.options.vm) (m[pb.project.options.vm] ??= []).push(pb.name);
@@ -221,7 +222,6 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     // doing), and what waits for the person.
     'GET /api/projects': () => {
       return {
-        root,
         projects: listProjects(root).map((p) => {
           const look = readLook(p.runsRoot);
           return {
@@ -238,7 +238,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'GET /api/defaults': () => {
       const roles = rolesFor(root);
       const leads = (r: typeof roles) => ({ build: r.build.model, coder: r.coder?.model ?? null, audit: r.audit.model });
-      return { root, models: modelCatalog().models.map((m) => ({ id: m.id, label: m.label, vendor: m.vendor, price: m.price })), pay: payInfo(roles), options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: listSkills(root).filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: leads(roles), presets: listPresets(root).map((p) => ({ id: p.id, label: p.label, roles: leads(p.roles), pay: payInfo(p.roles) })) };
+      return { workBase: workBase(root), models: modelCatalog().models.map((m) => ({ id: m.id, label: m.label, vendor: m.vendor, price: m.price })), pay: payInfo(roles), options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: listSkills(root).filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: leads(roles), presets: listPresets(root).map((p) => ({ id: p.id, label: p.label, roles: leads(p.roles), pay: payInfo(p.roles) })) };
     },
     'GET /api/run': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));

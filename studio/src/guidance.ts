@@ -2,8 +2,9 @@
  * Short notes on how to work well with each vendor's agent, taken from the vendor's own pages (guidance/<vendor>.md).
  * The part "For the role" goes into the instructions of every role that runs on that vendor's model; the part 要点 is
  * for the person. `studio guidance-refresh` reads the pages again and drafts an update; only a person's approval in
- * the GUI puts it to use (kept in <projects root>/guidance, so the repository's own notes stay as they are).
+ * the GUI puts it to use (kept in settings/guidance, so the repository's own notes stay as they are).
  */
+import { settingsDir } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +44,7 @@ export function guidanceProblems(g: Guidance, vendor: Vendor): string[] {
   return p;
 }
 
-export const guidanceDir = (root: string) => path.join(root, 'guidance');
+export const guidanceDir = (root: string) => path.join(settingsDir(root), 'guidance');
 const approvedFile = (root: string, v: Vendor) => path.join(guidanceDir(root), `${v}.md`);
 export const draftFileOf = (root: string, v: Vendor) => path.join(guidanceDir(root), `${v}.draft.md`);
 

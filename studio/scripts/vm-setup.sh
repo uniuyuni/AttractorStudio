@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-time setup of the macOS VM used for GUI checks (run by the person in Terminal).
 #
-# - installs Tart 2.43.0 into ~/.studio-vm (Apple Virtualization framework;
+# - installs Tart 2.43.0 into ~/.attractorstudio/tools (Apple Virtualization framework;
 #   Apple Silicon only), from the release archive, hash-checked
 # - downloads a macOS 15 base image once (about 25 GB) and makes a golden copy
 #   "studio-gui-base": 4 CPUs, 6 GB memory, an SSH key of its own, cliclick,
@@ -11,19 +11,17 @@
 # - opens the VM's window once so the person can allow screen recording
 # - reboots the VM and checks that the firewall is still on
 #
-# Usage: scripts/vm-setup.sh [LOG_DIR]   (default ~/Prototype/AttractorStudio/vm-logs)
+# Usage: scripts/vm-setup.sh [LOG_DIR]   (default ~/.attractorstudio/cache/vm-logs)
 set -euo pipefail
 BASE_IMAGE=${BASE_IMAGE:-ghcr.io/cirruslabs/macos-sequoia-base:latest}
 GOLD=${GOLD:-studio-gui-base}
-DIR="$HOME/.studio-vm"
-LOGDIR=${1:-$HOME/Prototype/AttractorStudio/vm-logs}
+. "$(dirname "$0")/places.sh"
+LOGDIR=${1:-$VM_LOGS}
 TART_VERSION=2.43.0
 TART_SHA256=5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411
-TART="$DIR/tart-$TART_VERSION/tart.app/Contents/MacOS/tart"
-KEY="$DIR/id_ed25519"
 SSH_OPTS=(-i "$KEY" -o UserKnownHostsFile="$DIR/known_hosts" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o LogLevel=ERROR)
 
-mkdir -p "$DIR" "$LOGDIR"; chmod 700 "$DIR"
+mkdir -p "$DIR" "$LOGDIR" "$(dirname "$KEY")"; chmod 700 "$DIR" "$(dirname "$KEY")"
 exec > >(tee "$LOGDIR/setup.log") 2>&1
 
 # Tart itself runs on macOS 13+. The Homebrew formula also pulls softnet, which

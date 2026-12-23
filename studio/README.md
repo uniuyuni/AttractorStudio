@@ -17,20 +17,36 @@ pixi run --manifest-path ../pixi.toml node src/cli.ts loop --workdir DIR --spec 
 pixi run --manifest-path ../pixi.toml node src/cli.ts loop ... --playbook quick-fix --request request.md   # a small change to existing code
 pixi run --manifest-path ../pixi.toml node src/cli.ts dispatch --project RUNS_ROOT [--request F] [--max-cost USD]  # propose a team (GUI projects)
 pixi run --manifest-path ../pixi.toml node src/cli.ts record --log F --workdir DIR --role NAME --out F
-pixi run --manifest-path ../pixi.toml node --test test/              # unit tests (no CLI is started)
+pixi run --manifest-path ../pixi.toml node --test test/              # unit tests (no CLI is started; set STUDIO_HOME to an empty folder, as `npm test` does)
 pixi run --manifest-path ../pixi.toml node_modules/.bin/tsc -p tsconfig.json   # type check
 ```
 
 - `run` always preflights first with the same settings; a single failed probe means the production CLI is **not** started (exit 2).
 - `--auth apiKey` reads keychain service `anthropic-api-key` at launch, passes it by env only, and requires `--budget`. `subscription` strips any API-key variable from the child env.
-- Records go to `<workdir>-studio-runs/runs/<id>/` (override with `--runs-root`; must not contain / be inside the workdir): `criteria.md`, `config/settings.json`, `preflight/…`, `rounds/NN-<role>.{jsonl,err,record.json}`. Reuse `--id` for later rounds of one effort.
+- Records go to `<workdir>-studio-runs/runs/<id>/` (started from the GUI: `projects/<name>/runs/<id>/` in the studio folder, see below; override with `--runs-root`; must not contain / be inside the workdir): `criteria.md`, `config/settings.json`, `preflight/…`, `rounds/NN-<role>.{jsonl,err,record.json}`. Reuse `--id` for later rounds of one effort.
+
+## Where things are kept (`src/places.ts`)
+
+One folder, `~/.attractorstudio` (`serve --root DIR` or `STUDIO_HOME` for another):
+
+| folder | what | |
+|---|---|---|
+| `settings/` | the person's skills, rules, rule samples, instructions, models | back up; may be a git repository |
+| `projects/<name>/` | one project's settings, inputs and run records | back up |
+| `data/` | lessons over all projects, the ledger | back up |
+| `cache/` | copies for the roles, VM build output, logs | may be deleted while nothing runs |
+| `tools/`, `secrets/` | Tart, the skill checker; Codex sign-in, the VM key | can be made again; `secrets/` never into git |
+
+A new project's own folder is `~/Projects/<name>` unless the person names one (`DIR/work/<name>` with another studio folder).
+Do not make `~/.attractorstudio` itself a git repository: the copies in `cache/` would then lie inside it, and the roles' searches would follow its ignore rules.
+The first `serve` moves what older versions kept elsewhere (`src/moveHome.ts`): copy, compare, then use; the originals stay.
 
 ## The loop (step 2)
 
 `loop` = preflight → builder → commit → snapshot → auditor → check → judge → next round, until **done** or an abort (stalled / limit / regression / audit-invalid / preflight-failed). Done and aborted are never mixed up: see `summary.md` / `summary.json` in the run folder.
 
 - Spec and criteria (`trials/mdtoc/` is an example) are copied into `<run>/loop/`. Criteria format: `criteria.json` (`id`, `text`, `required`, `how` per item). The auditor writes `audit.json` (verdict + non-empty evidence for every id, findings, claim checks, mutation results); an unusable audit is redone once.
-- The facilitator (not the CLI) commits the workdir around each round and, for the auditor, exports the round's commit into `<workdir>-studio-snapshots/<id>/…`. The auditor is confined to that snapshot and never sees the original folder or its history. A regression reverts the workdir to the last accepted commit and redoes the round once.
+- The facilitator (not the CLI) commits the workdir around each round and, for the auditor, exports the round's commit into the studio folder's `cache/snapshots/…/<id>/`. The auditor is confined to that snapshot and never sees the original folder or its history. A regression reverts the workdir to the last accepted commit and redoes the round once.
 - Judge rules (`src/judge.ts`, pure): regression > done > stalled > limit > progress/flat. Defaults: 3 rounds, $15, 45 min per run, 4.5 h total. Each run's budget flag = what is left of the $15.
 - Crash-safe: `<run>/loop/state.json` is saved after every step; run `loop` again with the same `--id` and the next step is derived from it (`nextStep`).
 
@@ -85,7 +101,7 @@ The dispatcher (`studio dispatch`, or the GUI's "今回の進め方" card) reads
 - **Whole-project review** (`review`, `src/review.ts`): five reviewers, one per subject (code, error handling, tests, type design, comments), read a fresh copy of the project each, all at once, using the agent texts of Anthropic's PR Review Toolkit (`vendor/pr-review-toolkit`, unchanged) under `prompts/whole-review.md`, which turns a diff review into a whole-project one. Their findings are numbered together, a verifier reproduces them in batches of 10 and names duplicates, and the person picks what to fix as after an inspection. The person can leave reviewers out (`--reviewer`). 35% of the cap is kept for the verifier. The toolkit's `code-simplifier` changes code and is not used.
 - **Project chat** (`src/chat.ts`, `studio chat`): a cheap confined concierge (config `concierge`) reads a digest of the project only, answers, asks back with one choice, and may propose a next run. Run starts and ends appear in the same timeline. A message can also go to a running run: it reaches the next role as a decision.
 - **Earlier conversations** (`src/transcripts.ts`, `studio digest`): the person picks Claude Code / Codex sessions about the project's original folder; the studio copies only the message text, masks secrets, and the summarizer writes a history draft; the approved `project/history.md` goes to the concierge.
-- **Import** (`src/importFolder.ts`): copy a folder into the projects root (git: clone with history, remote removed; otherwise a copy without caches) and register it as existing code.
+- **Import** (`src/importFolder.ts`): copy a folder to `~/Projects/<name>` or a place the person names (git: clone with history, remote removed; otherwise a copy without caches) and register it as existing code.
 - **Settings and preflight**: the project's settings can be changed between runs; "preflight only" runs the confinement check with the current settings.
 - **VMs** (`src/vmAdmin.ts`, page "VM"): list, make a project VM from a recipe (runs `scripts/vm-prepare.sh` with its log), delete leftovers of broken runs (`tmp-studio-*`, stopped, no run going). Build output (`.build`) is kept between throwaway VMs in `<records>/vm-cache`. With a test command and a VM, the starting version's tests run once in a VM and every role gets the result (`--test-cmd`). Roles wait for long VM jobs with `vm wait NAME`.
 - **Version notice**: after a `git pull`, the page says the server needs a restart.
@@ -96,9 +112,9 @@ Every role prompt is framed with: (1) `rules/fixed.md`, the same for every role 
 
 **The person's rules** (`src/rules.ts`, page "ルール" and each project's settings): coding conventions and folder structure, one Markdown file per subject, with `globs` in its head saying which files it is about (the form of rulesync and Claude Code). Shared rules are in `<projects root>/rules/`, a project's own in `<records>/project/rules/` (the same name replaces the shared one), its free notes in `<records>/project/rules.md`. A run gets a rule when its work folder has matching files (all of them while the folder has no source yet); a project can set one to always or never. `rules/library/` holds samples for Swift, Python, TypeScript and Kotlin/Android, used only once the person adds them. Inspections do not get the rules.
 
-**The person's standing instructions** (`<projects root>/studio-instructions.md`, page "ルール"): the studio's counterpart of a global AGENTS.md.
+**The person's standing instructions** (`settings/instructions.md`, page "ルール"): the studio's counterpart of a global AGENTS.md.
 Every framed role of every project gets them right after the fixed rules, which win over them. The studio's own texts (fixed rules, notes, role prompts) can be read at `#/instructions` but not changed there: the code parses the forms they ask for.
-Samples the person changed or added are in `<projects root>/rule-library/`; the repository's `rules/library/` stays as it came. `rules/fixed.ja.md` is a reading copy: change it together with `rules/fixed.md`. `prompts/summary.ja.json` holds a Japanese summary of each role's prompt with the prompt's hash; a test fails when a prompt changed and its summary was not looked at.
+Samples the person changed or added are in `settings/rule-library/`; the repository's `rules/library/` stays as it came. `rules/fixed.ja.md` is a reading copy: change it together with `rules/fixed.md`. `prompts/summary.ja.json` holds a Japanese summary of each role's prompt with the prompt's hash; a test fails when a prompt changed and its summary was not looked at.
 
 **What is left** (`src/usage.ts`, the bar at the bottom, `#/usage/<vendor>`): Claude and Codex are asked for their five-hour and weekly windows every five minutes while a page is open, without running a model; Gemini is not asked. No vendor tells an API key its balance, so the person may note it and the studio takes off what its own run records say it spent (`<projects root>/studio-balance.json`).
 
@@ -106,7 +122,7 @@ Samples the person changed or added are in `<projects root>/rule-library/`; the 
 
 **A branch of its own** (`--own-branch`, off by default; the GUI has it under 「次を始める」 for a folder used in place): a run that changes files makes `studio/<run id>` from the current branch before its first commit and leaves the folder there. The run's page then offers to go back, or to move the first branch forward to the work (fast-forward only). The studio never deletes or pushes a branch.
 
-**Subscription windows** (`src/planGate.ts`): no role is started while less than 10% of a window is left (`<projects root>/studio-plan.json`, `#/usage/<vendor>`; 0 = off; only Claude and Codex can be asked), and a role that ran into the limit is done again when the window is back. The run waits by itself, up to its time limit in all; beyond that it stops with `plan-window` and can be taken up again.
+**Subscription windows** (`src/planGate.ts`): no role is started while less than 10% of a window is left (`settings/plan.json`, `#/usage/<vendor>`; 0 = off; only Claude and Codex can be asked), and a role that ran into the limit is done again when the window is back. The run waits by itself, up to its time limit in all; beyond that it stops with `plan-window` and can be taken up again.
 
 ## Hand-over (STATUS.md)
 
@@ -120,7 +136,7 @@ After every step the facilitator rewrites `STATUS.md` in the work folder (not co
 
 For apps with windows (the confinement cannot open them, and widening it opens a way out):
 
-1. `scripts/vm-setup.sh` once: Tart into `~/.studio-vm`, a golden macOS 15 VM `studio-gui-base` with no
+1. `scripts/vm-setup.sh` once: Tart into `~/.attractorstudio/tools`, a golden macOS 15 VM `studio-gui-base` with no
    network (its own firewall), no host folders, and the screen-recording grant.
 2. One VM for everything (`studio-dev`: Xcode, Python with Kivy, Node), from the page "VM" or with
    `scripts/vm-prepare.sh NAME SCRIPT[,SCRIPT...]`: a copy with the runtimes installed; the network is open only while

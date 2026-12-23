@@ -1,16 +1,17 @@
 /**
  * The person's own rules for how code is written and laid out: coding conventions and folder structure, per language.
  *
- *   <projects root>/rules/<name>.md         shared: for every project
+ *   settings/rules/<name>.md         shared: for every project
  *   <records>/project/rules/<name>.md       one project's: added to the shared ones; the same name takes its place
  *   <records>/project/rules.md              one project's free text, always given
  *   rules/library/<name>.md                 samples that come with the studio; used only once the person adds them
- *   <projects root>/rule-library/<name>.md  the person's samples: new ones, and changed versions of the studio's
+ *   settings/rule-library/<name>.md  the person's samples: new ones, and changed versions of the studio's
  *
  * A rule is a Markdown file whose head says which files it is about (`globs`, or `paths` as Claude Code writes it), the
  * form rulesync and Claude Code use, so existing files fit. A run gets a rule when its work folder has such files; the
  * person can also set one to always or never per project. The run keeps the text it started with (loop/context.json).
  */
+import { settingsDir } from './places.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +28,7 @@ const LONG_CHARS = 4000;
 export type RuleChoice = 'always' | 'never';
 export interface Rule { name: string; description: string; globs: string[]; sources: string[]; /** Without the head: what a role gets. */ body: string; text: string }
 
-export const sharedRulesDir = (root: string) => path.join(root, 'rules');
+export const sharedRulesDir = (root: string) => path.join(settingsDir(root), 'rules');
 export const ownRulesDir = (runsRoot: string) => path.join(runsRoot, 'project', 'rules');
 export const freeRulesFile = (runsRoot: string) => path.join(runsRoot, 'project', 'rules.md');
 
@@ -68,7 +69,7 @@ export function readRules(dir: string): Rule[] {
   return fs.readdirSync(dir).filter((f) => f.endsWith('.md') && RULE_NAME.test(f.slice(0, -3))).sort()
     .map((f) => parseRule(f.slice(0, -3), fs.readFileSync(path.join(dir, f), 'utf8')));
 }
-export const ownLibraryDir = (root: string) => path.join(root, 'rule-library');
+export const ownLibraryDir = (root: string) => path.join(settingsDir(root), 'rule-library');
 /** `origin`: the studio's sample as it came, the person's version of one, or the person's own. */
 export interface Sample extends Rule { origin: 'studio' | 'changed' | 'own' }
 export function libraryRules(root: string): Sample[] {

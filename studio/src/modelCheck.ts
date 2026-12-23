@@ -3,8 +3,9 @@
  *   1. check    free, no model runs: ask each vendor which models exist and compare them with ours. `studio models-check`
  *   2. refresh  one web reader (at most $1) looks up price, benchmark and use, and drafts the next list.
  * Nothing changes until the person approves the draft in the GUI. The approved list lives in the studio's home
- * (~/.attractorstudio/models.json), so every run finds it, wherever its project is.
+ * (settings/models.json), so every run finds it, wherever its project is.
  */
+import { cacheDir, guidanceWork, settingsDir, studioHome, writeJson } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runQuick } from './accounts.ts';
@@ -13,7 +14,7 @@ import { readKeychain } from './auth.ts';
 import { findBin } from './bins.ts';
 import type { Launch } from './drafts.ts';
 import { OFFICIAL } from './guidance.ts';
-import { modelCatalog, ownCatalogFile, studioHome, VENDORS, vendorOf, type ModelCatalog, type ModelInfo, type Vendor } from './models.ts';
+import { modelCatalog, ownCatalogFile, VENDORS, vendorOf, type ModelCatalog, type ModelInfo, type Vendor } from './models.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 
 export const REFRESH_BUDGET_USD = 1;
@@ -117,12 +118,10 @@ export async function checkModels(d: CheckDeps = {}, now = new Date().toISOStrin
   };
 }
 
-const file = (name: string) => path.join(studioHome(), name);
-export const checkFile = () => file('model-check.json');
-const ignoredFile = () => file('model-ignored.json');
-const draftFile = () => file('models.draft.json');
+export const checkFile = () => path.join(cacheDir(studioHome()), 'model-check.json');
+const ignoredFile = () => path.join(settingsDir(studioHome()), 'models-ignored.json');
+const draftFile = () => path.join(cacheDir(studioHome()), 'models.draft.json');
 const readJson = <T>(f: string): T | null => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) as T; } catch { return null; } };
-const writeJson = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); fs.writeFileSync(f, JSON.stringify(v, null, 2) + '\n'); };
 /** A vendor that could not be asked this time keeps the list of the last time it could, with the reason beside it. */
 export function saveCheck(c: ModelCheck): void {
   const last = readJson<ModelCheck>(checkFile());
@@ -194,8 +193,8 @@ export function catalogChanges(next: ModelCatalog, now: ModelCatalog): { added: 
 /** One web reader, confined like the external researcher, writes models.json in an empty folder. */
 export async function refreshModels(root: string, model: string, launch: Launch, now = new Date().toISOString()): Promise<{ ok: boolean; problems: string[]; costUsd: number }> {
   const id = `models-${now.replace(/[^0-9]/g, '').slice(0, 14)}`;
-  const records = path.join(root, 'guidance', 'records');
-  const workdir = path.join(root, 'guidance', 'work', id);
+  const records = path.join(guidanceWork(root), 'records');
+  const workdir = path.join(guidanceWork(root), 'work', id);
   fs.mkdirSync(workdir, { recursive: true });
   fs.mkdirSync(records, { recursive: true });
   const current = modelCatalog();

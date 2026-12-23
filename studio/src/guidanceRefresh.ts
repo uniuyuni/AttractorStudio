@@ -2,17 +2,18 @@
  * Brings a vendor's note (guidance.ts) up to date: one web reader, confined like the external researcher (no shell, an
  * empty folder, nothing of any project), reads the vendor's official pages and writes a draft. The person approves it.
  */
+import { guidanceWork } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Launch } from './drafts.ts';
-import { guidanceDir, guidanceText, OFFICIAL, REFRESH_BUDGET_USD, saveDraft } from './guidance.ts';
+import { guidanceText, OFFICIAL, REFRESH_BUDGET_USD, saveDraft } from './guidance.ts';
 import type { Vendor } from './models.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 
 export async function refreshGuidance(root: string, vendor: Vendor, model: string, launch: Launch, now = new Date().toISOString()): Promise<{ ok: boolean; problems: string[]; costUsd: number }> {
   const id = `${vendor}-${now.replace(/[^0-9]/g, '').slice(0, 14)}`;
-  const records = path.join(guidanceDir(root), 'records');
-  const workdir = path.join(guidanceDir(root), 'work', id);
+  const records = path.join(guidanceWork(root), 'records');
+  const workdir = path.join(guidanceWork(root), 'work', id);
   fs.mkdirSync(workdir, { recursive: true });
   fs.mkdirSync(records, { recursive: true });
   const promptFile = path.join(records, `${id}.prompt.txt`);

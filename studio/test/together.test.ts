@@ -28,7 +28,7 @@ type Reply = { text?: string; cost?: number; rec?: Partial<RunRecord>; extra?: P
 /** A whole-project review with five reviewers whose answers come from `say`. */
 function review(say: (c: RoleCall) => Promise<Reply> | Reply, config: Partial<LoopConfig> = {}) {
   const root = tmp(); const workdir = path.join(root, 'work'); fs.mkdirSync(workdir); fs.writeFileSync(path.join(workdir, 'a'), 'x');
-  const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
+  const dir = openRunDir(path.join(root, 'projects', 'work'), 'rid');
   createLoop({ dir, specFile: trial('spec.md'), criteriaFile: trial('criteria.json'), now: '2026-01-01T00:00:00Z', config: {
     workdir, snapshotsRoot: path.join(root, 'snaps'), limits: { ...DEFAULT_LIMITS, maxCostUsd: 10 }, roleTimeoutMs: 1000, build: { model: 'claude-sonnet-5-6', auth: 'subscription' }, audit: { model: 'claude-opus-5-6', auth: 'subscription' },
     cli: 'fake', council: { off: true }, playbook: 'review', learn: false, askPerson: false, ...config } });

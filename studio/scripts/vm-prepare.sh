@@ -11,16 +11,14 @@
 # GOLD=NAME starts from another VM than studio-gui-base (a copy shares its unchanged blocks and takes no time).
 # DISK_GB=N makes the VM's disk N GB large when it is smaller (it takes that room on the Mac only as it fills).
 #
-# Usage: [REPLACE=1|REUSE=1] [SHARE...=HOST_DIR] [GOLD=NAME] [DISK_GB=N] scripts/vm-prepare.sh NAME PREP_SCRIPT[,PREP_SCRIPT...] [LOG_DIR]   (LOG_DIR default ~/Prototype/AttractorStudio/vm-logs;
+# Usage: [REPLACE=1|REUSE=1] [SHARE...=HOST_DIR] [GOLD=NAME] [DISK_GB=N] scripts/vm-prepare.sh NAME PREP_SCRIPT[,PREP_SCRIPT...] [LOG_DIR]   (LOG_DIR default ~/.attractorstudio/cache/vm-logs;
 #   REPLACE=1 deletes an existing VM of that name first; REUSE=1 reruns the script in it)
 #   e.g. scripts/vm-prepare.sh studio-gui-color trials/color-enhancer/vm-prepare.sh
 set -euo pipefail
 NAME=${1:?NAME}; IFS=, read -r -a PREPS <<<"${2:?PREP_SCRIPT}"
-LOGDIR=${3:-$HOME/Prototype/AttractorStudio/vm-logs}
+. "$(dirname "$0")/places.sh"
+LOGDIR=${3:-$VM_LOGS}
 GOLD=${GOLD:-studio-gui-base}
-DIR="$HOME/.studio-vm"
-TART="$DIR/tart-2.43.0/tart.app/Contents/MacOS/tart"
-KEY="$DIR/id_ed25519"
 SSH_OPTS=(-i "$KEY" -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes)
 [ -x "$TART" ] || { echo "run scripts/vm-setup.sh first"; exit 1; }
 for p in "${PREPS[@]}"; do [ -f "$p" ] || { echo "no such file: $p"; exit 1; }; done

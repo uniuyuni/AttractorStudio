@@ -3,9 +3,9 @@
  * The CLI is never chosen by hand: it follows from the model's vendor.
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { settingsDir, studioHome } from './places.ts';
 import type { AuthMode } from './types.ts';
 
 export const VENDORS = ['anthropic', 'openai', 'google'] as const;
@@ -39,10 +39,8 @@ export interface ModelInfo {
 export interface ModelCatalog { checkedAt: string; sources: string[]; models: ModelInfo[] }
 
 const MODELS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'config', 'models.json');
-/** Where the studio keeps what belongs to this Mac and not to one project: CLI sign-ins, the approved model list. */
-export const studioHome = () => process.env.STUDIO_HOME ?? path.join(os.homedir(), '.attractorstudio');
 /** The list the person approved after a refresh (modelCheck.ts). */
-export const ownCatalogFile = () => path.join(studioHome(), 'models.json');
+export const ownCatalogFile = () => path.join(settingsDir(studioHome()), 'models.json');
 
 let cached: { key: string; catalog: ModelCatalog } | null = null;
 /** The list in use: the built-in one and the approved one together; where both have an entry, the later check wins. */

@@ -10,6 +10,7 @@
  * proves that (see `walled`); without the proof the emulator is not used. The broker talks to it
  * through an adb server of its own, on its own port, so the person's adb and devices are left alone.
  */
+import { cacheDir, studioHome } from './places.ts';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -197,7 +198,7 @@ export class AndroidBroker extends Broker {
   constructor(o: AndroidOptions) {
     super({ dir: ANDROID_DIR, command: 'device', what: 'the Android test phone' }, o);
     this.sdk = o.sdk !== undefined ? o.sdk : findSdk();
-    this.home = o.home ?? path.join(os.homedir(), '.studio-vm', 'android');
+    this.home = o.home ?? path.join(cacheDir(studioHome()), 'android');
   }
 
   /** Nothing yet: the phone starts at the first request, since many roles never need it. */

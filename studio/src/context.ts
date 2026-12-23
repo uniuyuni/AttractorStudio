@@ -1,12 +1,13 @@
 /**
  * What every role prompt is framed with:
  *   1. fixed rules   (rules/fixed.md)       - same for every role and project; only a person changes them
- *   -  the person's standing instructions (<projects root>/studio-instructions.md): every project; the person edits them in the GUI
+ *   -  the person's standing instructions (settings/instructions.md): every project; the person edits them in the GUI
  *   2. project rules (given per run)        - the person's conventions, shared and this project's own (rules.ts)
  *   3. skills        (skills/<name>.md)     - procedures chosen per role
  * The CLIs are started with their own settings, memories and skills switched off, so this is the only way such
  * material reaches a role, and it reaches every vendor's CLI the same way.
  */
+import { settingsDir } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -48,13 +49,14 @@ export function loadFixedRules(file = FIXED_RULES_FILE): string {
 // ---- the person's standing instructions: the studio's counterpart of a global AGENTS.md ----
 
 const MAX_INSTRUCTIONS = 8000;
-export const instructionsFile = (root: string) => path.join(root, 'studio-instructions.md');
+export const instructionsFile = (root: string) => path.join(settingsDir(root), 'instructions.md');
 export const loadInstructions = (root: string): string => { const f = instructionsFile(root); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : ''; };
 /** An empty text takes them away. */
 export function saveInstructions(root: string, text: unknown): void {
   if (typeof text !== 'string') throw new Error('指示は文字で書いてください');
   const t = text.trim();
   if (t.length > MAX_INSTRUCTIONS) throw new Error(`長すぎます（${t.length}文字、上限 ${MAX_INSTRUCTIONS}）`);
+  fs.mkdirSync(settingsDir(root), { recursive: true });
   if (t) fs.writeFileSync(instructionsFile(root), t + '\n'); else fs.rmSync(instructionsFile(root), { force: true });
 }
 

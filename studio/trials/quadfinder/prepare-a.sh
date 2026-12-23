@@ -79,5 +79,5 @@ VM_ARGS=()
 if [ -n "${QF_VM:-}" ]; then
   VM_ARGS=(--vm "$QF_VM" --vm-note "Swift from the Command Line Tools (XCTest and Swift Testing work). Run the project's whole test suite here, not in the confinement: about half of QuadFinder's tests write into the system temp folder, which the confinement refuses. The first build takes several minutes, so use --bg: .studio-vm/vm sync, then .studio-vm/vm run --bg tests 'swift test --no-parallel; echo EXIT=\$?', then .studio-vm/vm log tests. All 374 tests pass on a normal Mac.")
 fi
-${STUDIO_NODE:-pixi run --manifest-path "$STUDIO/../pixi.toml" node} "$STUDIO/src/cli.ts" project-adopt --root "$ROOT" --name quadfinder-a \
+${STUDIO_NODE:-pixi run --manifest-path "$STUDIO/../pixi.toml" node} "$STUDIO/src/cli.ts" project-adopt --workdir "$DEST" --name quadfinder-a \
   --request "$INPUTS/request.md" --expect "$INPUTS/expect.json" --toolkit swift --max-cost 8 ${VM_ARGS[@]+"${VM_ARGS[@]}"} --update

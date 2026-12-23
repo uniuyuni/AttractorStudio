@@ -5,18 +5,19 @@
  * Confinement: a permission profile for the sandbox Codex runs commands and patches in. Same walls as Claude's: the
  * home folders, other volumes and the system temp folder are closed, only the work folder can be written, no network.
  * Home: Codex always reads instructions and skills from its home folder, so roles use one of the studio's own:
- *   subscription  ~/.attractorstudio/codex, signed in once from the GUI (`codex login`)
+ *   subscription  ~/.attractorstudio/secrets/codex, signed in once from the GUI (`codex login`)
  *   API key       an empty one in the run's records; model calls go through the metering gateway
  */
 import fsys from 'node:fs';
 import path from 'node:path';
 import type { CliAdapter } from '../adapter.ts';
 import { commonLog } from '../logFormat.ts';
-import { modelInfo, studioHome } from '../models.ts';
+import { modelInfo } from '../models.ts';
+import { secretsDir } from '../places.ts';
 import type { AuthMode, CommandSpec, ConfinementFiles, ConfinementSpec, LaunchRequest } from '../types.ts';
 import { DENY_READ, parseClaudeLog, roleEnv } from './claude.ts';
 
-export const codexHome = (configDir: string, auth: AuthMode) => (auth === 'subscription' ? path.join(studioHome(), 'codex') : path.join(configDir, 'codex-home'));
+export const codexHome = (configDir: string, auth: AuthMode) => (auth === 'subscription' ? path.join(secretsDir(), 'codex') : path.join(configDir, 'codex-home'));
 
 /** The environment for asking Codex itself something (sign-in, its model list): the studio's own Codex home. */
 export function codexEnv(): Record<string, string> {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chooseWorkdir, createBlank, createProject, listProjects, readProject, setTitle } from '../src/projects.ts';
+import { studioHome } from '../src/places.ts';
 import { snapshotsRootOf } from '../src/runDir.ts';
 import { approveDefinition, currentDefinition, defineDraft, givenDir } from '../src/drafts.ts';
 import { serve } from '../src/serve.ts';
@@ -25,7 +26,7 @@ test('a work folder can be anywhere sensible, existing ones are used in place; n
   const { h, root, done } = home();
   try {
     const at = (f?: string, o: { emptyOnly?: boolean } = {}) => chooseWorkdir(root, 'a', f, { home: h, ...o });
-    assert.deepEqual(at(), { workdir: path.join(root, 'a'), existing: false });
+    assert.deepEqual(at(), { workdir: path.join(root, 'work', 'a'), existing: false });
     const want = path.join(h, 'Projects', 'New'); fs.mkdirSync(path.dirname(want));
     assert.deepEqual(at(want), { workdir: want, existing: false }); // a new folder in an existing parent
     fs.mkdirSync(want); fs.writeFileSync(path.join(want, '.DS_Store'), '');
@@ -35,7 +36,7 @@ test('a work folder can be anywhere sensible, existing ones are used in place; n
     assert.throws(() => at(want, { emptyOnly: true }), /空ではありません/); // but never as the destination of a copy
     assert.throws(() => at('Projects/X'), /絶対パス/);
     assert.throws(() => at(path.join(h, 'nope', 'X')), /場所がありません/);
-    for (const bad of [h, path.dirname(h), path.join(h, 'Library', 'X'), path.join(h, '.claude', 'X'), path.join(h, '.ssh', 'k'), '/usr/local/x', '/System/x/y', path.join(root, 'b-studio-runs', 'x')]) {
+    for (const bad of [h, path.dirname(h), path.join(h, 'Library', 'X'), path.join(h, '.claude', 'X'), path.join(h, '.ssh', 'k'), '/usr/local/x', '/System/x/y', path.join(root, 'projects', 'b', 'x')]) {
       if (fs.existsSync(path.dirname(bad))) assert.throws(() => at(bad), /作業フォルダにできません/, bad);
     }
     // one folder, one project
@@ -44,21 +45,25 @@ test('a work folder can be anywhere sensible, existing ones are used in place; n
   } finally { done(); }
 });
 
-test('a project made in its own folder keeps its records under the projects root, with snapshots beside them', () => {
+test('a project made in its own folder keeps its records in the studio folder, and the copies for the roles in its cache', () => {
   const { h, root, done } = home();
   try {
     const folder = path.join(h, 'Projects', 'Hello');
     fs.mkdirSync(path.dirname(folder));
     const p = createProject(root, { name: 'hello', title: 'こんにちは', folder, spec: 'Print hello.', criteria: CRIT, options: {} });
     assert.equal(p.workdir, folder);
-    assert.equal(p.runsRoot, path.join(root, 'hello-studio-runs'));
+    assert.equal(p.runsRoot, path.join(root, 'projects', 'hello'));
     assert.equal(p.title, 'こんにちは');
-    assert.equal(snapshotsRootOf(p.runsRoot, p.workdir), path.join(root, 'hello-studio-snapshots'));
+    assert.equal(snapshotsRootOf(p.runsRoot), path.join(root, 'cache', 'snapshots', 'hello'));
     assert.ok(fs.existsSync(folder));
     assert.equal(listProjects(root)[0]!.workdir, folder); // the list finds it from the records
     assert.throws(() => createBlank(root, 'hello', {}), /もうあります/);
-    // the old rule for records made from the command line still holds
-    assert.equal(snapshotsRootOf('/x/other-runs', '/x/app'), '/x/app-studio-snapshots');
+    // records kept elsewhere: their copies go to the usual studio folder, and never into each other's
+    assert.notEqual(snapshotsRootOf('/x/app-studio-runs'), snapshotsRootOf('/y/app-studio-runs'));
+    assert.ok(snapshotsRootOf('/x/app-studio-runs').startsWith(studioHome()));
+    // the usual studio folder is hidden, so a new project's own folder goes to ~/Projects
+    const usual = path.join(h, '.attractorstudio'); fs.mkdirSync(usual);
+    assert.equal(chooseWorkdir(usual, 'new').workdir, path.join(h, 'Projects', 'new'));
   } finally { done(); }
 });
 
@@ -100,18 +105,18 @@ test('one form: a wish, a specification, or both; the name shown can be changed 
     assert.match((await call('/api/projects-new', { name: 'x', options: {} })).data.error, /要望か仕様/);
     assert.match((await call('/api/projects-new', { name: 'x', spec: 'half', options: {} })).data.error, /合格基準が無い/);
     assert.match((await call('/api/projects-new', { name: 'x', spec: 'half', criteria: '{bad', options: {} })).data.error, /JSON/);
-    assert.deepEqual(fs.readdirSync(root), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'projects')), []);
     // both: a project that can be built now, and the interviewer refines it
     const both = await call('/api/projects-new', { name: 'both', title: '両方', wish: '速くしたい', spec: 'Print hello.', criteria: JSON.stringify(CRIT), options: { maxCostUsd: 3 } });
     assert.equal(both.code, 200, JSON.stringify(both.data)); assert.equal(both.data.define, true);
-    assert.ok(fs.existsSync(path.join(root, 'both-studio-runs', 'project', 'criteria.json')));
+    assert.ok(fs.existsSync(path.join(root, 'projects', 'both', 'project', 'criteria.json')));
     assert.equal(both.data.project.title, '両方'); assert.equal(both.data.project.options.maxCostUsd, 3);
     // a half specification and a wish: the interviewer gets the specification to start from
     const half = await call('/api/projects-new', { name: 'half', wish: '色を補正', spec: '# 書きかけ', rules: 'Python', options: { toolkits: [] } });
     assert.equal(half.code, 200, JSON.stringify(half.data));
-    assert.ok(fs.existsSync(path.join(root, 'half-studio-runs', 'define', 'given', 'spec.md')));
-    assert.ok(fs.existsSync(path.join(root, 'half-studio-runs', 'project', 'rules.md')));
-    assert.ok(!fs.existsSync(path.join(root, 'half-studio-runs', 'project', 'spec.md')), 'not the project\'s own until approved');
+    assert.ok(fs.existsSync(path.join(root, 'projects', 'half', 'define', 'given', 'spec.md')));
+    assert.ok(fs.existsSync(path.join(root, 'projects', 'half', 'project', 'rules.md')));
+    assert.ok(!fs.existsSync(path.join(root, 'projects', 'half', 'project', 'spec.md')), 'not the project\'s own until approved');
     // specification and criteria only: no interviewer
     assert.equal((await call('/api/projects-new', { name: 'spec', spec: 'Print.', criteria: JSON.stringify(CRIT), options: {} })).data.define, false);
     // rename
@@ -135,7 +140,7 @@ test('an imported copy can go to a chosen empty folder, never inside the source'
     const r = await importFolder(root, { name: 'app', source: src, folder: dest, title: 'アプリ' });
     assert.equal(r.project.workdir, dest); assert.equal(r.project.title, 'アプリ');
     assert.equal(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8'), 'a');
-    assert.equal(r.project.runsRoot, path.join(root, 'app-studio-runs'));
+    assert.equal(r.project.runsRoot, path.join(root, 'projects', 'app'));
   } finally { done(); }
 });
 
@@ -206,7 +211,7 @@ test('a project in a folder of the person: starts wait for a safe, accepted git 
     assert.equal((await call('POST', '/api/start', { project: 'mine', maxCostUsd: 1 })).code, 200);
     // the state changes after the acceptance: accept again
     fs.writeFileSync(path.join(mine, 'more.txt'), '');
-    fs.rmSync(path.join(root, 'mine-studio-runs', 'runs'), { recursive: true, force: true });
+    fs.rmSync(path.join(root, 'projects', 'mine', 'runs'), { recursive: true, force: true });
     assert.equal((await call('POST', '/api/start', { project: 'mine', maxCostUsd: 1 })).code, 409);
     // a project made by the studio is never gated
     assert.equal((await call('GET', '/api/git-check?project=nope')).code, 404);

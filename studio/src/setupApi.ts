@@ -2,6 +2,7 @@
  * The GUI's settings for the whole studio (not one project): the AI CLIs and their billing, which model does what,
  * the vendors' working notes, and the skill library. serve.ts mounts these beside the project API.
  */
+import { cacheDir, guidanceWork } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,7 @@ import { PROMPTS_DIR, promptSummary } from './prompts.ts';
 import { keepPct, saveKeepPct } from './planGate.ts';
 import { refreshPlan, saveBalance, usageOf, type Asker } from './usage.ts';
 import { olderThan } from './bins.ts';
-import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
+import { decideDraft, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
 import { catalogDraft, decideCatalog, ignoreModels, modelNews, offeredBy, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
 import { CLI_IDS, cliFor, effortsOf, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
 import { clisOf, councilModels, listPresets, removePreset, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, savePreset, saveRoles, type Roles, type RolesChoice } from './roles.ts';
@@ -41,7 +42,7 @@ const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace
 
 export function setupApi(c: SetupContext): Record<string, Handler> {
   const { root } = c;
-  const aiDir = (cli: string) => path.join(root, '.ai-check', cli);
+  const aiDir = (cli: string) => path.join(cacheDir(root), 'checks', cli);
   const cliId = (v: unknown) => { const id = CLI_IDS.find((x) => x === v); if (!id) throw c.fail(400, 'その CLI は知りません'); return id; };
   const vendorId = (v: unknown): Vendor => { const id = VENDORS.find((x) => x === v); if (!id) throw c.fail(400, 'その会社は知りません'); return id; };
   /** A refusal the person can act on, not a server error. */
@@ -66,10 +67,10 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
   };
   const loginLog = (cli: string) => path.join(aiDir(cli), 'login.log');
   const loginGui = (cli: string) => path.join(aiDir(cli), 'login.gui.json');
-  const modelsGui = path.join(root, '.models', 'check.gui.json'); const modelsLog = path.join(root, '.models', 'check.log');
-  const refreshGui = path.join(root, '.models', 'refresh.gui.json'); const refreshLog = path.join(root, '.models', 'refresh.log');
+  const modelsGui = path.join(cacheDir(root), 'models', 'check.gui.json'); const modelsLog = path.join(cacheDir(root), 'models', 'check.log');
+  const refreshGui = path.join(cacheDir(root), 'models', 'refresh.gui.json'); const refreshLog = path.join(cacheDir(root), 'models', 'refresh.log');
   const startedAt = (gui: string): number => { try { return Date.parse((JSON.parse(fs.readFileSync(gui, 'utf8')) as GuiRun).startedAt); } catch { return 0; } };
-  const fetchedFile = path.join(root, '.skill-fetch.json');
+  const fetchedFile = path.join(cacheDir(root), 'skill-fetch.json');
 
   /** After the library changed: what GitHub gave is compared with it again, without fetching. */
   const recompare = () => {
@@ -77,8 +78,8 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
     const r = JSON.parse(fs.readFileSync(fetchedFile, 'utf8')) as { found: Parameters<typeof refound>[1] };
     fs.writeFileSync(fetchedFile, JSON.stringify({ ...r, found: refound(root, r.found) }, null, 2) + '\n');
   };
-  const scanGui = path.join(root, '.skill-scan', 'gui.json'); const scanLog = path.join(root, '.skill-scan', 'scan.log');
-  const toolGui = path.join(root, '.skill-scan', 'install.gui.json'); const toolLog = path.join(root, '.skill-scan', 'install.log');
+  const scanGui = path.join(cacheDir(root), 'skill-scan', 'gui.json'); const scanLog = path.join(cacheDir(root), 'skill-scan', 'scan.log');
+  const toolGui = path.join(cacheDir(root), 'skill-scan', 'install.gui.json'); const toolLog = path.join(cacheDir(root), 'skill-scan', 'install.log');
   /** Starts the automatic check when the tool is there and something has not been checked. */
   const scanNew = (again = false) => {
     if (!scannerReady() || c.alive(scanGui) || !listSkills(root).some((s) => !s.scan || (again && s.scan.error))) return;
@@ -154,13 +155,13 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
     'GET /api/guidance': () => ({
       budgetUsd: REFRESH_BUDGET_USD,
       vendors: guidanceViews(root).map((g) => {
-        const log = path.join(guidanceDir(root), `${g.vendor}.log`);
-        return { ...g, running: c.alive(path.join(guidanceDir(root), `${g.vendor}.gui.json`)), log: fs.existsSync(log) ? tail(log, 20) : null };
+        const log = path.join(guidanceWork(root), `${g.vendor}.log`);
+        return { ...g, running: c.alive(path.join(guidanceWork(root), `${g.vendor}.gui.json`)), log: fs.existsSync(log) ? tail(log, 20) : null };
       }),
     }),
     'POST /api/guidance-refresh': (_q, b) => {
       const v = vendorId(b?.vendor);
-      return c.spawnTracked(path.join(guidanceDir(root), `${v}.gui.json`), ['guidance-refresh', '--vendor', v, '--root', root, ...rolesArgs(root)], path.join(guidanceDir(root), `${v}.log`), true);
+      return c.spawnTracked(path.join(guidanceWork(root), `${v}.gui.json`), ['guidance-refresh', '--vendor', v, '--root', root, ...rolesArgs(root)], path.join(guidanceWork(root), `${v}.log`), true);
     },
     'POST /api/guidance-decide': (_q, b) => told(() => { decideDraft(root, vendorId(b?.vendor), b?.accept === true, typeof b?.text === 'string' ? b.text : undefined); return { ok: true }; }),
     // ---- the person's rules: shared, and one project's ----

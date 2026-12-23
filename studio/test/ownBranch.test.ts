@@ -27,7 +27,7 @@ function setup(config: Partial<LoopConfig> = {}, prepare: (w: string) => void = 
   const root = tmp(); const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
   git(workdir, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(workdir, 'a.txt'), 'a'); const base = commitAll(workdir, 'mine');
   prepare(workdir);
-  const dir = openRunDir(path.join(root, 'work-studio-runs'), 'app-1');
+  const dir = openRunDir(path.join(root, 'projects', 'work'), 'app-1');
   fs.writeFileSync(path.join(root, 'spec.md'), 'SPEC'); fs.writeFileSync(path.join(root, 'criteria.json'), JSON.stringify(CRIT));
   createLoop({ dir, specFile: path.join(root, 'spec.md'), criteriaFile: path.join(root, 'criteria.json'), now: 't0', config: {
     workdir, snapshotsRoot: path.join(root, 'snaps'), limits: DEFAULT_LIMITS, roleTimeoutMs: 1000, build: { model: 'b', auth: 'subscription' }, audit: { model: 'a', auth: 'subscription' },

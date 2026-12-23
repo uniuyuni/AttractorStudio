@@ -7,13 +7,13 @@
  * instructions in plain (above all Japanese) prose. So a finding only takes a skill out of the approval of many at once
  * and says where to look; "nothing found" approves nothing.
  *
- *   <projects root>/skills/<name>.scan.json   the last result, valid only for the content with this hash
+ *   settings/skills/<name>.scan.json   the last result, valid only for the content with this hash
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runProcess, type Executor } from './exec.ts';
-import { studioHome } from './models.ts';
+import { toolsDir } from './places.ts';
 
 export interface ScanFinding { category: string; severity: string; confidence: number; file: string; line: number | null; text: string }
 export interface SkillScan {
@@ -25,7 +25,7 @@ export interface SkillScan {
   findings: ScanFinding[];
 }
 
-export const scannerDir = () => path.join(studioHome(), 'skillspector');
+export const scannerDir = () => path.join(toolsDir(), 'skillspector');
 const pythonOf = (dir: string) => path.join(dir, 'venv', 'bin', 'python');
 export const scannerReady = (dir = scannerDir()) => fs.existsSync(pythonOf(dir));
 

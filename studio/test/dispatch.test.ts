@@ -162,7 +162,7 @@ test('GUI: the dispatcher is started once, its proposal is shown, and a run uses
   const pids: number[] = [];
   try {
     assert.equal((await call('POST', '/api/projects', { name: 'hello', spec: 'Print hello.', criteria: CRIT, options: { maxCostUsd: 4 } })).code, 200);
-    const runsRoot = path.join(root, 'hello-studio-runs');
+    const runsRoot = path.join(root, 'projects', 'hello');
     let t = await call('GET', '/api/team?project=hello');
     assert.equal(t.data.proposal, null); assert.equal(t.data.running, false);
     assert.ok(t.data.playbooks.some((x: any) => x.id === 'quick-fix' && x.status === 'active'));

@@ -1,3 +1,6 @@
+import net from 'node:net';
+import { moveIfNeeded, moveNeeded, oldPlaces } from './moveHome.ts';
+import { cacheDir, ensureHome, homeOf, studioHome } from './places.ts';
 import { describeToolkits, toolkitNames } from './toolkits.ts';
 import { adoptInspection } from './projects.ts';
 import { parseArgs } from 'node:util';
@@ -10,14 +13,14 @@ import { claudeAdapter } from './adapters/claude.ts';
 import { VENDORS, vendorOf, webCapable, type Billing } from './models.ts';
 import { recheckSafety } from './recheck.ts';
 import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, type EvalSet } from './evalRuns.ts';
-import { COMMON_INSTINCTS, projectInstinctsFile } from './instincts.ts';
+import { commonInstinctsFile, projectInstinctsFile } from './instincts.ts';
 import { runProcess, signalChildren } from './exec.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
 import { createLoop, learn, loadState, reopen, runLoop, saveState } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
-import { DEFAULT_LEDGER, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
+import { ledgerFile, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
 import { clisOf, loadRoles, type RoleDefault } from './roles.ts';
 import { frame, loadFixedRules, loadInstructions, loadSkill } from './context.ts';
 import { composeRules, parseChoices, pickRules, readRules, workFiles } from './rules.ts';
@@ -49,7 +52,7 @@ import { scanLibrary, skillsForRun } from './skillLibrary.ts';
 import { digestHistory, draftDefinition, type Launch } from './drafts.ts';
 
 const USAGE = `usage:
-  studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds the projects, default ~/Prototype/AttractorStudio/projects)
+  studio serve [--root DIR] [--port 8787]   (the GUI on http://127.0.0.1:PORT/; DIR holds settings, projects and records, default ~/.attractorstudio)
   studio preflight --workdir DIR [--auth subscription|apiKey] [--cli NAME] [--runs-root DIR] [--id ID] [--model M]
               [--all-roles [--roles F]]  (check every CLI the roles use)
   studio run --role NAME --workdir DIR --prompt-file F --model M [--budget USD] [--timeout SEC]
@@ -96,7 +99,7 @@ const USAGE = `usage:
       (an inspection project for the existing folder <root>/NAME; the folder is not changed; --update rewrites
        the request and answer key of one that exists, for its next run)
   studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
-              (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/Prototype/AttractorStudio/projects)
+              (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/.attractorstudio)
   studio android-check   (no model, no cost: starts the throwaway Android phone, proves it has no network, tries the actions)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
@@ -147,12 +150,13 @@ const OPTIONS = {
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
 
-/** Where GUI projects live; made on first use. */
-function projectsRoot(root: string | undefined): string {
-  const dir = path.resolve(root ?? path.join(os.homedir(), 'Prototype', 'AttractorStudio', 'projects'));
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
+const portFree = (port: number) => new Promise<boolean>((resolve) => {
+  const s = net.createServer().once('error', () => resolve(false)).once('listening', () => s.close(() => resolve(true)));
+  s.listen(port, '127.0.0.1');
+});
+
+/** The studio folder (places.ts); made on first use. */
+const homeDir = (root: string | undefined): string => ensureHome(path.resolve(root ?? studioHome()));
 
 function need<T>(v: T | undefined, name: string): T {
   if (v === undefined) throw new Error(`--${name} is required`);
@@ -223,12 +227,20 @@ async function main(): Promise<number> {
   };
 
   if (cmd === 'serve') {
-    const { url } = await serve({ root: projectsRoot(v.root), port: Number(v.port ?? 8787) });
+    const port = Number(v.port ?? 8787); const old = oldPlaces();
+    // A `--root` that still names the old place means the usual folder.
+    const usual = !v.root || path.resolve(v.root) === old.projects;
+    if (usual) {
+      // An older studio may still be serving, and writing in the old place.
+      if (moveNeeded(studioHome(), old) && !(await portFree(port))) throw new Error(`${port} 番は使用中です。前の studio の画面が動いていれば、終わらせてから、もう一度起動してください`);
+      moveIfNeeded(studioHome(), (l) => console.log(l), old);
+    }
+    const { url } = await serve({ root: homeDir(usual ? undefined : v.root), port });
     console.log(`AttractorStudio GUI: ${url}  (this machine only; stop with Ctrl-C, runs keep going)`);
     return new Promise<number>(() => { /* serve until stopped */ });
   }
   if (cmd === 'project-adopt') {
-    const p = adoptInspection(projectsRoot(v.root), {
+    const p = adoptInspection(homeDir(v.root), { ...(v.workdir ? { workdir: v.workdir } : {}),
       name: need(v.name, 'name'), request: fs.readFileSync(path.resolve(need(v.request, 'request')), 'utf8'),
       ...(v.expect ? { expect: JSON.parse(fs.readFileSync(path.resolve(v.expect), 'utf8')) } : {}),
       options: { toolkits: common.toolkits, ...(v.vm !== undefined ? { vm: v.vm, vmNote: v['vm-note'] ?? '' } : {}), ...(v['max-cost'] ? { maxCostUsd: Number(v['max-cost']) } : {}) }, update: !!v.update,
@@ -240,7 +252,7 @@ async function main(): Promise<number> {
     const from = path.resolve(need(v.from, 'from'));
     const read = (f: string) => fs.readFileSync(path.join(from, f), 'utf8');
     const rules = path.join(from, 'rules.md');
-    const p = createProject(projectsRoot(v.root), {
+    const p = createProject(homeDir(v.root), {
       name: need(v.name, 'name'), spec: read('spec.md'), criteria: JSON.parse(read('criteria.json')),
       rules: fs.existsSync(rules) ? fs.readFileSync(rules, 'utf8') : undefined,
       options: { vm: v.vm ?? '', vmNote: v['vm-note'] ?? '', ...(v['max-rounds'] ? { maxRounds: Number(v['max-rounds']) } : {}) },
@@ -357,7 +369,7 @@ async function main(): Promise<number> {
       const from = (d: string | undefined) => (d ? readRules(path.resolve(d)) : []);
       const rules = composeRules(pickRules(from(v['rules-shared']), from(v['rules-own']), parseChoices(v['rule-choice'] ?? []), workFiles(workdir)), free);
       if (rules.used.length) console.log(`rules: ${rules.used.join(', ')}`);
-      const person = loadInstructions(path.dirname(runsRoot));
+      const person = loadInstructions(homeOf(runsRoot));
       const context = {
         fixed: loadFixedRules(), ...(person ? { person } : {}), projectRules: rules.text, rules: rules.used,
         skills: { build: [...roles.skills.build.map((n) => loadSkill(n)), ...forBuild.skills], audit: [...roles.skills.audit.map((n) => loadSkill(n)), ...forAudit.skills] },
@@ -370,7 +382,7 @@ async function main(): Promise<number> {
         criteriaFile: path.resolve(isInspection(pb.id) && !v.criteria ? path.join(TRIALS_DIR, 'inspect', 'criteria.json') : need(v.criteria, 'criteria')),
         ...(v.request ? { requestFile: path.resolve(v.request) } : {}), ...(v.team ? { teamFile: path.resolve(v.team) } : {}),
         config: {
-          workdir, snapshotsRoot: snapshotsRootOf(runsRoot, workdir), limits,
+          workdir, snapshotsRoot: snapshotsRootOf(runsRoot), limits,
           roleTimeoutMs: Number(v['timeout-min'] ?? 45) * 60_000,
           ...staff(single, pb.settings.builderModel), cli: v.cli ?? 'auto',
           allowRead: [...common.extraReadable, ...(skillDir ? [fs.realpathSync(skillDir)] : [])],
@@ -406,8 +418,8 @@ async function main(): Promise<number> {
     const vm = loadState(dir)?.config.vm;
     const toolkits = loadState(dir)?.config.toolkits ?? [];
     for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
-    const instincts = { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS };
-    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    const instincts = { project: projectInstinctsFile(runsRoot), common: commonInstinctsFile(runsRoot) };
+    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? ledgerFile(homeOf(runsRoot))), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
     letGo();
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
@@ -429,7 +441,7 @@ async function main(): Promise<number> {
     if (!(k >= 1 && k <= 5)) throw new Error('--k must be 1 to 5: every trial costs money');
     if (!(each > 0)) throw new Error('--max-cost (per trial) must be a positive number');
     const task = path.basename(path.dirname(spec));
-    const root = path.resolve(v.root ?? path.join(os.homedir(), 'Prototype', 'AttractorStudio', 'evals', task));
+    const root = path.resolve(v.root ?? path.join(cacheDir(studioHome()), 'evals', task));
     const label = v.label ?? promptsSha().slice(0, 12);
     const file = evalFile(root, label);
     const set: EvalSet = fs.existsSync(file) ? readEval(file) : { schema: 1, label, task, promptsSha: promptsSha(), k, trials: [], startedAt: new Date().toISOString() };
@@ -465,7 +477,7 @@ async function main(): Promise<number> {
     const s = loadState(dir);
     if (!s?.final) throw new Error('learn needs a finished run');
     if (s.learnedAt) { console.log(`already learned at ${s.learnedAt}:\n${(s.learnLog ?? []).join('\n')}`); return 0; }
-    const deps = realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, instincts: { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS } });
+    const deps = realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, instincts: { project: projectInstinctsFile(runsRoot), common: commonInstinctsFile(runsRoot) } });
     await learn(dir, s, deps, () => saveState(dir, s));
     console.log((s.learnLog ?? ['nothing learned']).join('\n'));
     return 0;
@@ -508,7 +520,7 @@ async function main(): Promise<number> {
   if (cmd === 'models-refresh') {
     const roles = loadRoles(v.roles);
     const cfg = webCapable(roles.concierge ?? roles.build, roles.billing);
-    const r = await refreshModels(projectsRoot(v.root), cfg.model, (o) => runRole({ adapter: adapterFor(cfg.model), auth: cfg.auth, exec: runProcess, ...o, timeoutMs: 20 * 60_000 }));
+    const r = await refreshModels(homeDir(v.root), cfg.model, (o) => runRole({ adapter: adapterFor(cfg.model), auth: cfg.auth, exec: runProcess, ...o, timeoutMs: 20 * 60_000 }));
     console.log(r.ok ? `models draft written ($${r.costUsd.toFixed(2)}); approve it in the GUI` : `no usable draft ($${r.costUsd.toFixed(2)}): ${r.problems.join('; ')}`);
     return r.ok ? 0 : 3;
   }
@@ -517,7 +529,7 @@ async function main(): Promise<number> {
     if (!vendor) throw new Error(`--vendor must be one of: ${VENDORS.join(', ')}`);
     const roles = loadRoles(v.roles);
     const cfg = webCapable(roles.concierge ?? roles.build, roles.billing);
-    const r = await refreshGuidance(projectsRoot(v.root), vendor, cfg.model, (o) => runRole({ adapter: adapterFor(cfg.model), auth: cfg.auth, exec: runProcess, ...o, timeoutMs: 20 * 60_000 }));
+    const r = await refreshGuidance(homeDir(v.root), vendor, cfg.model, (o) => runRole({ adapter: adapterFor(cfg.model), auth: cfg.auth, exec: runProcess, ...o, timeoutMs: 20 * 60_000 }));
     console.log(r.ok ? `guidance draft written ($${r.costUsd.toFixed(2)}); approve it in the GUI` : `no usable draft ($${r.costUsd.toFixed(2)}): ${r.problems.join('; ')}`);
     return r.ok ? 0 : 3;
   }
@@ -526,7 +538,7 @@ async function main(): Promise<number> {
     const roles = loadRoles(v.roles);
     const r = await dispatchTeam({
       runsRoot, roles, requestFile: v.request ? path.resolve(v.request) : null, capUsd: v['max-cost'] ? Number(v['max-cost']) : null,
-      model: v.model, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER),
+      model: v.model, ledgerFile: path.resolve(v.ledger ?? ledgerFile()),
       launch: (o) => runRole({ ...cliOf(o.model, roles.dispatch ?? roles.build, roles), exec: runProcess, ...o, timeoutMs: 15 * 60_000 }),
     });
     console.log(r.ok ? `team proposed: ${r.file}` : `no usable team: ${r.problems.join('; ')}`);
@@ -566,7 +578,7 @@ async function main(): Promise<number> {
     const model = v.model ?? roles.audit.model;
     const how = cliOf(model, roles.audit, roles);
     const budgetUsd = Number(v.budget ?? 3);
-    const ledger = path.resolve(v.ledger ?? DEFAULT_LEDGER);
+    const ledger = path.resolve(v.ledger ?? ledgerFile());
     const read = (name: string) => fs.readFileSync(path.join(PROMPTS_DIR, name), 'utf8');
     const promptDir = path.join(out, 'prompts-sent'); fs.mkdirSync(promptDir, { recursive: true });
     const launch = async (role: string, workdir: string, prompt: string) => {
@@ -607,7 +619,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (cmd === 'ledger-add') {
-    const file = path.resolve(v.ledger ?? DEFAULT_LEDGER);
+    const file = path.resolve(v.ledger ?? ledgerFile());
     const e = ledgerFromRunDir(path.resolve(need(v.run?.[0], 'run')));
     upsertLedger(e, file);
     console.log('ledger: ' + e.runId + ' ' + e.outcome + ' (' + e.reason + ') pass=' + e.passCounts.join('>') + ' cost=$' + e.cost.totalUsd + ' -> ' + file);

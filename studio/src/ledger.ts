@@ -3,6 +3,7 @@
  * self-improvement: which task, which configuration (models, limits, prompt version), how it went, what it cost.
  * Written by the facilitator itself, never by a confined CLI.
  */
+import { dataDir, studioHome } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,7 @@ import type { LoopState } from './loopState.ts';
 import { POLICY_FILES } from './improve.ts';
 import { PROMPTS_DIR } from './prompts.ts';
 
-export const DEFAULT_LEDGER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'ledger.jsonl');
+export const ledgerFile = (home = studioHome()) => path.join(dataDir(home), 'ledger.jsonl');
 
 export interface LedgerEntry {
   schema: 1;
@@ -101,13 +102,13 @@ export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Au
   };
 }
 
-export function readLedger(file = DEFAULT_LEDGER): LedgerEntry[] {
+export function readLedger(file = ledgerFile()): LedgerEntry[] {
   if (!fs.existsSync(file)) return [];
   return fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as LedgerEntry);
 }
 
 /** Add or replace the line of this run id (a resumed run updates its own line). */
-export function upsertLedger(entry: LedgerEntry, file = DEFAULT_LEDGER): void {
+export function upsertLedger(entry: LedgerEntry, file = ledgerFile()): void {
   const rest = readLedger(file).filter((e) => e.runId !== entry.runId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`; // runs of several projects may finish at the same time

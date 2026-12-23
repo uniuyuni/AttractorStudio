@@ -71,7 +71,7 @@ test('review run: each reviewer in its own copy, a failed one is redone alone, f
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-review-'));
   const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
   fs.writeFileSync(path.join(workdir, 'app.swift'), 'let x = 1\n');
-  const p = { schema: 1 as const, name: 'work', createdAt: 't', workdir, runsRoot: path.join(root, 'work-studio-runs'), options: defaultOptions() };
+  const p = { schema: 1 as const, name: 'work', createdAt: 't', workdir, runsRoot: path.join(root, 'projects', 'work'), options: defaultOptions() };
   // The next run as the GUI starts it: no request needed, reviewers of one's choice.
   const cat = loadCatalog();
   assert.match(checkNextRun({ playbook: 'review', title: '全体', request: '', maxCostUsd: 10, reviewers: [] }, cat, p).problems.join(), /1つ以上/);

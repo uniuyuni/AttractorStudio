@@ -52,7 +52,7 @@ test('asked at most once per interval; a failure keeps the last figures with the
 
 test('API spending comes from the run records; it is taken off the balance the person noted', () => {
   const root = tmp();
-  const rounds = path.join(root, 'demo-studio-runs/runs/demo-1/rounds'); fs.mkdirSync(rounds, { recursive: true });
+  const rounds = path.join(root, 'projects/demo/runs/demo-1/rounds'); fs.mkdirSync(rounds, { recursive: true });
   const rec = (f: string, authMode: string, model: string, costUsd: number) => fs.writeFileSync(path.join(rounds, `${f}.record.json`), JSON.stringify({ authMode, models: [model], costUsd }));
   rec('01-plan', 'apiKey', 'claude-opus-5-6', 2);
   fs.utimesSync(path.join(rounds, '01-plan.record.json'), new Date(Date.now() - 5000), new Date(Date.now() - 5000));

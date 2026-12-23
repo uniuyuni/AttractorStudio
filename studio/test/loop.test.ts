@@ -36,7 +36,7 @@ interface Fx { dir: ReturnType<typeof openRunDir>; deps: LoopDeps; calls: RoleCa
 function setup(steps: AuditStep[], opts: { limits?: Partial<Limits>; cost?: number; preflightFailAt?: number; crashOnAuditCall?: number; council?: boolean; /** The person touching the work folder while audit N runs. */ duringAudit?: (n: number, workdir: string) => void } = {}): Fx {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-loop-'));
   const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
-  const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
+  const dir = openRunDir(path.join(root, 'projects', 'work'), 'rid');
   fs.writeFileSync(path.join(root, 'spec.md'), 'SPEC BODY');
   fs.writeFileSync(path.join(root, 'criteria.json'), JSON.stringify(CRIT));
   createLoop({

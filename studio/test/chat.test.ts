@@ -99,7 +99,7 @@ test('earlier conversations: only the message text of the chosen sessions is cop
 
 test('drafts: the summarizer and the interviewer write only drafts; the person approves them into the project', async () => {
   const root = tmp('draft-');
-  fs.mkdirSync(path.join(root, 'app'));
+  fs.mkdirSync(path.join(root, 'work', 'app'), { recursive: true });
   const p = adoptInspection(root, { name: 'app', request: 'look' });
   await assert.rejects(digestHistory(p.runsRoot, 'm', fakeLaunch({})), /写した会話がありません/);
   fs.mkdirSync(path.join(p.runsRoot, 'history', 'raw'), { recursive: true });

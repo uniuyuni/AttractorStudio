@@ -8,9 +8,8 @@
 set -uo pipefail
 OUT=${1:?OUT_DIR}; GOLD=${2:-studio-dev}
 HERE=$(cd "$(dirname "$0")" && pwd)
-DIR="$HOME/.studio-vm"
-TART="$DIR/tart-2.43.0/tart.app/Contents/MacOS/tart"
-SSH_OPTS=(-i "$DIR/id_ed25519" -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5)
+. "$(dirname "$0")/places.sh"
+SSH_OPTS=(-i "$KEY" -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5)
 VM="tmp-studio-gldiag-$(date +%s)"
 mkdir -p "$OUT"; LOG="$OUT/gl-diag.log"; : >"$LOG"
 say() { echo "$*" | tee -a "$LOG"; }

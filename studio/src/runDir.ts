@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { cacheDir, homeOf } from './places.ts';
 import { isWithin } from './pathScope.ts';
 
 export interface RunDir {
@@ -13,20 +14,24 @@ export function defaultRunsRoot(workdir: string): string {
   return path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-runs`);
 }
 
-/**
- * Where the throwaway copies for roles go: beside the records folder (so a work folder chosen anywhere gets no
- * sibling folders of ours next to it). For a records folder with another name, beside the work folder as before.
- */
-export function snapshotsRootOf(runsRoot: string, workdir: string): string {
-  return runsRoot.endsWith('-studio-runs') ? runsRoot.slice(0, -'-studio-runs'.length) + '-studio-snapshots' : path.join(path.dirname(workdir), `${path.basename(workdir)}-studio-snapshots`);
-}
+/** A cache folder of one project; by its records folder, so that no work folder gets folders of ours next to it. */
+const cacheOf = (kind: string, runsRoot: string) => {
+  const name = path.basename(runsRoot);
+  // Records kept elsewhere: two of them may have the same name.
+  const own = homeOf(runsRoot) === path.dirname(path.dirname(runsRoot)) ? name : `${name}-${createHash('sha256').update(path.resolve(runsRoot)).digest('hex').slice(0, 8)}`;
+  return path.join(cacheDir(homeOf(runsRoot)), kind, own);
+};
+/** Where the throwaway copies for the roles go. */
+export const snapshotsRootOf = (runsRoot: string): string => cacheOf('snapshots', runsRoot);
+/** Build output fetched from the VM, for the next role. */
+export const vmCacheDir = (runsRoot: string): string => cacheOf('vm', runsRoot);
 
 export function newRunId(now = new Date()): string {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
   return `${stamp}-${randomBytes(2).toString('hex')}`;
 }
 
-/** The records folder must be a sibling of the workdir, never inside it (or the CLI could read it). */
+/** The records folder must be outside the workdir (or the CLI could read it). */
 export function assertSeparate(workdir: string, runsRoot: string): void {
   if (isWithin(workdir, runsRoot) || isWithin(runsRoot, workdir)) {
     throw new Error(`records folder (${runsRoot}) and workdir (${workdir}) must not contain each other`);

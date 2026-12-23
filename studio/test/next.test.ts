@@ -19,7 +19,7 @@ function specProject(): Project {
 }
 function existingProject(): Project {
   const root = tmp('next-');
-  fs.mkdirSync(path.join(root, 'app'));
+  fs.mkdirSync(path.join(root, 'work', 'app'), { recursive: true });
   return adoptInspection(root, { name: 'app', request: 'look at it', options: { vm: 'studio-swift', testCmd: 'swift test' } });
 }
 

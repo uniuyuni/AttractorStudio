@@ -1,4 +1,6 @@
 /** The real `LoopDeps`: every role launch goes through run.ts (preflight first, then the confined CLI). */
+import { homeOf } from './places.ts';
+import { vmCacheDir } from './runDir.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CliAdapter } from './adapter.ts';
@@ -40,7 +42,6 @@ export interface RealDepsOptions {
 }
 
 /** Where a project's VM build output is kept between roles and runs (the records folder: no role reads it). */
-export const vmCacheDir = (runsRoot: string) => path.join(runsRoot, 'vm-cache');
 
 export function realDeps(o: RealDepsOptions): LoopDeps {
   return {
@@ -49,7 +50,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
     ...(o.instincts ? { instincts: o.instincts } : {}),
     log: o.log ?? ((l) => console.log(l)),
     stopping: isStopping,
-    ...(o.plan ? { planLow: (cfg) => planLow(cfg, path.dirname(o.runsRoot), o.plan!.ask) } : {}),
+    ...(o.plan ? { planLow: (cfg) => planLow(cfg, homeOf(o.runsRoot), o.plan!.ask) } : {}),
     estimateUsd: (logPath) => { const l = claudeAdapter.parseLog(fs.readFileSync(logPath, 'utf8')); return l.result?.costUsd ?? estimateUsd(l.models[0], l.tokens) ?? 0; },
     async runRole(c) {
       const dir = openRunDir(o.runsRoot, o.runId);
@@ -59,7 +60,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       const hit = (logPath: string) => { const h = c.cfg.auth === 'subscription' && fs.existsSync(logPath) ? planHit(fs.readFileSync(logPath, 'utf8'), c.cfg.model) : null; return h ? { planHit: h } : {}; };
       const useVm = !!o.vm && GUEST_ROLES.has(c.role);
       const usePhone = !!o.toolkits?.includes('android') && GUEST_ROLES.has(c.role) && !c.web;
-      const notes = [roleGuidance(c.cfg.model, path.dirname(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : [])].filter(Boolean);
+      const notes = [roleGuidance(c.cfg.model, homeOf(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : [])].filter(Boolean);
       fs.writeFileSync(promptFile, `${[c.prompt.trimEnd(), ...notes].join('\n\n')}\n`);
       const broker = useVm
         ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })

@@ -28,7 +28,7 @@ type Answer = { text?: string; cost?: number; rec?: Partial<RunRecord>; prefligh
 /** A loop whose roles answer from `say`; auditors pass everything unless told otherwise. */
 function setup(config: Partial<LoopConfig>, say: (c: RoleCall, nth: number) => Answer | undefined) {
   const root = tmp(); const workdir = path.join(root, 'work'); fs.mkdirSync(workdir);
-  const dir = openRunDir(path.join(root, 'work-studio-runs'), 'rid');
+  const dir = openRunDir(path.join(root, 'projects', 'work'), 'rid');
   fs.writeFileSync(path.join(root, 'spec.md'), 'SPEC BODY'); fs.writeFileSync(path.join(root, 'criteria.json'), JSON.stringify(CRIT));
   createLoop({ dir, specFile: path.join(root, 'spec.md'), criteriaFile: path.join(root, 'criteria.json'), now: 't0', config: {
     workdir, snapshotsRoot: path.join(root, 'work-studio-snapshots'), limits: DEFAULT_LIMITS, roleTimeoutMs: 1000, build: { model: 'b', auth: 'subscription' }, audit: { model: 'a', auth: 'subscription' },

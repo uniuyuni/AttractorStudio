@@ -305,7 +305,7 @@ async function importView(show) {
   const name = h('input', { type: 'text', placeholder: '英小文字・数字・ハイフン（例: app）' });
   const req = h('textarea', { class: 'short', placeholder: '任意。最初の点検で見てほしいこと（空なら全体を点検）' });
   const title = h('input', { type: 'text', maxlength: '60', placeholder: '任意。画面に出す名前（日本語可、あとから変えられます）' });
-  const folder = h('input', { type: 'text', placeholder: `任意。写しを置く場所（絶対パス、新しいか空のフォルダ）。空なら ${def.root}/<名前>` });
+  const folder = h('input', { type: 'text', placeholder: `任意。写しを置く場所（絶対パス、新しいか空のフォルダ）。空なら ${def.workBase}/<名前>` });
   const inPlace = h('input', { type: 'checkbox' });
   inPlace.addEventListener('change', () => { folder.disabled = inPlace.checked; go.textContent = inPlace.checked ? 'このフォルダで登録する' : '写して登録する'; });
   const kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox' }), detail: k.detail }));
@@ -327,7 +327,7 @@ async function importView(show) {
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; go.disabled = false; }
   } }, '写して登録する');
   show(h('h1', {}, '既存のフォルダを取り込む'),
-    h('p', { class: 'small muted' }, `元のフォルダは読むだけで変えません。写しは ${def.root}/<名前>（または指定した場所）に置き、役はその写しだけで作業します。登録すると、点検・小さな修正・リファクタリング・テスト追加・構成整理・診断を始められます。`),
+    h('p', { class: 'small muted' }, `元のフォルダは読むだけで変えません。写しは ${def.workBase}/<名前>（または指定した場所）に置き、役はその写しだけで作業します。登録すると、点検・小さな修正・リファクタリング・テスト追加・構成整理・診断を始められます。`),
     h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row' }, src, check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', { class: 'check' }, inPlace, '写さずに、このフォルダで直接作業する（実行の前に git の状態を確かめ、今のブランチにコミットを積みます。登録したあと「次を始める」で、実行ごとに専用のブランチを作る設定にもできます）'), h('label', {}, '写しを置く場所'), folder, h('label', {}, '最初の点検で見てほしいこと'), req,
       h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)), go, msg));
   return 0;

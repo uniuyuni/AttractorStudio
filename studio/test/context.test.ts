@@ -26,7 +26,7 @@ test('the person\'s standing instructions come after the fixed rules, for every 
   assert.deepEqual([...order].sort((a, b) => a - b), order); assert.ok(order[0]! >= 0);
   assert.throws(() => saveInstructions(root, 'x'.repeat(8001)), /長すぎ/);
   saveInstructions(root, ' ');
-  assert.deepEqual(fs.readdirSync(root), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'settings')), []);
 });
 
 test('the Japanese reading copy of the fixed rules has the same number of rules', () => {

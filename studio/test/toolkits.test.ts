@@ -152,12 +152,12 @@ test('inspection project: adopts an existing folder without touching it; starts 
   const { adoptInspection, listProjects, loopArgs } = await import('../src/projects.ts');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-adopt-')));
   assert.throws(() => adoptInspection(root, { name: 'qa', request: 'look' }), /作業フォルダがありません/);
-  fs.mkdirSync(path.join(root, 'qa'));
-  fs.writeFileSync(path.join(root, 'qa', 'main.swift'), 'x');
+  fs.mkdirSync(path.join(root, 'work', 'qa'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'work', 'qa', 'main.swift'), 'x');
   assert.throws(() => adoptInspection(root, { name: 'qa', request: ' ' }), /依頼/);
   assert.throws(() => adoptInspection(root, { name: 'qa', request: 'look', expect: { schema: 1, items: [] } }), /answer key/);
   const p = adoptInspection(root, { name: 'qa', request: 'look at loading', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['loading'] }] }, options: { toolkits: ['swift'], maxCostUsd: 8 } });
-  assert.deepEqual(fs.readdirSync(path.join(root, 'qa')), ['main.swift']);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'work', 'qa')), ['main.swift']);
   assert.throws(() => adoptInspection(root, { name: 'qa', request: 'again' }), /もうプロジェクト/);
   adoptInspection(root, { name: 'qa', request: 'look wider', expect: { schema: 1, items: [{ id: 'K1', files: ['a.swift'], keywords: ['読み込み'] }] }, update: true });
   assert.equal(fs.readFileSync(path.join(p.runsRoot, 'project', 'request.md'), 'utf8'), 'look wider\n');

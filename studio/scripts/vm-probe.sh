@@ -10,9 +10,7 @@
 set -uo pipefail
 OUT=${1:?OUT_DIR}
 GOLD=${GOLD:-studio-gui-base}
-DIR="$HOME/.studio-vm"
-TART="$DIR/tart-2.43.0/tart.app/Contents/MacOS/tart"
-KEY="$DIR/id_ed25519"
+. "$(dirname "$0")/places.sh"
 SSH_OPTS=(-i "$KEY" -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5)
 VM="studio-probe-$(date +%s)"
 mkdir -p "$OUT"; LOG="$OUT/vm-probe.log"; : >"$LOG"

@@ -1,12 +1,13 @@
 /**
  * Which model each role uses, and how each vendor is paid. Three layers, the later one wins:
  *   config/roles.json                     the studio's defaults
- *   <projects root>/studio-roles.json     the person's choice in the GUI, for every project
- *   <projects root>/studio-presets/ID.json  a combination the person saved under a name; a project that names one uses it
- *                                         instead of studio-roles.json. Same form, plus `label`.
+ *   settings/roles.json     the person's choice in the GUI, for every project
+ *   settings/presets/ID.json  a combination the person saved under a name; a project that names one uses it
+ *                                         instead of roles.json. Same form, plus `label`.
  *   flags on the command line             one run
  * The CLI is not a setting: it follows from the model (models.ts).
  */
+import { settingsDir, writeJson } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,7 +96,7 @@ export function clisOf(r: Roles): { cli: CliId; auth: AuthMode }[] {
 
 // ---- the person's choice ----
 
-export const rolesFile = (root: string) => path.join(root, 'studio-roles.json');
+export const rolesFile = (root: string) => path.join(settingsDir(root), 'roles.json');
 /** The roles of a project under this root: the combination it names, or else the person's choice for all projects. */
 export const rolesFor = (root: string, preset?: string): Roles => loadRoles(preset ? presetPath(root, preset) : fs.existsSync(rolesFile(root)) ? rolesFile(root) : undefined);
 /** The same as `--roles FILE` for a run; nothing while the person has not chosen. */
@@ -113,18 +114,17 @@ function rolesJson(choice: RolesChoice, extra: Record<string, unknown> = {}): Re
   if (unknown.length) throw new Error(`these models are not in the studio's list: ${unknown.join(', ')}`);
   return out;
 }
-const write = (file: string, v: unknown) => fs.writeFileSync(file, JSON.stringify(v, null, 2) + '\n');
 /** Saves the person's choice for all projects. */
 export function saveRoles(root: string, choice: RolesChoice): Roles {
   const out = rolesJson(choice, choice.preset ? { preset: choice.preset } : {});
-  write(rolesFile(root), out);
+  writeJson(rolesFile(root), out);
   return parseRoles(out);
 }
 
 // ---- combinations saved under a name ----
 
 export const PRESET_ID = /^p-[a-z0-9]{1,20}$/;
-const presetsDir = (root: string) => path.join(root, 'studio-presets');
+const presetsDir = (root: string) => path.join(settingsDir(root), 'presets');
 /** The file of a saved combination, or a refusal: a project that names a missing one must not quietly run on other models. */
 export function presetPath(root: string, id: string): string {
   const f = path.join(presetsDir(root), `${id}.json`);
@@ -149,8 +149,7 @@ export function savePreset(root: string, choice: RolesChoice & { id?: string; la
   let n = Date.now();
   while (!choice.id && fs.existsSync(path.join(presetsDir(root), `p-${n.toString(36)}.json`))) n++;
   const id = choice.id ?? `p-${n.toString(36)}`;
-  fs.mkdirSync(presetsDir(root), { recursive: true });
-  write(path.join(presetsDir(root), `${id}.json`), out);
+  writeJson(path.join(presetsDir(root), `${id}.json`), out);
   if (fs.existsSync(rolesFile(root)) && rolesFor(root).preset === id) saveRoles(root, { ...choice, preset: id });
   return id;
 }
