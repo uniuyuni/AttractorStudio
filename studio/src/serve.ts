@@ -313,7 +313,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       }
       gitGate(runsRoot);
       skillGate(p);
-      const id = nextRunId(p);
+      let id: string;
+      try { id = nextRunId(p, typeof b?.tag === 'string' && b.tag ? b.tag : choice?.team.playbook ?? p.options.playbook ?? 'build'); } catch (e) { throw new HttpError(400, (e as Error).message); }
       return { id, ...launch(path.join(runsRoot, 'runs', id), loopArgs(p, id, cap, choice), 'start') };
     },
     'POST /api/resume': (_q, b) => {
@@ -393,7 +394,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       }
       gitGate(runsRoot);
       skillGate(p);
-      const id = nextRunId(p);
+      const id = nextRunId(p, n.tag ?? n.playbook);
       const files = prepareNextRun(p, n, id);
       return { id, ...launch(path.join(runsRoot, 'runs', id), nextArgs(p, id, n, files), 'start') };
     },

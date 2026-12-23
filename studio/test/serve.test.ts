@@ -60,7 +60,7 @@ test('the GUI answers only its own host, needs the token for changes, and never 
     // start: one detached process with the project's arguments and the cap typed on the screen
     const st = await call('POST', '/api/start', { project: 'hello', maxCostUsd: 2.5 });
     assert.equal(st.code, 200, JSON.stringify(st.data));
-    assert.equal(st.data.id, 'hello-1');
+    assert.equal(st.data.id, 'hello-build');
     const a = calls[0]!.args;
     assert.deepEqual(a.slice(0, 2), ['loop', '--workdir']);
     assert.equal(a[a.indexOf('--max-cost') + 1], '2.5');
@@ -70,18 +70,18 @@ test('the GUI answers only its own host, needs the token for changes, and never 
 
     const list = await call('GET', '/api/projects');
     assert.equal(list.data.projects[0].runs[0].status, 'running');
-    const run = await call('GET', '/api/run?project=hello&id=hello-1');
+    const run = await call('GET', '/api/run?project=hello&id=hello-build');
     assert.equal(run.data.stoppable, true);
     // files: only inside the run, never hidden ones, never through ..
-    fs.writeFileSync(path.join(root, 'hello-studio-runs', 'runs', 'hello-1', 'STATUS.md'), '# ok');
-    assert.equal((await call('GET', '/api/file?project=hello&id=hello-1&path=STATUS.md')).data.text, '# ok');
-    assert.equal((await call('GET', '/api/file?project=hello&id=hello-1&path=../../project.json')).code, 400);
-    assert.equal((await call('GET', '/api/file?project=..&id=hello-1&path=STATUS.md')).code, 400);
+    fs.writeFileSync(path.join(root, 'hello-studio-runs', 'runs', 'hello-build', 'STATUS.md'), '# ok');
+    assert.equal((await call('GET', '/api/file?project=hello&id=hello-build&path=STATUS.md')).data.text, '# ok');
+    assert.equal((await call('GET', '/api/file?project=hello&id=hello-build&path=../../project.json')).code, 400);
+    assert.equal((await call('GET', '/api/file?project=..&id=hello-build&path=STATUS.md')).code, 400);
 
-    const stop = await call('POST', '/api/stop', { project: 'hello', id: 'hello-1' });
+    const stop = await call('POST', '/api/stop', { project: 'hello', id: 'hello-build' });
     assert.equal(stop.code, 200);
     await new Promise((r) => setTimeout(r, 300));
-    const gone = (await call('GET', '/api/run?project=hello&id=hello-1')).data; // stopped before it saved any state: it says so
+    const gone = (await call('GET', '/api/run?project=hello&id=hello-build')).data; // stopped before it saved any state: it says so
     assert.equal(gone.brief.status, 'stopped'); assert.match(gone.explain.title, /始まる前に/);
   } finally { server.close(); }
 });
@@ -169,14 +169,14 @@ test('the screen starts a next run, talks in the project chat, changes settings,
     assert.equal(bad.code, 400); assert.match(bad.data.error, /始められません/);
     const r = await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'refactor', title: '分ける', request: 'split', maxCostUsd: 2 } });
     assert.equal(r.code, 200, JSON.stringify(r.data));
-    assert.equal(r.data.id, 'app-1');
+    assert.equal(r.data.id, 'app-refactor');
     const a = calls[0]!.args;
     assert.ok(a.includes('--compare-base') && a[a.indexOf('--playbook') + 1] === 'refactor');
-    assert.ok(fs.existsSync(path.join(root, 'app-studio-runs', 'next', 'app-1', 'criteria.json')));
+    assert.ok(fs.existsSync(path.join(root, 'app-studio-runs', 'next', 'app-refactor', 'criteria.json')));
     assert.equal((await call('POST', '/api/next', { project: 'app', proposal: { playbook: 'inspect', title: 't', request: 'r', maxCostUsd: 2 } })).code, 409, 'one run at a time');
     // settings wait for the run to stop
     assert.equal((await call('POST', '/api/project-options', { project: 'app', options: { maxCostUsd: 7 } })).code, 409);
-    process.kill(JSON.parse(fs.readFileSync(path.join(root, 'app-studio-runs', 'runs', 'app-1', 'gui.json'), 'utf8')).pid);
+    process.kill(JSON.parse(fs.readFileSync(path.join(root, 'app-studio-runs', 'runs', 'app-refactor', 'gui.json'), 'utf8')).pid);
     await new Promise((res) => setTimeout(res, 200));
     const o = await call('POST', '/api/project-options', { project: 'app', options: { maxCostUsd: 7, playbook: undefined } });
     assert.equal(o.code, 200); assert.equal(o.data.options.maxCostUsd, 7); assert.equal(o.data.options.playbook, 'inspect');
@@ -187,9 +187,9 @@ test('the screen starts a next run, talks in the project chat, changes settings,
     assert.equal((await call('POST', '/api/chat', { project: 'app', text: 'もう一つ' })).code, 409);
     const tl = await call('GET', '/api/chat?project=app');
     assert.ok(tl.data.thinking); assert.ok(tl.data.entries.some((e: any) => e.from === 'person' && /テスト/.test(e.text)));
-    assert.ok(tl.data.entries.some((e: any) => e.run?.id === 'app-1'));
+    assert.ok(tl.data.entries.some((e: any) => e.run?.id === 'app-refactor'));
     // the run's page explains and offers next steps
-    const run = await call('GET', '/api/run?project=app&id=app-1');
+    const run = await call('GET', '/api/run?project=app&id=app-refactor');
     assert.equal(run.code, 200); assert.ok('explain' in run.data);
     // VMs: a recipe runs scripts/vm-prepare.sh; deleting anything but a leftover is refused
     const vp = await call('POST', '/api/vm-prepare', { name: 'studio-x', recipe: 'swift-clt' });

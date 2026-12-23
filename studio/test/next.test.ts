@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadCatalog } from '../src/catalog.ts';
-import { adoptInspection, createProject, createBlank, updateOptions, type Project } from '../src/projects.ts';
+import { adoptInspection, createProject, createBlank, nextRunId, updateOptions, type Project } from '../src/projects.ts';
 import { changesSince, checkNextRun, guardNote, guardViolations, isTestPath, nextArgs, nextSteps, prepareNextRun, startable } from '../src/nextRun.ts';
 import { explainRun, parsePreflightDetail } from '../src/explain.ts';
 import type { LoopState } from '../src/loopState.ts';
@@ -137,4 +137,17 @@ test('settings change in the screen; the kind of project stays; a blank project 
   assert.ok(startable(loadCatalog(), b).some((x) => x.id === 'define'));
   assert.ok(!startable(loadCatalog(), b).some((x) => x.id === 'build'));
   assert.throws(() => createBlank(root, 'wish', {}), /もうあります/);
+});
+
+test("a run's name: the project, then the playbook or the person's word; a number only when the name is taken, from 2", () => {
+  const p = existingProject(); const runs = path.join(p.runsRoot, 'runs');
+  const make = (tag: string) => { const id = nextRunId(p, tag); fs.mkdirSync(path.join(runs, id), { recursive: true }); return id; };
+  assert.deepEqual([make('review'), make('review'), make('review'), make('Review'), make('git-badges')], ['app-review', 'app-review-2', 'app-review-3', 'app-Review-4', 'app-git-badges']);
+  fs.mkdirSync(path.join(runs, 'app-1')); // an older run stays as it is
+  assert.equal(make('1'), 'app-1-2');
+  assert.equal(make('review-fix'), 'app-review-fix-2', '<run>-fix is kept for the fix of that run');
+  for (const bad of ['', '-x', 'x-', 'a..b', 'a/b', '日本語', 'x.lock', 'x'.repeat(41)]) assert.throws(() => nextRunId(p, bad), /実行の名前/, bad);
+  const c = loadCatalog(); const n = { playbook: 'refactor', title: 't', request: 'r', maxCostUsd: 1 };
+  assert.equal(checkNextRun({ ...n, tag: 'tidy' }, c, p).next!.tag, 'tidy');
+  assert.match(checkNextRun({ ...n, tag: '../x' }, c, p).problems.join(), /実行の名前/);
 });

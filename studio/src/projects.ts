@@ -384,11 +384,24 @@ export function listProjects(root: string): ProjectBrief[] {
   return out.sort((a, b) => (b.runs[0]?.lastActivity ?? 0) - (a.runs[0]?.lastActivity ?? 0));
 }
 
-/** A run id for a new start: `<name>-<n>`, one more than the highest so far. */
-export function nextRunId(p: Project): string {
+/** The part of a run's name the person may choose: it also names folders and a git branch. */
+export const RUN_TAG = /^(?!.*\.lock$)(?=.{1,40}$)[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$/;
+export const RUN_TAG_HELP = '実行の名前には、英数字と、その間の . - _ だけが使えます（40文字まで）';
+
+/**
+ * A run id for a new start: `<project>-<tag>`, the tag being the playbook's id or the person's own word. Only when that
+ * name is taken does it get a number, from 2. The Mac's disk ignores case, so names that differ only in case are the same.
+ */
+export function nextRunId(p: Project, tag: string): string {
+  if (!RUN_TAG.test(tag)) throw new Error(RUN_TAG_HELP);
   const dir = path.join(p.runsRoot, 'runs');
-  const nums = fs.existsSync(dir) ? fs.readdirSync(dir).map((n) => new RegExp(`^${p.name}-(\\d+)$`).exec(n)?.[1]).filter(Boolean).map(Number) : [];
-  return `${p.name}-${(nums.length ? Math.max(...nums) : 0) + 1}`;
+  const have = new Set((fs.existsSync(dir) ? fs.readdirSync(dir) : []).map((n) => n.toLowerCase()));
+  // `<run>-fix` is kept for the fix of that run's findings (prepareFix).
+  const taken = (id: string) => have.has(id.toLowerCase()) || (id.toLowerCase().endsWith('-fix') && have.has(id.toLowerCase().slice(0, -4)));
+  const base = `${p.name}-${tag}`;
+  let id = base;
+  for (let n = 2; taken(id); n++) id = `${base}-${n}`;
+  return id;
 }
 
 /** A dispatcher's team chosen for this run: it replaces the project's options for the run (not the toolchain or the VM). */

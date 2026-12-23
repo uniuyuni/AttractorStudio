@@ -22,6 +22,13 @@ function twoPress(label, confirmLabel, run, cls = 'primary', disabled = false) {
   return h('span', { class: 'row' }, b, msg);
 }
 
+/** The run's name: the project's, then the playbook's or the person's own word. `d.tag` holds what was typed. */
+function runNameField(name, d, playbook) {
+  const tag = h('input', { type: 'text', class: 'tag-input', maxlength: '40', placeholder: playbook, value: d.tag || '', 'aria-label': '実行の名前の後ろの部分' });
+  tag.addEventListener('input', () => { d.tag = tag.value.trim(); });
+  return { el: h('div', { class: 'row small' }, h('span', {}, `実行の名前 ${name}-`), tag, h('span', { class: 'muted' }, '英数字と - _ .。空なら左の薄い文字。同じ名前があるときだけ -2 から番号が付きます')), playbook: (id) => { tag.placeholder = id; }, value: () => (d.tag ? { tag: d.tag } : {}) };
+}
+
 /** One proposed next run: the person can edit the request and the cap, then starts it with two presses. */
 function proposalCard(name, n, key, pay, note) {
   const k = `${name}|${key}`;
@@ -30,8 +37,9 @@ function proposalCard(name, n, key, pay, note) {
   req.addEventListener('input', () => { d.request = req.value; });
   const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '30', step: '0.5', value: d.cap });
   cap.addEventListener('input', () => { d.cap = cap.value; });
+  const nameField = runNameField(name, d, n.playbook);
   const start = twoPress('この内容で始める', () => payAsk(n.playbook === 'define' ? pay.draft : pay.run, cap.value, '実行する'), async (msg) => {
-    const r = await api('POST', '/api/next', { project: name, proposal: { ...n, request: req.value, maxCostUsd: Number(cap.value) } });
+    const r = await api('POST', '/api/next', { project: name, proposal: { ...n, request: req.value, maxCostUsd: Number(cap.value), ...nameField.value() } });
     delete nextDrafts[k];
     if (r.define) { msg.textContent = '聞き取り役が草案を書いています'; location.hash = `#/p/${enc(name)}`; render(); }
     else location.hash = `#/r/${enc(name)}/${enc(r.id)}`;
@@ -39,7 +47,7 @@ function proposalCard(name, n, key, pay, note) {
   return h('div', { class: 'proposal' },
     h('div', { class: 'row spread' }, h('b', {}, n.title), h('span', { class: 'tag' }, pbName(n.playbook))),
     n.why ? h('p', { class: 'small muted' }, n.why) : null, note ? h('p', { class: 'small warn' }, note) : null,
-    h('label', { class: 'small' }, '役に渡す依頼（直してから始められます）'), req,
+    h('label', { class: 'small' }, '役に渡す依頼（直してから始められます）'), req, n.playbook === 'define' ? null : nameField.el,
     h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, start));
 }
 
@@ -71,7 +79,8 @@ async function ownNextCard(name, defaultCap, pay) {
   const team = h('div', {}, h('label', {}, 'レビューする役'),
     (reviewers || []).map((r) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: picked.includes(r.id), onchange: (e) => { d.reviewers = e.target.checked ? [...d.reviewers, r.id] : d.reviewers.filter((x) => x !== r.id); } }), `${r.name}（${r.about}）`)),
     h('p', { class: 'small muted' }, '選んだ役が同時に読みます。待ち時間は一番遅い役の分だけですが、サブスクの5時間枠は短い時間で減ります。2万行ほどのプロジェクトを5役で読むと、費用は $6〜10 ほどの見込みです（推測）。上限は $20 が目安です。依頼が空なら全体を見ます。'));
-  const upd = () => { d.playbook = sel.value; const b = playbooks.find((x) => x.id === sel.value); sum.textContent = b ? b.summary : ''; team.hidden = sel.value !== 'review'; };
+  const nameField = runNameField(name, d, d.playbook);
+  const upd = () => { d.playbook = sel.value; nameField.playbook(sel.value); nameField.el.hidden = sel.value === 'define'; const b = playbooks.find((x) => x.id === sel.value); sum.textContent = b ? b.summary : ''; team.hidden = sel.value !== 'review'; };
   sel.addEventListener('change', upd); upd();
   // Six roles need more than the usual cap; one the person typed stays.
   sel.addEventListener('change', () => { if (!d.capTyped) cap.value = d.cap = String(sel.value === 'review' ? Math.max(20, defaultCap) : defaultCap); });
@@ -82,12 +91,12 @@ async function ownNextCard(name, defaultCap, pay) {
   const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '30', step: '0.5', value: d.cap });
   cap.addEventListener('input', () => { d.cap = cap.value; d.capTyped = true; });
   const start = twoPress('始める', () => payAsk(sel.value === 'define' ? pay.draft : pay.run, cap.value, '実行する'), async (msg) => {
-    const r = await api('POST', '/api/next', { project: name, proposal: { playbook: sel.value, title: title.value || pbName(sel.value), request: req.value, maxCostUsd: Number(cap.value), ...(sel.value === 'review' ? { reviewers: d.reviewers } : {}) } });
+    const r = await api('POST', '/api/next', { project: name, proposal: { playbook: sel.value, title: title.value || pbName(sel.value), request: req.value, maxCostUsd: Number(cap.value), ...nameField.value(), ...(sel.value === 'review' ? { reviewers: d.reviewers } : {}) } });
     delete nextDrafts[k];
     if (r.define) { msg.textContent = '聞き取り役が草案を書いています'; render(); } else location.hash = `#/r/${enc(name)}/${enc(r.id)}`;
   });
   return h('div', { class: 'card' }, h('h2', {}, '自分で決めて始める'),
-    h('label', {}, '進め方の型'), sel, sum, team, h('label', {}, '題'), title, h('label', {}, '依頼'), req, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, start));
+    h('label', {}, '進め方の型'), sel, sum, team, h('label', {}, '題'), title, h('label', {}, '依頼'), req, nameField.el, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, start));
 }
 
 /** The stop button beside a helper role that is at work. */

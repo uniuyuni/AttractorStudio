@@ -225,3 +225,5 @@ body { padding-bottom: 30px; }
 #usage a:hover { background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
 #usage meter { width: 44px; height: 9px; vertical-align: -1px; }
 #usage .low { color: var(--bad); font-weight: 600; }
+input.tag-input { width: 200px; }
+[hidden] { display: none !important; }

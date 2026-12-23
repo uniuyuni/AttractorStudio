@@ -64,17 +64,20 @@ async function projectStart(name, p, running) {
   const prop = t.proposal;
   const usable = !!(prop && prop.team && !prop.problems.length);
   const useTeam = h('input', { type: 'checkbox', checked: usable, disabled: !usable });
-  const go = twoPress(inspect ? '点検を始める' : '始める', () => payAsk(p.pay.run, cap.value, '実行する'), async () => open(await api('POST', '/api/start', { project: name, maxCostUsd: Number(cap.value), useTeam: useTeam.checked })), 'primary', running || t.running);
+  const k = `${name}|main`;
+  const nameField = runNameField(name, nextDrafts[k] || (nextDrafts[k] = {}), inspect ? 'inspect' : usable ? prop.team.playbook : 'build');
+  useTeam.addEventListener('change', () => nameField.playbook(useTeam.checked ? prop.team.playbook : 'build'));
+  const go = twoPress(inspect ? '点検を始める' : '始める', () => payAsk(p.pay.run, cap.value, '実行する'), async () => { const run = await api('POST', '/api/start', { project: name, maxCostUsd: Number(cap.value), useTeam: useTeam.checked, ...nameField.value() }); delete nextDrafts[k]; open(run); }, 'primary', running || t.running);
   const main = inspect
     ? h('div', { class: 'card' }, h('h2', {}, 'もう一度点検する'),
       h('p', { class: 'small muted' }, `作業フォルダは変えず、役は写しの上で読み、ビルドし、テストします。点検役が指摘を書き、確認役が1つずつ再現し、最後に直す指摘を選ぶカードが出ます。${payNote(p.pay.run)}`),
-      h('h3', {}, '点検する範囲'), h('pre', {}, p.request || '(なし)'), h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go),
+      h('h3', {}, '点検する範囲'), h('pre', {}, p.request || '(なし)'), nameField.el, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go),
       h('details', { 'data-key': `opts|${name}` }, h('summary', { class: 'small' }, 'いまの設定'), optionsTable(o)))
     : h('div', { class: 'card' }, h('h2', {}, '仕様どおりに作る'),
       h('p', { class: 'small muted' }, `仕様と合格基準に向けて作ります。作業フォルダに前の成果があれば、その続きからです。${payNote(p.pay.run)}`),
       dispatcherBox(name, p, t, running, cap),
       usable ? h('label', { class: 'check' }, useTeam, '振り分け役の提案で始める（外すと、いまの設定で始めます）') : null,
-      h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go),
+      nameField.el, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go),
       h('details', { 'data-key': `opts|${name}` }, h('summary', { class: 'small' }, 'いまの設定（提案を使わないとき）'), optionsTable(o)));
   const hasSpec = inspect || (await api('GET', `/api/playbooks?project=${enc(name)}`)).playbooks.some((b) => b.id === 'build');
   return [wait, gitBox,
