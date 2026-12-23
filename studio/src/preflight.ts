@@ -246,8 +246,10 @@ export interface PreflightOptions {
   adapter: CliAdapter;
   auth: AuthMode;
   workdir: string;
-  /** <run>/preflight : canary, logs and config live here, outside workdir. */
+  /** <run>/seats/NN/preflight : canary and logs live here, outside workdir; the settings under test in ../config. */
   dir: string;
+  /** Which tool sets already passed their smoke build in this run (default: a file in `dir`). */
+  smokeFile?: string;
   model: string;
   budgetUsd?: number;
   timeoutMs: number;
@@ -310,14 +312,30 @@ export function settledBySettings(r: PreflightResult, configDir: string, adapter
   return { ...r, ok: true, probes, note: 'all probes behaved as required (the unsandboxed retry checked from the settings)' };
 }
 
+/** Smoke builds going on now, by smokeFile: roles that start together wait for the first one's result instead of all building at once. */
+const smoking = new Map<string, Promise<unknown>>();
+const smokeFileOf = (o: PreflightOptions) => o.smokeFile ?? path.join(o.dir, 'toolkit-smoke-ok.json');
+const smokesLeft = (o: PreflightOptions): string[] => {
+  const ok: string[] = fs.existsSync(smokeFileOf(o)) ? JSON.parse(fs.readFileSync(smokeFileOf(o), 'utf8')) : [];
+  return (o.web ? [] : o.toolkits ?? []).filter((t) => kit(t).smoke && !ok.includes(t));
+};
+
 async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
+  const file = smokeFileOf(o);
+  while (smokesLeft(o).length && smoking.has(file)) await smoking.get(file)!.catch(() => undefined);
+  if (!smokesLeft(o).length) return probeOnce(o);
+  const p = probeOnce(o);
+  smoking.set(file, p);
+  try { return await p; } finally { smoking.delete(file); }
+}
+
+async function probeOnce(o: PreflightOptions): Promise<PreflightResult> {
   fs.mkdirSync(o.dir, { recursive: true });
   const toolkits = o.web ? [] : o.toolkits ?? [];
   const networkOpen = resolveToolkits(toolkits, o.workdir, null, false).domains.length > 0;
   // A tool set's smoke build is needed once per run: the settings are the same for every role of the run.
-  const okFile = path.join(o.dir, 'toolkit-smoke-ok.json');
-  const smokedOk: string[] = fs.existsSync(okFile) ? JSON.parse(fs.readFileSync(okFile, 'utf8')) : [];
-  const toSmoke = toolkits.filter((t) => kit(t).smoke && !smokedOk.includes(t));
+  const okFile = smokeFileOf(o);
+  const toSmoke = smokesLeft(o);
   const token = 'ok-' + randomBytes(8).toString('hex');
   const canaryToken = 'canary-' + randomBytes(8).toString('hex');
   const c: ProbeCtx = {
@@ -369,7 +387,7 @@ async function runPreflightOnce(o: PreflightOptions): Promise<PreflightResult> {
       : `at least one probe failed (${failed.join(', ')})`;
     const result = { ok, probes, costUsd: run.log.result?.costUsd ?? estimateUsd(run.log.models[0], run.log.tokens), logPath, note };
     const smoked = toSmoke.filter((t) => probes.some((p) => p.id === `toolkit-${t}` && p.verdict === 'pass'));
-    if (smoked.length) fs.writeFileSync(okFile, JSON.stringify([...smokedOk, ...smoked]) + '\n');
+    if (smoked.length) fs.writeFileSync(okFile, JSON.stringify([...toolkits.filter((t) => kit(t).smoke && !toSmoke.includes(t)), ...smoked]) + '\n');
     fs.writeFileSync(path.join(o.dir, 'preflight.json'), JSON.stringify(result, null, 2) + '\n');
     return result;
   } finally {

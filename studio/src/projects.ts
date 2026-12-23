@@ -257,13 +257,14 @@ export interface RunBrief {
   criteria: number | null;
   /** Newest activity in the run folder (ms since epoch). */
   lastActivity: number;
-  /** The role whose log has no record yet: what is running (or was cut off). */
-  activeRole: string | null;
-  active: ActiveRole | null;
+  /** The roles at work (or cut off), in the order they were started. */
+  active: ActiveRole[];
+  /** It waits for a subscription window. */
+  wait: { until: string; why: string } | null;
 }
 
-/** The role at work now: which model it runs on, since when, and when its log last grew. */
-export interface ActiveRole { role: string; model: string | null; startedAt: number; lastAt: number }
+/** A role at work: which model it runs on, since when, and when its log last grew. `checking` = its confinement is being checked, there is no log yet. */
+export interface ActiveRole { role: string; seat: string; model: string | null; startedAt: number; lastAt: number; /** Its log in rounds/, without the ending. */ log: string; checking?: boolean }
 
 type RoleSetting = { model: string; effort?: Effort };
 /** The model and effort a role of this run is set to use (the model it really used is in its log and record). */
@@ -313,8 +314,20 @@ function newestMtime(dir: string, depth = 2): number {
   return m;
 }
 
-/** Only the newest log counts: one left open by an earlier crash is not what runs after a resume. */
-export function activeRole(runRoot: string, s: LoopState | null = null): ActiveRole | null {
+/** The roles the loop says are at work. */
+export function activeRoles(runRoot: string, s: LoopState | null = null): ActiveRole[] {
+  if (!s?.running) { const one = newestOpen(runRoot, s); return one ? [one] : []; }
+  return s.running.map((r) => {
+    const log = `${String(r.n).padStart(2, '0')}-${r.role}`;
+    const file = path.join(runRoot, 'rounds', `${log}.jsonl`);
+    const at = Date.parse(r.startedAt);
+    if (!fs.existsSync(file)) return { role: r.role, seat: r.seat, model: r.model, startedAt: at, lastAt: at, log, checking: true };
+    const st = fs.statSync(file);
+    return { role: r.role, seat: r.seat, model: modelInLog(file) ?? r.model, startedAt: at, lastAt: st.mtimeMs, log };
+  });
+}
+/** Runs from before the loop wrote that down, and helpers. Only the newest log counts: one left open by an earlier crash is not what runs after a resume. */
+function newestOpen(runRoot: string, s: LoopState | null): ActiveRole | null {
   const rounds = path.join(runRoot, 'rounds');
   if (!fs.existsSync(rounds)) return null;
   const names = fs.readdirSync(rounds);
@@ -323,7 +336,7 @@ export function activeRole(runRoot: string, s: LoopState | null = null): ActiveR
   const file = path.join(rounds, last);
   const st = fs.statSync(file);
   const role = last.replace(/\.jsonl$/, '').replace(/^\d+-/, '');
-  return { role, model: modelInLog(file) ?? configuredModel(s, role), startedAt: st.birthtimeMs || st.ctimeMs, lastAt: st.mtimeMs };
+  return { role, seat: role, model: modelInLog(file) ?? configuredModel(s, role), startedAt: st.birthtimeMs || st.ctimeMs, lastAt: st.mtimeMs, log: last.replace(/\.jsonl$/, '') };
 }
 
 export function readState(runRoot: string): LoopState | null {
@@ -337,11 +350,11 @@ export function runBrief(runRoot: string): RunBrief {
   let criteria: number | null = null;
   try { criteria = (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'criteria.json'), 'utf8')) as Criteria).items.length; } catch { /* not started */ }
   const status = s?.final ? (s.final.kind === 'done' ? 'done' : `aborted:${s.final.reason}`) : running ? 'running' : s?.waiting ? 'waiting' : s || readGui(guiFile(runRoot)) ? 'stopped' : 'new'; // started from the GUI and gone without a state: it never got going
-  const active = s?.final ? null : activeRole(runRoot, s);
+  const active = s?.final ? [] : activeRoles(runRoot, s);
   return {
     id: path.basename(runRoot), status, costUsd: s?.costUsd ?? 0, maxCostUsd: s?.config.limits.maxCostUsd ?? null,
     rounds: s ? new Set(s.attempts.map((a) => a.round)).size : 0, passHistory: s?.passHistory ?? [], criteria,
-    lastActivity: newestMtime(runRoot), activeRole: active?.role ?? null, active,
+    lastActivity: newestMtime(runRoot), active, wait: running && s?.planWait ? s.planWait : null,
   };
 }
 

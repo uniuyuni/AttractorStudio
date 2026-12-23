@@ -56,14 +56,24 @@ export function councilViews(runRoot: string, s: LoopState | null, running: bool
   const rounds = path.join(runRoot, 'rounds');
   const logs = councilLogs(runRoot);
   let i = 0;
+  /** The log of one seat of a council: named in the records since roles can work side by side; the last try counts. */
+  const seatLog = (m: { round: number; attempt: number; live: boolean }, seat: string): string | undefined => {
+    const now = m.live ? s.running?.find((r) => r.seat === seat) : undefined;
+    if (now) return `${String(now.n).padStart(2, '0')}-${now.role}.jsonl`;
+    const run = s.attempts?.find((a) => a.round === m.round && a.attempt === m.attempt)?.runs.filter((r) => r.seat === seat).pop();
+    return run && path.basename(run.recordPath).replace(/\.record\.json$/, '.jsonl');
+  };
   return meetings.map((m) => {
     const k = m.members.length;
+    const parts = [...m.members.map((_, j) => `m${j + 1}-first`), ...m.members.map((_, j) => `m${j + 1}-final`), ...(m.dissent ? ['dissent'] : []), 'chair'].map((p) => `council/${p}`);
+    const named = m.firstLog === undefined && ((m.live && s.running !== undefined) || parts.some((p) => seatLog(m, p)));
     const from = m.firstLog ?? i;
     const size = 2 * k + (m.dissent ? 2 : 1);
     const mine = logs.slice(from, from + size); i = from + size;
     const answer = (n: number): CouncilAnswer => {
-      const f = mine[n];
+      const f = named ? seatLog(m, parts[n]!) : mine[n]; // older runs: by position
       if (!f) return { state: 'todo', gist: null };
+      if (!fs.existsSync(path.join(rounds, f))) return { state: m.live && running ? 'now' : 'failed', gist: null }; // its preflight
       const text = resultText(path.join(rounds, f));
       if (text === null) return { state: m.live && running ? 'now' : 'failed', gist: null };
       return { state: 'done', ...gistOf(text) };

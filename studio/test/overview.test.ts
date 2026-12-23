@@ -34,11 +34,11 @@ test('the running role: the newest log only, with the model its log names, else 
   const r = root();
   // 01-plan was left open by a crash; after the resume 02-code runs
   const d = put(r, 'a-1', {}, { '01-plan': [{ type: 'system', subtype: 'init', model: 'claude-opus-5-5' }], '02-code': [{ type: 'system', subtype: 'init', model: 'claude-sonnet-5-6' }] });
-  assert.deepEqual([runBrief(d).active?.role, runBrief(d).active?.model], ['code', 'claude-sonnet-5-6']);
+  assert.deepEqual([runBrief(d).active[0]?.role, runBrief(d).active[0]?.model], ['code', 'claude-sonnet-5-6']);
   const e = put(r, 'a-2', {}, { '01-plan': [{ type: 'assistant' }] });
-  assert.equal(runBrief(e).active?.model, 'claude-opus-5-5');
+  assert.equal(runBrief(e).active[0]?.model, 'claude-opus-5-5');
   const f = put(r, 'a-3', {}, { '01-plan': [{ type: 'studio.header', model: 'gpt-6.2-sol' }] }, ['01-plan']);
-  assert.equal(runBrief(f).active, null);
+  assert.deepEqual(runBrief(f).active, []);
 });
 
 test('attention: every waiting run, also behind a newer one; an ended run until it was seen', () => {

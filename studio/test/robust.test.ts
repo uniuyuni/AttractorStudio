@@ -243,7 +243,7 @@ test('a dearer council seat gets more, savings go to later seats, and the whole 
 test('a council that was stopped does not get its budget twice', async () => {
   const f = setup({ ...split, council: { members: ['claude-m1', 'claude-m2'], dissent: 'claude-d', chair: 'claude-c' } }, (c, n) => {
     if (c.role === 'plan' && n === 1) return { text: 'PLAN\n\n## Council request\nWhich way?' };
-    if (c.role === 'council' && n === 1) { f.flag.stopping = true; return { text: 'first', cost: 1.5 }; }
+    if (c.role === 'council' && n === 1) { f.flag.stopping = true; return { text: 'first', cost: 1.5, rec: { isError: true, endReason: 'no-result' } }; }
     return { text: 'ok', cost: 0 };
   });
   await runLoop(f.dir, f.deps); f.flag.stopping = false;

@@ -1,6 +1,5 @@
 /** The real `LoopDeps`: every role launch goes through run.ts (preflight first, then the confined CLI). */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { CliAdapter } from './adapter.ts';
 import { claudeAdapter } from './adapters/claude.ts';
@@ -9,7 +8,10 @@ import { isStopping, type Executor } from './exec.ts';
 import type { LoopDeps } from './loop.ts';
 import { roleGuidance } from './guidance.ts';
 import { estimateUsd } from './models.ts';
+import { planHit, planLow } from './planGate.ts';
 import { runRole } from './run.ts';
+import { layout, openRunDir, takeSeat } from './runDir.ts';
+import type { Asker } from './usage.ts';
 import { AndroidBroker, androidNote } from './android.ts';
 import { GUEST_ROLES, type GuestHost } from './broker.ts';
 import { VmBroker, vmNote } from './vm.ts';
@@ -33,22 +35,28 @@ export interface RealDepsOptions {
   vm?: { golden: string; note?: string; host?: GuestHost; tart?: string };
   /** Tool sets for every role that has a shell (toolkits.ts). */
   toolkits?: string[];
+  /** Hold roles back while little is left of the subscription (planGate.ts); `ask` is a test seam. */
+  plan?: { ask?: Asker };
 }
 
 /** Where a project's VM build output is kept between roles and runs (the records folder: no role reads it). */
 export const vmCacheDir = (runsRoot: string) => path.join(runsRoot, 'vm-cache');
 
 export function realDeps(o: RealDepsOptions): LoopDeps {
-  const tmpPrompts = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-prompts-'));
   return {
     now: () => new Date().toISOString(),
     ledgerFile: o.ledgerFile,
     ...(o.instincts ? { instincts: o.instincts } : {}),
     log: o.log ?? ((l) => console.log(l)),
     stopping: isStopping,
+    ...(o.plan ? { planLow: (cfg) => planLow(cfg, path.dirname(o.runsRoot), o.plan!.ask) } : {}),
     estimateUsd: (logPath) => { const l = claudeAdapter.parseLog(fs.readFileSync(logPath, 'utf8')); return l.result?.costUsd ?? estimateUsd(l.models[0], l.tokens) ?? 0; },
     async runRole(c) {
-      const promptFile = path.join(tmpPrompts, `${c.role}.txt`);
+      const dir = openRunDir(o.runsRoot, o.runId);
+      const seat = c.seat ?? takeSeat(dir);
+      const promptFile = layout.promptFile(dir, seat);
+      const exec: Executor = (spec) => o.exec(c.signal ? { ...spec, signal: c.signal } : spec);
+      const hit = (logPath: string) => { const h = c.cfg.auth === 'subscription' && fs.existsSync(logPath) ? planHit(fs.readFileSync(logPath, 'utf8'), c.cfg.model) : null; return h ? { planHit: h } : {}; };
       const useVm = !!o.vm && GUEST_ROLES.has(c.role);
       const usePhone = !!o.toolkits?.includes('android') && GUEST_ROLES.has(c.role) && !c.web;
       const notes = [roleGuidance(c.cfg.model, path.dirname(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : [])].filter(Boolean);
@@ -57,12 +65,12 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
         ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
         : null;
       const phone = usePhone ? new AndroidBroker({ workdir: c.workdir, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-android-${Date.now()}.log`) }) : null;
-      if (broker) { (o.log ?? console.log)(`${c.role}: starting a throwaway VM from ${o.vm!.golden}`); await broker.start(); }
+      if (broker) { if (c.signal?.aborted) throw new Error('stopped before it started'); (o.log ?? console.log)(`${c.role}: starting a throwaway VM from ${o.vm!.golden}`); await broker.start(); }
       if (phone) await phone.start(); // starts the emulator at the role's first request
       let out: Awaited<ReturnType<typeof runRole>>;
       try {
         out = await runRole({
-          adapter: o.adapter ?? adapterFor(c.cfg.model), auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, exec: o.exec, keyReader: o.keyReader,
+          adapter: o.adapter ?? adapterFor(c.cfg.model), auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, seat, exec, keyReader: o.keyReader,
           role: c.role, promptFile, model: c.cfg.model, ...(c.cfg.effort ? { effort: c.cfg.effort } : {}), budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds, ...(c.web ? { web: true } : {}),
           ...(o.toolkits?.length && !c.web ? { toolkits: o.toolkits } : {}),
         });
@@ -71,9 +79,9 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       }
       if (out.status === 'preflight-failed') {
         const bad = out.preflight.probes.filter((p) => p.verdict === 'fail').map((p) => p.id);
-        return { status: 'preflight-failed', note: `${c.role}: ${out.preflight.note}${bad.length ? ` (${bad.join(', ')})` : ''}`, costUsd: out.preflight.costUsd ?? 0 };
+        return { status: 'preflight-failed', note: `${c.role}: ${out.preflight.note}${bad.length ? ` (${bad.join(', ')})` : ''}`, costUsd: out.preflight.costUsd ?? 0, ...hit(out.preflight.logPath) };
       }
-      return { status: 'done', record: out.record, recordPath: out.recordPath, reportText: out.reportText, preflightUsd: out.preflight.costUsd ?? 0 };
+      return { status: 'done', record: out.record, recordPath: out.recordPath, reportText: out.reportText, preflightUsd: out.preflight.costUsd ?? 0, ...(out.record.isError ? hit(layout.roundLog(dir, out.round, c.role)) : {}) };
     },
     // The starting version's tests, once, in a throwaway VM (never on this Mac outside the confinement).
     ...(o.vm ? { async baselineTests(workdir: string, cmd: string) {

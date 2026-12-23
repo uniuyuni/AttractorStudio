@@ -44,16 +44,25 @@ const pad = (n: number) => String(n).padStart(2, '0');
 /** Layout helpers: one place that knows every file name. */
 export const layout = {
   criteria: (r: RunDir) => path.join(r.root, 'criteria.md'),
-  configDir: (r: RunDir) => path.join(r.root, 'config'),
-  preflightDir: (r: RunDir) => path.join(r.root, 'preflight'),
+  /** What one role run needs for itself: its confinement settings, its preflight, its prompt. Shared with no other. */
+  configDir: (r: RunDir, seat: number) => path.join(r.root, 'seats', pad(seat), 'config'),
+  preflightDir: (r: RunDir, seat: number) => path.join(r.root, 'seats', pad(seat), 'preflight'),
+  promptFile: (r: RunDir, seat: number) => path.join(r.root, 'seats', pad(seat), 'prompt.txt'),
+  /** The tool sets whose smoke build passed in this run: the one thing all its roles share. */
+  smokeFile: (r: RunDir) => path.join(r.root, 'toolkit-smoke-ok.json'),
   roundLog: (r: RunDir, round: number, role: string) => path.join(r.root, 'rounds', `${pad(round)}-${role}.jsonl`),
   roundErr: (r: RunDir, round: number, role: string) => path.join(r.root, 'rounds', `${pad(round)}-${role}.err`),
   roundRecord: (r: RunDir, round: number, role: string) => path.join(r.root, 'rounds', `${pad(round)}-${role}.record.json`),
 };
 
-export function nextRound(r: RunDir): number {
-  const dir = path.join(r.root, 'rounds');
-  if (!fs.existsSync(dir)) return 1;
-  const nums = fs.readdirSync(dir).map((f) => /^(\d+)-.*\.jsonl$/.exec(f)?.[1]).filter(Boolean).map(Number);
-  return (nums.length ? Math.max(...nums) : 0) + 1;
+/**
+ * Take the next number for a role run. The folder made here holds it from the start, so roles that work at the same
+ * time never get the same number, and the numbers follow the order in which they were started.
+ */
+export function takeSeat(r: RunDir): number {
+  const read = (dir: string, re: RegExp) => { const d = path.join(r.root, dir); return fs.existsSync(d) ? fs.readdirSync(d).map((f) => Number(re.exec(f)?.[1] ?? 0)) : []; };
+  fs.mkdirSync(path.join(r.root, 'seats'), { recursive: true });
+  for (let n = Math.max(0, ...read('rounds', /^(\d+)-.*\.jsonl$/), ...read('seats', /^(\d+)$/)) + 1; ; n++) {
+    try { fs.mkdirSync(path.join(r.root, 'seats', pad(n))); return n; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+  }
 }

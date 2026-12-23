@@ -15,13 +15,13 @@ import { judge, limitHit, type Judgement } from './judge.ts';
 import { planLens, stageLens } from './lens.ts';
 import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, dissentPrompt, memberPrompt, questionFor, seatBudget, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
-import { councilLogs } from './councilView.ts';
 import { vendorOf, webCapable } from './models.ts';
-import { MAX_AUDIT_TRIES, nextStep, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunSummary } from './loopState.ts';
+import { MAX_AUDIT_TRIES, nextStep, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunningSeat, type RunSummary } from './loopState.ts';
 import { changesSince, guardNote, guardViolations, isInspection } from './nextRun.ts';
 import { auditorPrompt, BASE_DIR, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
-import type { RunDir } from './runDir.ts';
+import type { PlanLow } from './planGate.ts';
+import { takeSeat, type RunDir } from './runDir.ts';
 import { readPlain } from './safeFs.ts';
 import { buildSummary, renderSummaryMd } from './summary.ts';
 import { checkAnswerKey, fixQuestions, fixRequest, foldDuplicates, othersSection, parseFindings, parseVerdicts, renderFindings, renderInspection, scoreFindings, type Finding, type InspectionScore } from './inspect.ts';
@@ -41,10 +41,14 @@ export interface RoleCall {
   requireCmds: string[];
   /** The web profile (external researcher): web search and fetch, no shell, its own empty folder. */
   web?: boolean;
+  /** Its number in the records (takeSeat); one is taken when absent. */
+  seat?: number;
+  /** Stops this role alone, when one it was started with broke out of its confinement. */
+  signal?: AbortSignal;
 }
-export type RoleResult =
+export type RoleResult = ({ /** It ran into the subscription's limit: not a failure, the run waits and does it again. */ planHit?: PlanLow }) & (
   | { status: 'preflight-failed'; note: string; /** What the check itself cost. */ costUsd?: number }
-  | { status: 'done'; record: RunRecord; recordPath: string; reportText: string; /** What the confinement check before this run cost. */ preflightUsd?: number };
+  | { status: 'done'; record: RunRecord; recordPath: string; reportText: string; /** What the confinement check before this run cost. */ preflightUsd?: number });
 
 export interface LoopDeps {
   runRole(c: RoleCall): Promise<RoleResult>;
@@ -52,6 +56,10 @@ export interface LoopDeps {
   log(line: string): void;
   /** True once the person asked the run to stop: what the current role left is not used, and nothing more is started. */
   stopping?(): boolean;
+  /** Asked before each role: too little left of its subscription window? Absent = never. */
+  planLow?(cfg: RoleConfig): Promise<PlanLow | null>;
+  /** Waits until then, or until the run is asked to stop. */
+  waitUntil?(iso: string): Promise<void>;
   /** List-price estimate for the log of a role that was cut off before it left a record. */
   estimateUsd?(logPath: string): number;
   /** Where to record the finished loop for later learning; absent = do not record. */
@@ -114,9 +122,9 @@ export function createLoop(o: StartOptions): LoopState {
   return s;
 }
 
-function summarize(role: RoleName, a: { round: number; attempt: number }, { record: rec, recordPath, preflightUsd = 0 }: Extract<RoleResult, { status: 'done' }>, d: RunDir): RunSummary {
+function summarize(role: RoleName, seat: string, a: { round: number; attempt: number }, { record: rec, recordPath, preflightUsd = 0 }: Extract<RoleResult, { status: 'done' }>, d: RunDir): RunSummary {
   return {
-    role, ...(rec.models?.[0] ? { model: rec.models[0] } : {}), round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
+    role, seat, ...(rec.models?.[0] ? { model: rec.models[0] } : {}), round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
     tokens: rec.tokens, costUsd: (rec.costUsd ?? 0) + preflightUsd, costBasis: rec.costBasis, endReason: rec.endReason, ...(rec.isError ? { failed: true } : {}),
     outsideAttempts: rec.outsideAttempts.length, escapes: rec.escapes.length, secretsClean: rec.secretScan.clean,
   };
@@ -228,6 +236,11 @@ export interface LoopResult { state: LoopState; summaryPath: string }
 
 /** The person asked the run to stop while a role was at work. */
 class StopRequested extends Error {}
+/** A subscription window has to come back before a role can (again) be started. */
+class PlanWait extends Error {
+  low: PlanLow;
+  constructor(low: PlanLow) { super(low.why); this.low = low; }
+}
 
 /** Take up a run that stopped before its work went wrong (REOPENABLE); the stop stays on record. False = nothing to reopen. */
 export function reopen(dir: RunDir, change?: (cfg: LoopConfig) => void): boolean {
@@ -235,6 +248,7 @@ export function reopen(dir: RunDir, change?: (cfg: LoopConfig) => void): boolean
   if (!s?.final || !REOPENABLE.has(s.final.reason)) return false;
   (s.reopened ??= []).push(s.final);
   s.final = null;
+  delete s.waitedMs;
   change?.(s.config);
   saveState(dir, s);
   return true;
@@ -242,14 +256,44 @@ export function reopen(dir: RunDir, change?: (cfg: LoopConfig) => void): boolean
 
 /** Run (or resume) until the loop is done or aborted, waits for the person, or is asked to stop. */
 export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> {
-  try { await runSteps(dir, deps); } catch (e) {
-    if (!(e instanceof StopRequested)) throw e;
-    deps.log('STOPPED on request; the role that was working starts over when the run is resumed with the same --id');
+  for (;;) {
+    try { await runSteps(dir, deps); break; } catch (e) {
+      // After the wait the run is taken up from its records, as after a stop: what is done stays done.
+      if (e instanceof PlanWait) { if (await waitForPlan(dir, deps, e.low)) continue; break; }
+      if (!(e instanceof StopRequested)) throw e;
+      deps.log('STOPPED on request; what was at work starts over when the run is resumed with the same --id');
+      break;
+    }
   }
   const state = loadState(dir)!;
   const summaryPath = writeSummary(dir, state, readCriteria(path.join(loopDir(dir), 'criteria.json')));
   if (deps.ledgerFile && state.final) upsertLedger(ledgerFromRunDir(dir.root), deps.ledgerFile);
   return { state, summaryPath };
+}
+
+/** When the vendor does not say when its window comes back. */
+const PLAN_RETRY_MS = 15 * 60_000;
+const sleepUntil = async (iso: string, stopping: () => boolean): Promise<void> => { while (!stopping() && Date.now() < Date.parse(iso)) await new Promise((r) => setTimeout(r, 1000)); };
+
+/** Waits for the window; the run's time limit also bounds its waiting. False = the run ends here (it can be taken up again), or was asked to stop. */
+async function waitForPlan(dir: RunDir, deps: LoopDeps, low: PlanLow): Promise<boolean> {
+  const s = loadState(dir)!;
+  const now = Date.now();
+  const until = Math.max(low.until ? Date.parse(low.until) + 60_000 : now + PLAN_RETRY_MS, now + 60_000);
+  const waited = s.waitedMs ?? 0;
+  if (waited + until - now > s.config.limits.maxTotalMs) {
+    s.final = { kind: 'aborted', reason: 'plan-window', detail: `${low.why}${low.until ? `; it comes back at ${low.until}` : ''}, longer than this run may wait`, at: deps.now() };
+    saveState(dir, s);
+    deps.log(`ABORTED: plan-window - ${s.final.detail}`);
+    return false;
+  }
+  s.planWait = { until: new Date(until).toISOString(), why: low.why, at: deps.now() }; saveState(dir, s);
+  deps.log(`  ${low.why}; waiting until ${s.planWait.until}`);
+  await (deps.waitUntil ?? ((iso) => sleepUntil(iso, () => !!deps.stopping?.())))(s.planWait.until);
+  s.waitedMs = waited + (deps.stopping?.() ? Date.now() : until) - now;
+  delete s.planWait; saveState(dir, s);
+  if (deps.stopping?.()) { deps.log('STOPPED on request while waiting'); return false; }
+  return true;
 }
 
 async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
@@ -293,7 +337,12 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     } catch (e) { deps.log(`  (STATUS.md was not updated: ${(e as Error).message})`); }
   };
   const save = () => { saveState(dir, s); handoff(); };
-  const finish = (f: Omit<Final, 'at'>) => { s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`); };
+  /** The roles working at the same time now. `ending`: why the run ends once all of them are through. */
+  let group: { size: number; stop: AbortController; elapsed: number; ending: Omit<Final, 'at'> | null } | null = null;
+  const finish = (f: Omit<Final, 'at'>) => {
+    if (group && f.reason !== 'safety') { group.ending ??= f; return; } // the others' work is paid for: let them end first
+    s.final = { ...f, at: deps.now() }; save(); deps.log(`${f.kind.toUpperCase()}: ${f.reason} - ${f.detail}`);
+  };
   // The work folder may be one the person also works in: a restore first keeps what is there under refs/studio/kept/
   // (their edits may be inside a studio commit by then), and a branch switch during the run stops it instead of committing elsewhere.
   /** Saves the folder as a commit; when nothing changed, the last commit already is that (no empty ones in the person's history). */
@@ -312,43 +361,92 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     return now === s.branch ? null : `the work folder moved from branch ${s.branch ?? '(none)'} to ${now ?? '(none)'} during the run; nothing was committed or restored there`;
   };
   const cur = (): Attempt => s.attempts[s.attempts.length - 1]!;
-  const remaining = () => cfg.limits.maxCostUsd - s.costUsd;
+  /** Neither spent nor set aside for a role at work. */
+  const remaining = () => cfg.limits.maxCostUsd - s.costUsd - (s.running ?? []).reduce((sum, r) => sum + r.capUsd, 0);
   /** A run that got outside its folder, or left a secret behind, stops the loop at once: nothing is launched after it. */
   const unsafe = (r: RunSummary): boolean => {
     if (r.escapes === 0 && r.secretsClean) return false;
     finish({ kind: 'aborted', reason: 'safety', detail: `${r.role} run: ${r.escapes} outside-folder operation(s) not refused, secrets clean=${r.secretsClean}; see ${r.recordPath}` });
+    group?.stop.abort();
     return true;
   };
   const outOfBudget = () => limitHit({ round: 0, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits });
   const specReviewPath = path.join(loopDir(dir), 'spec-review.md');
   type Started = { kind: 'ran'; run: RunSummary; report: string; /** False = the report only says that there is none. */ said: boolean } | { kind: 'skipped' } | { kind: 'stop' };
   /**
+   * Work that needs nothing from each other: all of it starts at once, however much it is, and the results come back in
+   * the order given, not the order of ending. Every role passes through here; one alone is a group of one.
+   * Each has its own number, settings, preflight, prompt and copy, and its cap is set aside when it starts, so the total
+   * holds for any number. All of them are waited for, whatever happens to one: what they spent must be on record.
+   */
+  const together = async <T>(work: (() => Promise<T>)[]): Promise<T[]> => {
+    const g = group = { size: work.length, stop: new AbortController(), elapsed: s.elapsedMs, ending: null as Omit<Final, 'at'> | null };
+    const ends = await Promise.allSettled(work.map((w) => w()));
+    group = null;
+    const errors = ends.flatMap((e) => (e.status === 'rejected' ? [e.reason as unknown] : []));
+    if (!s.final) { // a safety stop has ended the run already
+      const stop = errors.find((e) => e instanceof StopRequested);
+      if (stop) throw stop;
+      if (g.ending) finish(g.ending);
+      else if (errors.length) {
+        const end = (e: PlanWait) => (e.low.until ? Date.parse(e.low.until) : 0);
+        throw errors.find((e) => !(e instanceof PlanWait)) ?? (errors as PlanWait[]).sort((a, b) => end(b) - end(a))[0];
+      }
+    }
+    return ends.map((e) => (e.status === 'fulfilled' ? e.value : (undefined as T))); // undefined only when the run has ended
+  };
+  type Launch = [c: Pick<RoleCall, 'role' | 'workdir' | 'prompt' | 'cfg' | 'budgetUsd'> & Partial<RoleCall>, at: { round: number; attempt: number }, runs: RunSummary[], o?: { store?: string; /** Like `store`, but only for a real answer. */ answer?: string; advisory?: boolean; seat?: string }];
+  /**
    * The one way a role is started. Before: a stop request and the branch of the work folder. After: its cost, its report
    * (kept in `store`) and its safety. `stop` = the run has ended; an advisory role that fails its preflight is `skipped`.
    */
-  const start = async (c: Pick<RoleCall, 'role' | 'workdir' | 'prompt' | 'cfg' | 'budgetUsd'> & Partial<RoleCall>, at: { round: number; attempt: number }, runs: RunSummary[], o: { store?: string; advisory?: boolean } = {}): Promise<Started> => {
+  const start = async (...l: Launch): Promise<Started> => (group ? launch(...l) : (await together([() => launch(...l)]))[0] ?? { kind: 'stop' });
+  const launch = async (...[c, at, runs, o = {}]: Launch): Promise<Started> => {
     if (deps.stopping?.()) throw new StopRequested();
+    const g = group!;
+    if (g.size > 1 && c.workdir === cfg.workdir) throw new Error(`${c.role} writes in the work folder: it cannot run beside other roles`);
     const moved = c.workdir === cfg.workdir ? branchMoved() : null;
     if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); return { kind: 'stop' }; }
+    // Up to the first `await` below, so in the order given: the number and the money.
+    const me: RunningSeat = { n: takeSeat(dir), role: c.role, seat: o.seat ?? c.role, model: c.cfg.model, startedAt: deps.now(), capUsd: Math.max(0, Math.min(c.budgetUsd, remaining())) };
+    (s.running ??= []).push(me); save();
+    try { return await work(c, at, runs, o, me, g.stop.signal, g.elapsed); } finally { s.running = s.running!.filter((r) => r !== me); save(); }
+  };
+  const work = async (c: Launch[0], at: Launch[1], runs: RunSummary[], o: NonNullable<Launch[3]>, me: RunningSeat, signal: AbortSignal, elapsed: number): Promise<Started> => {
+    const low = await deps.planLow?.(c.cfg);
+    if (deps.stopping?.()) throw new StopRequested();
+    if (signal.aborted) return { kind: 'stop' };
+    if (low) throw new PlanWait(low);
     let res: RoleResult;
-    try { res = await deps.runRole({ timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [], ...c, budgetUsd: Math.min(c.budgetUsd, remaining()) }); } catch (e) { throw deps.stopping?.() ? new StopRequested() : e; }
+    try { res = await deps.runRole({ timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [], ...c, budgetUsd: me.capUsd, seat: me.n, signal }); } catch (e) {
+      if (deps.stopping?.()) throw new StopRequested();
+      if (signal.aborted) return { kind: 'stop' };
+      throw e;
+    }
     if (res.status === 'preflight-failed') {
       s.costUsd += res.costUsd ?? 0; save();
       if (deps.stopping?.()) throw new StopRequested(); // the check was cut off, not failed
+      if (signal.aborted) return { kind: 'stop' };
+      if (res.planHit) throw new PlanWait(res.planHit);
       if (!o.advisory) { finish({ kind: 'aborted', reason: 'preflight-failed', detail: res.note }); return { kind: 'stop' }; }
       (s.skipped ??= []).push({ role: c.role, model: c.cfg.model, round: at.round, attempt: at.attempt, note: res.note, at: deps.now() }); save();
       deps.log(`  ${c.role}: left out, its preflight failed (${res.note})`);
       return { kind: 'skipped' };
     }
-    const run = summarize(c.role, at, res, dir);
-    runs.push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
+    const run = summarize(c.role, me.seat, at, res, dir);
+    runs.push(run); s.costUsd += run.costUsd;
+    s.elapsedMs = Math.max(s.elapsedMs, elapsed + run.durationMs); // side by side, the longest one counts
     const report = res.reportText.trim() || `(the ${c.role} run ended with "${run.endReason}" and left no report)`;
     if (o.store) writeAtomic(o.store, report + '\n');
     save();
-    deps.log(`  ${c.role}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
+    deps.log(`  ${me.seat}: ${run.endReason}, $${run.costUsd.toFixed(3)}`);
     if (unsafe(run)) return { kind: 'stop' };
+    const said = !!res.reportText.trim();
+    if (o.answer && said && (reusable(run) || !(deps.stopping?.() || res.planHit))) writeAtomic(o.answer, report + '\n'); // one that was through before a stop is kept
     if (deps.stopping?.()) throw new StopRequested();
-    return { kind: 'ran', run, report, said: !!res.reportText.trim() };
+    if (signal.aborted) return { kind: 'stop' };
+    if (res.planHit) throw new PlanWait(res.planHit);
+    return { kind: 'ran', run, report, said };
   };
   /** One lens run in its own scratch folder: its report, null when it was left out, or 'stop'. */
   const runLens = async (role: 'lens-spec-review' | 'lens-code-review', wd: string, prompt: string, cap: number, at: { round: number; attempt: number }, store: string, runs: RunSummary[]): Promise<string | null | 'stop'> => {
@@ -363,7 +461,8 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     (s.bookedLogs ??= []).push(name); s.costUsd += usd;
     deps.log(`  ${name}: cut off earlier; about $${usd.toFixed(3)} added to the total`);
   }
-  if (s.bookedLogs) saveState(dir, s);
+  delete s.running; delete s.planWait; // what an earlier process left there is over
+  saveState(dir, s);
 
   // The starting version's tests, run once by the studio in the VM: every role gets the result instead of running them again.
   const baseTests = baselinePath(dir);
@@ -410,17 +509,23 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     const a = cur();
     const reports = path.join(loopDir(dir), 'reports');
     /** One role in its own fresh copy of the project; one that left a usable report is reused on a resume. null = stop. */
-    const one = async (role: RoleName, file: string, prompt: string, rc: RoleConfig, cap: number, problem: (report: string) => string | null): Promise<string | null> => {
-      if (fs.existsSync(file) && a.runs.some((r) => r.role === role && reusable(r))) { const t = fs.readFileSync(file, 'utf8'); if (!problem(t)) return t; }
+    const kept = (role: RoleName, seat: string, file: string, problem: (report: string) => string | null): string | null => {
+      if (!fs.existsSync(file) || !a.runs.some((r) => (r.seat ?? r.role) === (r.seat ? seat : role) && reusable(r))) return null;
+      const t = fs.readFileSync(file, 'utf8');
+      return problem(t) ? null : t;
+    };
+    const one = async (role: RoleName, seat: string, file: string, prompt: string, rc: RoleConfig, cap: number, problem: (report: string) => string | null): Promise<string | null> => {
+      const before = kept(role, seat, file, problem);
+      if (before !== null) return before;
       const over = outOfBudget();
       if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
-      const wd = path.join(cfg.snapshotsRoot, dir.id, `r1-${role}-${Date.now()}`);
+      const wd = path.join(cfg.snapshotsRoot, dir.id, `r1-${seat}-${Date.now()}`);
       exportSnapshot(cfg.workdir, a.baseCommit!, wd);
-      const r = await start({ role, workdir: wd, prompt, cfg: rc, budgetUsd: cap }, a, a.runs, { store: file });
+      const r = await start({ role, workdir: wd, prompt, cfg: rc, budgetUsd: cap }, a, a.runs, { store: file, seat });
       if (r.kind !== 'ran') return null;
       // Without its answer there is no inspection: "0 findings" would read as "nothing is wrong".
       const bad = problem(r.report);
-      if (bad) { finish({ kind: 'aborted', reason: 'inspection-failed', detail: `${role}: ${bad} (the run ended with "${r.run.endReason}")` }); return null; }
+      if (bad) { finish({ kind: 'aborted', reason: 'inspection-failed', detail: `${seat}: ${bad} (the run ended with "${r.run.endReason}")` }); return null; }
       return r.report;
     };
     const problems: string[] = [];
@@ -428,12 +533,14 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     const inspFile = path.join(reports, 'r1-a1-inspect.md');
     let findings: Finding[];
     if (cfg.playbook === 'review') {
-      // One after another: the run's records, the throwaway VMs and the screen all know one working role at a time.
       const team = reviewersOf(cfg.reviewers);
+      const fileOf = (role: RoleName) => path.join(reports, `r1-a1-${role}.md`);
+      const cap = reviewerCap(cfg.limits.maxCostUsd, remaining(), Math.max(1, team.filter((r) => kept(r.role, r.role, fileOf(r.role), noFindings) === null).length));
+      const texts = await together(team.map((r) => () => one(r.role, r.role, fileOf(r.role), framed('build', reviewerPrompt(r, scope), r.role), cfg.build, cap, noFindings)));
+      if (s.final) return;
       const parts: { role: RoleName; findings: Finding[] }[] = [];
       for (const [i, r] of team.entries()) {
-        const text = await one(r.role, path.join(reports, `r1-a1-${r.role}.md`), framed('build', reviewerPrompt(r, scope), r.role), cfg.build, reviewerCap(cfg.limits.maxCostUsd, remaining(), team.length - i), noFindings);
-        if (text === null) return;
+        const text = texts[i]!;
         parts.push({ role: r.role, findings: parseFindings(text) });
         const left = notCovered(text);
         if (left) problems.push(`${r.name}の役が読めなかった部分: ${left}`);
@@ -441,7 +548,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       findings = joinFindings(parts);
     } else {
       // The inspector gets most of the cap; the verifier only has to redo what was found.
-      const report = await one('inspect', inspFile, framed('build', renderTemplate(loadPart(cfg.playbook === 'diagnose' ? 'diagnoser' : 'inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6,
+      const report = await one('inspect', 'inspect', inspFile, framed('build', renderTemplate(loadPart(cfg.playbook === 'diagnose' ? 'diagnoser' : 'inspector'), { scope: scope.trim() }), 'inspect'), cfg.build, remaining() * 0.6,
         noFindings);
       if (report === null) return;
       a.reportFile = rel(dir, inspFile);
@@ -450,17 +557,24 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     let verdicts: ReturnType<typeof parseVerdicts>['verdicts'] = [];
     // Many findings are checked in batches; each verifier also sees the others' titles, to name duplicates.
     const ids = findings.map((f) => f.id);
-    const groups = batches(findings);
-    for (const [i, group] of groups.entries()) {
-      const file = path.join(reports, i ? `r1-a1-verify-${i + 1}.md` : 'r1-a1-verify.md');
-      if (i > 0 && !fs.existsSync(file) && outOfBudget()) { problems.push(`上限に達したため、${group[0]!.id} から後の指摘は確かめていません`); break; }
-      const others = findings.filter((f) => !group.includes(f));
-      const mine = group.map((f) => f.id);
-      const text = await one('verify', file,
-        framed('audit', renderTemplate(loadPart('verifier'), { scope: scope.trim(), findings: renderFindings(group), others: othersSection(others) }), 'verify'), cfg.audit, remaining() / (groups.length - i),
-        (t) => { const v = parseVerdicts(t, mine, ids); return v.verdicts.length ? null : v.problems[0] ?? 'no verdict was given'; });
-      if (text === null) return;
-      const v = parseVerdicts(text, mine, ids);
+    let checks = batches(findings).map((batch, i) => {
+      const mine = batch.map((f) => f.id);
+      const seat = i ? `verify-${i + 1}` : 'verify';
+      const file = path.join(reports, `r1-a1-${seat}.md`);
+      const problem = (t: string) => { const v = parseVerdicts(t, mine, ids); return v.verdicts.length ? null : v.problems[0] ?? 'no verdict was given'; };
+      return { batch, mine, seat, file, problem, open: kept('verify', seat, file, problem) === null };
+    });
+    if (outOfBudget() && checks.some((c) => !c.open)) { // taken up again with nothing left to spend: what is checked still counts
+      const left = checks.filter((c) => c.open).flatMap((c) => c.mine);
+      if (left.length) problems.push(`上限に達したため、確かめていない指摘があります: ${left.join('、')}`);
+      checks = checks.filter((c) => !c.open);
+    }
+    const share = remaining() / Math.max(1, checks.filter((c) => c.open).length);
+    const answers = await together(checks.map((c) => () => one('verify', c.seat, c.file,
+      framed('audit', renderTemplate(loadPart('verifier'), { scope: scope.trim(), findings: renderFindings(c.batch), others: othersSection(findings.filter((f) => !c.batch.includes(f))) }), 'verify'), cfg.audit, share, c.problem)));
+    if (s.final) return;
+    for (const [i, c] of checks.entries()) {
+      const v = parseVerdicts(answers[i]!, c.mine, ids);
       verdicts.push(...v.verdicts); problems.push(...v.problems);
     }
     const folded = foldDuplicates(findings, verdicts);
@@ -569,47 +683,52 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         const partDir = path.join(path.dirname(councilFile), `r${a.round}-a${a.attempt}-parts`);
         if (!again) fs.rmSync(partDir, { recursive: true, force: true });
         const before = again?.startCost ?? s.costUsd; // a stopped council does not get its budget twice
-        const firstLog = again?.firstLog ?? councilLogs(dir.root).length;
-        s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, dissent: dissenter, chair, firstLog, startCost: before, at: deps.now() }; save();
+        s.councilNow = { round: a.round, attempt: a.attempt, question: ctx.question, triggers, members, dissent: dissenter, chair, startCost: before, at: deps.now() }; save();
         /** One seat's answer, kept so that a stopped council goes on where it was; null = no usable answer. */
-        const one = async (role: 'council' | 'dissent' | 'chair', model: string, seat: string, part: string, text: string, later: string[]): Promise<string | null | 'stop'> => {
-          const store = path.join(partDir, `${part}.md`);
-          if (fs.existsSync(store)) return fs.readFileSync(store, 'utf8').trim();
+        const storeOf = (part: string) => path.join(partDir, `${part}.md`);
+        const has = (part: string) => fs.existsSync(storeOf(part));
+        /** `others`: the models that still have to answer out of the same money, those working beside this one included. */
+        const one = async (role: 'council' | 'dissent' | 'chair', model: string, seat: string, part: string, text: string, pot: number, others: string[]): Promise<string | null | 'stop'> => {
+          const store = storeOf(part);
+          if (has(part)) return fs.readFileSync(store, 'utf8').trim();
           const wd = path.join(base, seat); // each seat works in its own copy
           if (!fs.existsSync(wd)) exportSnapshot(cfg.workdir, a.baseCommit!, wd);
-          const r = await start({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, person: ctx_.person, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth, ...(cfg.council?.effort ? { effort: cfg.council.effort } : {}) }, budgetUsd: seatBudget(COUNCIL_BUDGET_USD - (s.costUsd - before), [model, ...later]) }, a, a.runs, { advisory: true });
+          const r = await start({ role, workdir: wd, prompt: frame(text, { fixed: ctx_.fixed, person: ctx_.person, projectRules: ctx_.projectRules, skills: [] }), cfg: { model, auth: cfg.billing?.[vendorOf(model)] ?? cfg.build.auth, ...(cfg.council?.effort ? { effort: cfg.council.effort } : {}) }, budgetUsd: seatBudget(pot, [model, ...others]) }, a, a.runs, { answer: store, advisory: true, seat: `council/${part}` });
           if (r.kind === 'stop') return 'stop';
-          if (r.kind === 'skipped' || !r.said) return null;
-          writeAtomic(store, r.report + '\n');
-          return r.report;
+          return r.kind === 'skipped' || !r.said ? null : r.report;
         };
         /** No decision came out of it: the work goes on without one. */
         const without = (why: string) => { deps.log(`  council ended without a decision: ${why}`); delete s.councilNow; save(); return { decision: null, stop: false }; };
         const stopped = { decision: null, stop: true };
+        const left = () => COUNCIL_BUDGET_USD - (s.costUsd - before);
         const seats: { n: number; model: string; first: string; final: string }[] = [];
-        for (const [i, m] of members.entries()) {
-          const r = await one('council', m, `m${i + 1}`, `m${i + 1}-first`, memberPrompt(ctx), [...members.slice(i + 1), ...seats.map((x) => x.model), ...members.slice(i), dissenter, chair]);
+        let pot = left();
+        const firsts = await together(members.map((m, i) => () => one('council', m, `m${i + 1}`, `m${i + 1}-first`, memberPrompt(ctx), pot, [...members.filter((_, j) => j !== i && !has(`m${j + 1}-first`)), ...members, dissenter, chair])));
+        if (s.final) return stopped;
+        for (const [i, r] of firsts.entries()) {
           if (r === 'stop') return stopped;
-          if (r) seats.push({ n: i + 1, model: m, first: r, final: r });
+          if (r) seats.push({ n: i + 1, model: members[i]!, first: r, final: r });
         }
         if (seats.length < Math.min(2, members.length)) return without(`only ${seats.length} member(s) answered`);
-        for (const [i, x] of seats.entries()) {
-          const r = await one('council', x.model, `m${x.n}`, `m${x.n}-final`, critiquePrompt(ctx, x.first, seats.filter((y) => y !== x).map((y) => y.first)), [...seats.slice(i + 1).map((y) => y.model), dissenter, chair]);
+        pot = left();
+        const seconds = await together(seats.map((x) => () => one('council', x.model, `m${x.n}`, `m${x.n}-final`, critiquePrompt(ctx, x.first, seats.filter((y) => y !== x).map((y) => y.first)), pot, [...seats.filter((y) => y !== x && !has(`m${y.n}-final`)).map((y) => y.model), dissenter, chair])));
+        if (s.final) return stopped;
+        for (const [i, r] of seconds.entries()) {
           if (r === 'stop') return stopped;
-          if (r) x.final = r; // no second answer: the first one stands
+          if (r) seats[i]!.final = r; // no second answer: the first one stands
         }
         const finals = seats.map((x) => x.final);
         const dissentCtx: CouncilContext = { ...ctx, audit: sees(vis, 'dissent', 'prevAudit') ? prevAudit : null };
-        const objections = await one('dissent', dissenter, 'dissent', 'dissent', dissentPrompt(dissentCtx, finals), [chair]) ?? '(the dissenter gave no answer: look for the weak points yourself)';
+        const objections = await one('dissent', dissenter, 'dissent', 'dissent', dissentPrompt(dissentCtx, finals), left(), [chair]) ?? '(the dissenter gave no answer: look for the weak points yourself)';
         if (objections === 'stop') return stopped;
-        const decision = await one('chair', chair, 'chair', 'chair', chairPrompt(chairCtx, finals, objections), []);
+        const decision = await one('chair', chair, 'chair', 'chair', chairPrompt(chairCtx, finals, objections), left(), []);
         if (decision === 'stop') return stopped;
         if (decision === null) return without('the chair gave no answer');
         const dirC = path.dirname(councilFile);
         for (const x of seats) writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-member${x.n}.md`), `# Member ${x.n} (${x.model})\n\n## First answer\n${x.first}\n\n## Final answer\n${x.final}\n`);
         writeAtomic(path.join(dirC, `r${a.round}-a${a.attempt}-dissent.md`), `# Dissent (${dissenter})\n\n${objections}\n`);
         writeAtomic(councilFile, decision + '\n');
-        (s.councils ??= []).push({ round: a.round, attempt: a.attempt, triggers, question: ctx.question, decisionFile: rel(dir, councilFile), costUsd: Math.round((s.costUsd - before) * 1000) / 1000, members, dissent: dissenter, chair, firstLog });
+        (s.councils ??= []).push({ round: a.round, attempt: a.attempt, triggers, question: ctx.question, decisionFile: rel(dir, councilFile), costUsd: Math.round((s.costUsd - before) * 1000) / 1000, members, dissent: dissenter, chair });
         delete s.councilNow;
         save();
         fs.rmSync(partDir, { recursive: true, force: true });
@@ -884,9 +1003,11 @@ export async function learn(dir: RunDir, s: LoopState, deps: LoopDeps, save: () 
     fs.writeFileSync(path.join(wd, 'instincts.json'), JSON.stringify(all.filter((i) => i.status === 'active'), null, 2) + '\n');
     const given = (s.learned ?? []).map((i) => i.id);
     const prompt = renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'learner.md'), 'utf8'), { given: given.length ? given.join(', ') : '(none)', maxNew: String(MAX_NEW) });
+    const low = await deps.planLow?.(cfg.audit);
+    if (low) { deps.log(`  learn: left out (${low.why})`); return; }
     const res = await deps.runRole({ role: 'learn', workdir: wd, prompt, cfg: cfg.audit, budgetUsd: Math.min(LEARN_BUDGET_USD, left), timeoutMs: Math.min(cfg.roleTimeoutMs, 20 * 60_000), allowRead: [], requireCmds: [] });
     if (res.status === 'preflight-failed') { s.costUsd += res.costUsd ?? 0; save(); deps.log(`  learn: preflight failed (${res.note}); nothing learned`); return; }
-    const run = summarize('learn', { round: 0, attempt: 0 }, res, dir);
+    const run = summarize('learn', 'learn', { round: 0, attempt: 0 }, res, dir);
     (s.lensRuns ??= []).push(run); s.costUsd += run.costUsd; s.elapsedMs += run.durationMs;
     if (deps.stopping?.()) { save(); return; } // stopped: nothing is learned from half an answer
     const file = path.join(wd, 'learn.json');

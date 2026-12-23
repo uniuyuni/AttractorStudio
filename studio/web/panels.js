@@ -70,11 +70,11 @@ async function ownNextCard(name, defaultCap, pay) {
   const picked = d.reviewers || (d.reviewers = (reviewers || []).map((r) => r.id));
   const team = h('div', {}, h('label', {}, 'レビューする役'),
     (reviewers || []).map((r) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: picked.includes(r.id), onchange: (e) => { d.reviewers = e.target.checked ? [...d.reviewers, r.id] : d.reviewers.filter((x) => x !== r.id); } }), `${r.name}（${r.about}）`)),
-    h('p', { class: 'small muted' }, '1役ずつ順に読みます。2万行ほどのプロジェクトを5役で読むと、費用は $6〜10 ほどの見込みです（推測）。上限は $15 が目安です。依頼が空なら全体を見ます。'));
+    h('p', { class: 'small muted' }, '選んだ役が同時に読みます。待ち時間は一番遅い役の分だけですが、サブスクの5時間枠は短い時間で減ります。2万行ほどのプロジェクトを5役で読むと、費用は $6〜10 ほどの見込みです（推測）。上限は $20 が目安です。依頼が空なら全体を見ます。'));
   const upd = () => { d.playbook = sel.value; const b = playbooks.find((x) => x.id === sel.value); sum.textContent = b ? b.summary : ''; team.hidden = sel.value !== 'review'; };
   sel.addEventListener('change', upd); upd();
   // Six roles need more than the usual cap; one the person typed stays.
-  sel.addEventListener('change', () => { if (!d.capTyped) cap.value = d.cap = String(sel.value === 'review' ? Math.max(15, defaultCap) : defaultCap); });
+  sel.addEventListener('change', () => { if (!d.capTyped) cap.value = d.cap = String(sel.value === 'review' ? Math.max(20, defaultCap) : defaultCap); });
   const title = h('input', { type: 'text', placeholder: '短い題（例: 設定画面の保存ボタンを直す）', value: d.title });
   title.addEventListener('input', () => { d.title = title.value; });
   const req = h('textarea', { class: 'short', placeholder: '何を、どこで、何は変えずに、どうなれば終わりか' }); req.value = d.request;

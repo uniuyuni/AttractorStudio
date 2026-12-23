@@ -401,7 +401,7 @@ async function main(): Promise<number> {
     const toolkits = loadState(dir)?.config.toolkits ?? [];
     for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
     const instincts = { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS };
-    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? DEFAULT_LEDGER), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
     letGo();
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
@@ -449,7 +449,7 @@ async function main(): Promise<number> {
     const s = loadState(dir);
     if (!s?.final) throw new Error('learn needs a finished run');
     if (s.learnedAt) { console.log(`already learned at ${s.learnedAt}:\n${(s.learnLog ?? []).join('\n')}`); return 0; }
-    const deps = realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, runsRoot, runId: dir.id, instincts: { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS } });
+    const deps = realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, instincts: { project: projectInstinctsFile(runsRoot), common: COMMON_INSTINCTS } });
     await learn(dir, s, deps, () => saveState(dir, s));
     console.log((s.learnLog ?? ['nothing learned']).join('\n'));
     return 0;

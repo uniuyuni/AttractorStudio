@@ -72,7 +72,7 @@ const ago = (t) => {
   return s < 90 ? `${Math.round(s)}秒前` : s < 5400 ? `${Math.round(s / 60)}分前` : s < 172800 ? `${Math.round(s / 3600)}時間前` : new Date(t).toLocaleString('ja-JP');
 };
 const STATUS = { done: '完了', running: '実行中', stopped: '途中で停止', waiting: '質問の答え待ち', new: '未開始' };
-const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が無効', 'inspection-failed': '点検が終わらず停止' };
+const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が無効', 'inspection-failed': '点検が終わらず停止', 'plan-window': 'サブスクの枠待ちで停止' };
 function badge(status) {
   const [k, r] = status.split(':');
   const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
@@ -81,6 +81,14 @@ function badge(status) {
 const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', dissent: '反証役', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び',
   'review-code': 'レビュー: コード全般', 'review-errors': 'レビュー: エラー処理', 'review-tests': 'レビュー: テスト', 'review-types': 'レビュー: 型の設計', 'review-comments': 'レビュー: コメント' };
 const roleName = (r) => ROLE[r] || r;
+/** One place in a group of roles that work side by side: "委員 A の最初の答え", "指摘の確認 2". */
+function seatName(a) {
+  const m = /^council\/m(\d+)-(first|final)$/.exec(a.seat || '');
+  if (m) return `委員 ${String.fromCharCode(64 + Number(m[1]))} の${m[2] === 'first' ? '最初の答え' : '答え直し'}`;
+  const v = /^verify-(\d+)$/.exec(a.seat || '');
+  return v ? `${roleName('verify')} ${v[1]}` : roleName(a.role);
+}
+const teamName = (list) => `${list[0].role.startsWith('review-') ? 'レビュー' : roleName(list[0].role)} ${list.length}役`;
 const isInspect = (s) => ['inspect', 'review', 'diagnose'].includes(s && s.config && s.config.playbook);
 /** How a role's process ended, for the table of roles. */
 const END = { completed: '終了', end_turn: '終了', success: '終了', timeout: '時間切れ', 'no-result': '途中で切れた', budget_exceeded: '費用の上限', error_max_budget_usd: '費用の上限', error_max_turns: '手数の上限', max_turns: '手数の上限' };
@@ -139,7 +147,7 @@ function mixBar(mix) {
   return h('div', {}, bar, legend);
 }
 
-function activityCard(name, id, act, model) {
+function activityCard(name, id, act, seat, several) {
   if (!act.log) return null; // the head says what is going on
   const now = Date.now();
   const sm = act.summary || { steps: [], todos: [], mix: {}, files: [] };
@@ -147,8 +155,9 @@ function activityCard(name, id, act, model) {
   const live = act.running;
   // 1. Who, and for how long.
   // While it runs, the head of the page already says who, on which model and for how long.
+  const model = seat.model;
   const head = h('div', { class: 'row spread' },
-    live ? null : h('div', { class: 'row' }, h('span', { class: 'role-chip' }, roleName(act.role)), modelChip(model), h('span', { class: 'small muted' }, `終わった役（${ago(act.lastAt)}）`)),
+    live ? several ? h('div', { class: 'row' }, h('span', { class: 'role-chip live' }, seatName(seat)), modelChip(model)) : null : h('div', { class: 'row' }, h('span', { class: 'role-chip' }, seatName(seat)), modelChip(model), h('span', { class: 'small muted' }, `終わった役（${ago(act.lastAt)}）`)),
     sm.errors ? h('span', { class: 'small' + (sm.errors - sm.refused ? ' warn' : ' muted'), title: '閉じ込めで止められた操作は、作業フォルダの外に出ようとしたもので、想定どおりです' },
       `つまずき ${sm.errors - sm.refused} ・ 止められた操作 ${sm.refused}`) : null);
   // 2. What it is doing now, in one line, and what it last said.
@@ -191,7 +200,7 @@ function activityCard(name, id, act, model) {
     return li;
   };
   const list = h('ul', { class: 'activity' }, act.items.slice().reverse().map(stepLine));
-  const details = h('details', { class: 'raw', 'data-key': `raw|${id}` }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件。行をクリックで全文）`), list);
+  const details = h('details', { class: 'raw', 'data-key': several ? `raw|${id}|${act.log}` : `raw|${id}` }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件。行をクリックで全文）`), list);
   const shotUrl = act.shot ? `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` : null;
   const shot = shotUrl ? h('div', {}, h('h3', {}, 'アプリの最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'アプリの最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
   const main = h('div', {}, nowLine, said, slow, flow, mixBar(sm.mix), files);
@@ -220,15 +229,16 @@ function councilCard(c) {
 }
 
 const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regression: '後退', stalled: '行き詰まり', limit: '上限' };
-const doneBlock = (r) => h('div', { class: 'pipe ' + (r.endReason === 'timeout' || r.endReason === 'no-result' ? 'failed' : 'done'), title: END[r.endReason] || r.endReason }, h('b', {}, roleName(r.role)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`));
+const doneBlock = (r) => h('div', { class: 'pipe ' + (r.endReason === 'timeout' || r.endReason === 'no-result' ? 'failed' : 'done'), title: END[r.endReason] || r.endReason }, h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`));
 /** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. */
 function pipeline(s, active, running, models, efforts) {
   if (!s) return null;
   const c = s.config || {};
-  const activeRole = active && active.role;
+  const activeRole = active.length ? active[0].role : null; // side by side they are all of one step
   const COUNCIL = ['council', 'dissent', 'chair'];
   const todo = (r) => h('div', { class: 'pipe todo' }, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r]), effortNote(efforts[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
-  const current = () => h('div', { class: 'pipe current' }, h('b', {}, roleName(activeRole)), h('span', { class: 'small' }, modelName(active.model), active.model ? effortNote(efforts[activeRole]) : null), h('span', { class: 'small muted' }, `動作中 ${mins(Date.now() - active.startedAt)}`));
+  const one = (a) => h('div', { class: 'pipe current' }, h('b', {}, seatName(a)), h('span', { class: 'small' }, modelName(a.model), a.model ? effortNote(efforts[a.role]) : null), h('span', { class: 'small muted' }, `${a.checking ? '確認中' : '動作中'} ${mins(Date.now() - a.startedAt)}`));
+  const current = () => (active.length > 1 ? h('div', { class: 'pipe-team', title: '同時に動いている役' }, active.map(one)) : one(active[0]));
   const plan = isInspect(s) ? [...(c.reviewers ? c.reviewers.map((r) => 'review-' + r) : ['inspect']), 'verify'] : c.singleBuilder || !c.coder ? ['build', ...(c.lenses && c.lenses.codeReview ? ['lens-code-review', 'fix'] : []), 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
   const rows = [];
   const rounds = new Map();
@@ -245,8 +255,8 @@ function pipeline(s, active, running, models, efforts) {
     const att = (s.attempts || []).filter((a) => a.round === round).pop();
     if (round === last && running && activeRole && round > 0) {
       if (!COUNCIL.includes(activeRole)) blocks.push(current());
-      const seen = new Set(runs.map((r) => r.role).concat(activeRole));
-      const at = COUNCIL.includes(activeRole) ? -1 : plan.indexOf(activeRole);
+      const seen = new Set(runs.map((r) => r.role).concat(active.map((a) => a.role)));
+      const at = COUNCIL.includes(activeRole) ? -1 : Math.max(...active.map((a) => plan.indexOf(a.role)));
       for (const p of plan.slice(at + 1)) if (!seen.has(p)) blocks.push(todo(p));
     }
     if (att && att.judgement) blocks.push(h('div', { class: 'pipe judge j-' + att.judgement.state }, h('b', {}, '判定'), h('span', { class: 'small' }, `${JUDGE[att.judgement.state] || att.judgement.state}・合格 ${att.judgement.passCount}`)));
@@ -367,7 +377,7 @@ async function runView(show, name, id, tab = '') {
     stopping.has(`${name}|${id}`) ? h('p', { class: 'small', role: 'status' }, '停止を伝えました。動いている役を終わらせ、ここまでの結果を保存しています（長いと1分半ほどかかります）。') : null,
     wrapping ? h('p', { class: 'small', role: 'status' }, '結果は決まりました。いま、この実行の学びをまとめています（1〜2分）。終わると、次の操作がここに出ます。') : null,
     running ? roleLine(b) : null,
-    !running && b.active ? h('p', { class: 'small warn' }, `${roleName(b.active.role)}（${modelName(b.active.model)}）の途中で止まりました。`) : null,
+    !running && b.active.length ? h('p', { class: 'small warn' }, `${b.active.map((a) => `${seatName(a)}（${modelName(a.model)}）`).join('、')}の途中で止まりました。`) : null,
     costBar(b.costUsd, b.maxCostUsd), passes(b.passHistory, b.criteria),
     h('div', { class: 'small muted' }, [s?.config ? pbName(s.config.playbook || 'build') : null, s ? `役が動いた時間 ${mins(s.elapsedMs)}` : null, `最終更新 ${ago(b.lastActivity)}`, paid ? '費用は、API ならいくらかの目安です（サブスクなので請求はありません）' : null].filter(Boolean).join(' ・ ')),
     d.rules?.length ? h('div', { class: 'small muted' }, `この実行に渡したルール: ${d.rules.map((r) => r.split('@')[0]).join('、')}`) : null,
@@ -383,7 +393,7 @@ async function runView(show, name, id, tab = '') {
   for (const a of s?.attempts ?? []) for (const r of a.runs) runs.push([`${a.round}巡${a.attempt > 1 ? '（やり直し）' : ''}`, r]);
   const model = (role, r) => { if (r && r.model) return r.model; const c = s?.config; if (!c) return ''; if (role === 'council' || role === 'chair') return ''; return d.models[role] || ''; };
   const runTable = h('table', {}, h('tr', {}, h('th', {}, '巡'), h('th', {}, '役'), h('th', {}, 'モデル'), h('th', { class: 'num' }, '時間'), h('th', { class: 'num' }, '費用'), h('th', {}, '終了'), h('th', { class: 'num' }, 'フォルダ外（通った数）')),
-    runs.map(([k, r]) => h('tr', {}, h('td', {}, k), h('td', {}, roleName(r.role)), h('td', {}, modelChip(model(r.role, r)), h('span', { class: 'small muted' }, effortNote(d.efforts[r.role]))), h('td', { class: 'num' }, mins(r.durationMs)), h('td', { class: 'num' }, usd(r.costUsd)), h('td', { title: r.endReason }, END[r.endReason] || r.endReason),
+    runs.map(([k, r]) => h('tr', {}, h('td', {}, k), h('td', {}, seatName(r)), h('td', {}, modelChip(model(r.role, r)), h('span', { class: 'small muted' }, effortNote(d.efforts[r.role]))), h('td', { class: 'num' }, mins(r.durationMs)), h('td', { class: 'num' }, usd(r.costUsd)), h('td', { title: r.endReason }, END[r.endReason] || r.endReason),
       h('td', { class: 'num' + (r.escapes ? ' err' : '') }, `${r.outsideAttempts}（${r.escapes}）`))));
   const TRIG = { flat: '横ばい', persistent: '居座る指摘', regression: '後退', lead: '設計役の申し出' };
   const councils = (s?.councils ?? []).map((c) => h('li', {}, `${c.round}巡の前: ${c.triggers.map((t) => TRIG[t.kind] || t.kind).join('、')}（${usd(c.costUsd)}、委員 ${c.members.map(modelName).join(' / ')}${c.dissent ? `、反証役 ${modelName(c.dissent)}` : ''}、議長 ${modelName(c.chair)}）`,
@@ -401,9 +411,12 @@ async function runView(show, name, id, tab = '') {
   const base = `#/r/${enc(name)}/${enc(id)}`;
   const top = [head, tabs(base, [['', '状況'], ['log', '記録']], tab)];
   if (tab !== 'log') {
-    const activeModel = live && live.running ? b.active?.model : runs.length ? model(runs[runs.length - 1][1].role, runs[runs.length - 1][1]) : null;
+    const roles = live ? live.roles : [];
+    const lastRun = runs.length ? runs[runs.length - 1][1] : null;
+    /** Who a log belongs to: a role at work, else the one that ended last. */
+    const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
     show(top, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
-      isInspect(s) && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, live ? activityCard(name, id, live, activeModel) : null);
+      isInspect(s) && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1)));
     return running || d.stoppable ? 4000 : 15000;
   }
   show(top,

@@ -160,6 +160,12 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
         lines: ['やり直しでも同じ項目が壊れました。壊れた変更は戻し、最後に受け入れた版を作業フォルダに残しています。', cost],
         actions: [{ kind: 'next', label: '続きの候補を見る' }],
       };
+    case 'plan-window':
+      return {
+        tone: 'stop', title: 'サブスクの枠が戻るまで長いので止めました',
+        lines: [f.detail.split(';')[0]! + '。', 'この実行が待てる時間（時間の上限）の内には戻りません。枠が戻ってから「続きから再開」を押すと、終わっている役はそのまま使い、残りだけを動かします。', '残しておく割合は、画面の下の残量を押したページで変えられます。変えてから再開しても構いません。', cost],
+        actions: [{ kind: 'resume', label: '続きから再開' }],
+      };
     case 'inspection-failed':
       return {
         tone: 'stop', title: '点検が最後まで終わりませんでした（問題なしという意味ではありません）',

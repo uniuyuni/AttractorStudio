@@ -63,8 +63,23 @@ export interface PlaybookSwitch { round: number; attempt: number; from: string; 
 export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'dissent' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify'
   | 'review-code' | 'review-errors' | 'review-tests' | 'review-types' | 'review-comments';
 
+/** A role at work now. Several can be: a group starts together (see `together` in loop.ts). */
+export interface RunningSeat {
+  /** Its number: rounds/NN-role.jsonl, seats/NN/. */
+  n: number;
+  role: RoleName;
+  /** Which place it fills, the same on a resume ("review-errors", "verify-2", "council/m1-first"). */
+  seat: string;
+  model: string;
+  startedAt: string;
+  /** Set aside from the total until it ends. */
+  capUsd: number;
+}
+
 export interface RunSummary {
   role: RoleName;
+  /** See RunningSeat. Older runs lack it. */
+  seat?: string;
   /** The model the CLI reported (first one), when it reported any. */
   model?: string;
   round: number;
@@ -112,9 +127,9 @@ export interface Attempt {
   runs: RunSummary[];
 }
 
-export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'inspection-failed' | 'preflight-failed' | 'safety' | 'workdir-changed';
+export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'inspection-failed' | 'preflight-failed' | 'safety' | 'workdir-changed' | 'plan-window';
 /** Stops that came before the work itself went wrong: once the cause is gone, the same run goes on where it was. */
-export const REOPENABLE = new Set<string>(['preflight-failed', 'workdir-changed', 'inspection-failed']);
+export const REOPENABLE = new Set<string>(['preflight-failed', 'workdir-changed', 'inspection-failed', 'plan-window']);
 /** A step with this run is done and need not be paid for again on a resume. */
 export const reusable = (r: RunSummary): boolean => r.escapes === 0 && r.secretsClean && !r.failed && r.endReason !== 'timeout' && r.endReason !== 'no-result';
 export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
@@ -147,6 +162,12 @@ export interface LoopState {
   skipped?: { role: RoleName; model: string; round: number; attempt: number; note: string; at: string }[];
   /** Stops the person took up again with the same run (REOPENABLE). */
   reopened?: Final[];
+  /** The roles at work now, in the order they were started. Written by the loop, so the GUI need not guess. */
+  running?: RunningSeat[];
+  /** The run waits for a subscription window (planGate.ts); `until` is when it looks again. */
+  planWait?: { until: string; why: string; at: string };
+  /** How long it has waited like that so far. */
+  waitedMs?: number;
   /** Logs of roles that were cut off without a record and whose estimated cost is already in the total. */
   bookedLogs?: string[];
   schema: 1;

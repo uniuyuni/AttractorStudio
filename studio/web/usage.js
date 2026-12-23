@@ -44,6 +44,7 @@ async function usageView(show, vendor) {
   const act = (f) => async (e) => { const el = e.currentTarget; el.disabled = true; try { await f(); await usageBar(); render(); } catch (x) { el.disabled = false; msg.textContent = x.message; msg.className = 'err'; } };
   const K = `balance|${vendor}|`;
   const amount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '例: 25.40', 'aria-label': '残高（ドル）', 'data-keep': `${K}usd` });
+  const keep = h('input', { type: 'number', class: 'narrow', min: '0', max: '90', step: '1', value: String(d.keepPct), 'aria-label': '残しておく割合（%）', 'data-keep': 'keep|pct' });
   const b = u.api.balance;
   const mine = ai.models.filter((m) => m.vendor === vendor);
   const used = (id) => u.models.find((m) => m.model === id);
@@ -56,6 +57,9 @@ async function usageView(show, vendor) {
       u.plan.note ? h('p', { class: vendor === 'google' ? 'small' : 'small warn' }, u.plan.windows.length ? `新しい数字を読めませんでした: ${u.plan.note}` : u.plan.note) : null,
       vendor === 'google' ? h('p', { class: 'small' }, 'ターミナルで agy を開いて /usage と打つと、5時間枠と週次枠の残りを見られます。') : h('p', { class: 'small muted' }, 'この契約を studio の外で使った分も含みます。画面を開いている間、5分ごとに確かめます。確認ではモデルを動かさないので、枠は減りません。'),
       h('div', { class: 'row' }, vendor === 'google' ? null : h('button', { onclick: act(() => api('POST', '/api/usage-refresh', { vendor })) }, '今すぐ確かめる'), link(page.plan, vendor === 'google' ? '見方（公式）' : '公式の使用量のページ'), msg)),
+    vendor === 'google' ? null : h('div', { class: 'card' }, h('h2', {}, '使い切らないための歯止め'),
+      h('p', { class: 'small' }, '枠の残りがこの割合より少ない間は、サブスクの役を新しく始めず、枠が戻るまで待ちます。待つ時間が実行の時間の上限を超えるときは、止めて知らせます。Claude と Codex に共通です。'),
+      h('div', { class: 'row field-row' }, h('span', {}, '残しておく割合'), keep, h('span', {}, '%'), h('button', { onclick: act(async () => { await api('POST', '/api/usage-keep', { keepPct: Number(keep.value) }); dropKept('keep|'); }) }, '保存'), h('span', { class: 'small muted' }, '0 にすると歯止めなし。次に役を始めるときから効きます。'))),
     h('div', { class: 'card' }, h('h2', {}, 'API 利用分'),
       b ? h('p', {}, h('b', {}, `残り約 ${usd(b.leftUsd)}`), h('span', { class: 'small muted' }, `（${resetText(b.at)} に入れた ${usd(b.usd)} から、studio が使った分を引いたもの）`)) : null,
       h('p', { class: 'small' }, `今月 studio が使った額: ${usd(u.api.monthUsd)}`),

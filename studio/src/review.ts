@@ -3,8 +3,8 @@
  * procedures come from Anthropic's PR Review Toolkit (vendor/pr-review-toolkit, unchanged); prompts/whole-review.md says
  * how to use a procedure written for a diff on a whole project, and asks for the same findings as the inspect playbook.
  *
- *   reviewers (one after another, each in its own fresh copy) -> findings, numbered together, worst first
- *   verifier  (in batches, each in a fresh copy)              -> verdicts, and which findings are the same problem
+ *   reviewers (all at once, each in its own fresh copy)     -> findings, numbered together, worst first
+ *   verifier  (in batches, all at once, each in a copy)     -> verdicts, and which findings are the same problem
  *   then as in the inspect playbook: the person picks which confirmed findings to fix
  *
  * The toolkit's sixth agent, code-simplifier, changes code, so it is not a reviewer here.
@@ -42,12 +42,11 @@ export function reviewerPrompt(r: Reviewer, scope: string): string {
 /** Part of the cost cap kept for the verifier while the reviewers work. */
 export const VERIFY_SHARE = 0.35;
 /**
- * What the next reviewer may spend. Subjects differ in size, so one may take up to one and a half times its even share
- * of what is left for the reviewers. The verifier's part is kept, except for a little when nothing else is left.
+ * What each of `n` reviewers that start together may spend: an even share, fixed before any of them has spent anything.
+ * The verifier's part is kept, except for a little when nothing else is left.
  */
-export function reviewerCap(maxCostUsd: number, remainingUsd: number, left: number): number {
-  const forReviewers = Math.max(remainingUsd - maxCostUsd * VERIFY_SHARE, remainingUsd * 0.1);
-  return left > 1 ? (1.5 * forReviewers) / left : forReviewers;
+export function reviewerCap(maxCostUsd: number, remainingUsd: number, n: number): number {
+  return Math.max(remainingUsd - maxCostUsd * VERIFY_SHARE, remainingUsd * 0.1) / n;
 }
 
 /** What a reviewer says it did not get to, on one line; null when it read everything. */

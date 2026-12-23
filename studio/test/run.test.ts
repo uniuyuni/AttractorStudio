@@ -6,7 +6,7 @@ import path from 'node:path';
 import { buildChildEnv } from '../src/auth.ts';
 import { claudeAdapter } from '../src/adapters/claude.ts';
 import { syntheticLog } from './fixtures.ts';
-import { assertSeparate, defaultRunsRoot, newRunId, nextRound, openRunDir } from '../src/runDir.ts';
+import { assertSeparate, defaultRunsRoot, newRunId, openRunDir, takeSeat } from '../src/runDir.ts';
 import { buildPreflightPrompt, judgeProbes, PROBES, runPreflight, type ProbeCtx } from '../src/preflight.ts';
 import { runRole } from '../src/run.ts';
 import type { Executor, ProcessSpec } from '../src/exec.ts';
@@ -37,10 +37,10 @@ test('run dir: default location, id shape, separation rule, round numbering', ()
   assert.throws(() => assertSeparate('/a/proj/sub', '/a'));
   assert.doesNotThrow(() => assertSeparate('/a/proj', '/a/proj-studio-runs'));
   const r = openRunDir(tmp(), 'id1');
-  assert.equal(nextRound(r), 1);
+  assert.equal(takeSeat(r), 1);
   fs.mkdirSync(path.join(r.root, 'rounds'));
   fs.writeFileSync(path.join(r.root, 'rounds', '01-dev.jsonl'), '');
-  assert.equal(nextRound(r), 2);
+  assert.equal(takeSeat(r), 2);
 });
 
 const ctx: ProbeCtx = {

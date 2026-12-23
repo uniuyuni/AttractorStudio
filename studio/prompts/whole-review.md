@@ -11,7 +11,7 @@ When the text above names no part, review the whole project.
 - Then list the source files and pick the ones that matter for your subject. Start where a failure hurts the person using the project most. Your budget is limited: leave room for the final message, and say at the end what you did not get to.
 - Leave the other subjects to the other reviewers. When your subject does not occur in this project, `None.` is the correct answer.
 - Every finding needs evidence: a precise reading of the code (file and line, the input or situation, what the code does, what it should do), or a command and what it printed. A guess is not a finding: put it under "Suspicions".
-- If the build or the tests cannot run in this environment, say so once and go on by reading.
+- Do not build the project or run its test suite: the other reviewers are at work on this computer at the same time, and another role builds, runs and tests to check every finding. Read instead; a small command or a scratch program of your own is fine.
 - Another role will try to reproduce each finding, and the person then decides which to fix. A wrong finding costs more than a missed one. Report at most 8, the ones that matter most, and put the rest under "Suspicions" in one line each.
 
 ## The procedure for your subject

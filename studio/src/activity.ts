@@ -268,13 +268,19 @@ export function summarizeActivity(items: ActivityItem[], maxSteps = 14): Activit
   return out;
 }
 
-/** The newest role log of a run (the open one if any), and the newest VM screenshot of its work folder. */
-export function runActivity(runRoot: string, workdir: string | null, running: boolean, max = 40): Activity {
+/** What each role at work is doing (`seats`: the loop's own list, see RunningSeat); with none at work, the role that worked last. */
+export function runActivities(runRoot: string, workdir: string | null, running: boolean, seats: { n: number; role: string }[] = []): Activity[] {
+  const open = running ? seats.map((r) => `${String(r.n).padStart(2, '0')}-${r.role}`).filter((b) => fs.existsSync(path.join(runRoot, 'rounds', `${b}.jsonl`))) : [];
+  return open.length ? open.map((b, i) => runActivity(runRoot, workdir, running, 40, b, i === 0)) : [runActivity(runRoot, workdir, running)];
+}
+
+/** One role log of a run (`only`; default the newest, the open one if any), and the newest VM screenshot of its work folder. */
+export function runActivity(runRoot: string, workdir: string | null, running: boolean, max = 40, only?: string, withShot = true): Activity {
   const out: Activity = { log: null, role: null, running: false, startedAt: null, lastAt: null, items: [], summary: summarizeActivity([]), shot: null };
   const rounds = path.join(runRoot, 'rounds');
   if (fs.existsSync(rounds)) {
     const names = fs.readdirSync(rounds);
-    const logs = names.filter((n) => n.endsWith('.jsonl')).map((n) => ({ n, st: fs.statSync(path.join(rounds, n)) })).sort((a, b) => a.st.mtimeMs - b.st.mtimeMs);
+    const logs = names.filter((n) => (only ? n === `${only}.jsonl` : n.endsWith('.jsonl'))).map((n) => ({ n, st: fs.statSync(path.join(rounds, n)) })).sort((a, b) => a.st.mtimeMs - b.st.mtimeMs);
     const last = logs[logs.length - 1];
     if (last) {
       const base = last.n.replace(/\.jsonl$/, '');
@@ -296,7 +302,7 @@ export function runActivity(runRoot: string, workdir: string | null, running: bo
       } finally { fs.closeSync(fd); }
     }
   }
-  const shot = newestShot(workdir);
+  const shot = withShot ? newestShot(workdir) : null;
   if (shot) out.shot = { name: path.basename(shot.file), at: shot.at };
   return out;
 }

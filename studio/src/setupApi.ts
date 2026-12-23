@@ -9,6 +9,7 @@ import { loadCatalog } from './catalog.ts';
 import { ENVIRONMENT_NOTE, FIXED_RULES_JA, loadFixedRules, loadInstructions, PROGRESS_NOTE, saveInstructions } from './context.ts';
 import { probeJa } from './explain.ts';
 import { PROMPTS_DIR, promptSummary } from './prompts.ts';
+import { keepPct, saveKeepPct } from './planGate.ts';
 import { refreshPlan, saveBalance, usageOf, type Asker } from './usage.ts';
 import { olderThan } from './bins.ts';
 import { decideDraft, guidanceDir, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
@@ -158,8 +159,9 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       return { free, rules: picked.map((r) => ({ ...ruleView(r), layer: r.layer, replaces: r.replaces, choice: r.choice, used: r.used, why: r.why })), chars: composeRules(picked, free).text?.length ?? 0 };
     },
     // Answers at once with the last figures and asks the CLIs again behind it, at most every five minutes.
-    'GET /api/usage': () => { for (const v of ['anthropic', 'openai'] as const) void refreshPlan(v, 5 * 60_000, c.askUsage); return { vendors: usageOf(root) }; },
+    'GET /api/usage': () => { for (const v of ['anthropic', 'openai'] as const) void refreshPlan(v, 5 * 60_000, c.askUsage); return { vendors: usageOf(root), keepPct: keepPct(root) }; },
     'POST /api/usage-refresh': async (_q, b) => { const v = vendorId(b?.vendor); if (v !== 'google') await refreshPlan(v, 10_000, c.askUsage); return { ok: true }; },
+    'POST /api/usage-keep': (_q, b) => told(() => { saveKeepPct(root, b?.keepPct); return { ok: true }; }),
     'POST /api/usage-balance': (_q, b) => told(() => { saveBalance(root, vendorId(b?.vendor), b?.usd); return { ok: true }; }),
     'POST /api/instructions': (_q, b) => told(() => { saveInstructions(root, b?.text); return { ok: true }; }),
     // Everything the studio itself tells the roles. To read: the code relies on the forms these texts ask for.

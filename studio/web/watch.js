@@ -68,11 +68,15 @@ function attentionRow(p, a, withProject = true) {
 
 /** The running role in one line: who, on which model, for how long, and when it last moved. */
 function roleLine(r) {
-  const a = r.active;
-  if (!a) return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip live' }, '次の役の準備中'), h('span', { class: 'small muted' }, '閉じ込めの確認や、前の結果の判定をしています'));
+  if (r.wait) return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip' }, '枠が戻るのを待っています'), h('span', { class: 'small muted' }, `${r.wait.why}。${resetText(r.wait.until)} ごろに自動で続けます`));
+  if (r.active.length > 1) return h('div', { class: 'role-lines' }, h('div', { class: 'small muted' }, `${teamName(r.active)}が同時に作業中`), r.active.map(oneRole));
+  if (!r.active.length) return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip live' }, '次の役の準備中'), h('span', { class: 'small muted' }, '閉じ込めの確認や、前の結果の判定をしています'));
+  return oneRole(r.active[0]);
+}
+function oneRole(a) {
   const quiet = (Date.now() - a.lastAt) / 60000;
-  return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip live' }, roleName(a.role)), modelChip(a.model),
-    h('span', { class: 'small muted' }, `始まって ${mins(Date.now() - a.startedAt)} ・ 最後の動き ${ago(a.lastAt)}`),
+  return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip live' }, seatName(a)), modelChip(a.model),
+    h('span', { class: 'small muted' }, `始まって ${mins(Date.now() - a.startedAt)} ・ ${a.checking ? '閉じ込めの確認中' : `最後の動き ${ago(a.lastAt)}`}`),
     quiet > 10 ? h('span', { class: 'small warn' }, `${Math.round(quiet)}分 動きがありません`) : null);
 }
 
@@ -150,7 +154,7 @@ const titleOf = (p) => (p.project && p.project.title) || p.name;
 function sideMark(p) {
   const r = p.runs.find((x) => x.status === 'running') || p.runs[0];
   const ask = p.attention.find((a) => a.kind === 'question' || a.kind === 'draft' || a.kind === 'history');
-  if (r && r.status === 'running') return ['●', 's-running', r.active ? `${roleName(r.active.role)}${r.active.model ? `（${modelName(r.active.model)}）` : ''}` : '次の役の準備中'];
+  if (r && r.status === 'running') return ['●', 's-running', r.wait ? '枠が戻るのを待っています' : r.active.length > 1 ? `${teamName(r.active)}が作業中` : r.active.length ? `${seatName(r.active[0])}${r.active[0].model ? `（${modelName(r.active[0].model)}）` : ''}` : '次の役の準備中'];
   if (p.define === 'running') return ['●', 's-running', '案件定義の草案を作成中'];
   if (ask) return ['?', 's-waiting', ask.kind === 'question' ? '質問の答え待ち' : ask.kind === 'draft' ? '草案の承認待ち' : '要約の承認待ち'];
   if (!r) return ['○', 's-new', '実行なし'];

@@ -15,6 +15,8 @@ export interface ProcessSpec {
   stderrPath: string;
   /** A line of the studio's own, written to stdoutPath before the CLI starts. */
   header?: string;
+  /** Takes down this one process group; the others go on. */
+  signal?: AbortSignal;
 }
 
 export interface ProcessResult {
@@ -43,6 +45,7 @@ export type Executor = (spec: ProcessSpec) => Promise<ProcessResult>;
 export const runProcess: Executor = (spec) =>
   new Promise((resolve, reject) => {
     if (stopping) return reject(new Error('the studio was asked to stop'));
+    if (spec.signal?.aborted) return reject(new Error('stopped together with the roles it was started with'));
     fs.mkdirSync(path.dirname(spec.stdoutPath), { recursive: true });
     const out = fs.openSync(spec.stdoutPath, 'w');
     const err = fs.openSync(spec.stderrPath, 'w');
@@ -55,16 +58,18 @@ export const runProcess: Executor = (spec) =>
     const killGroup = (sig: NodeJS.Signals) => {
       try { process.kill(-child.pid!, sig); } catch { /* group already gone */ }
     };
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const takeDown = () => {
       killGroup('SIGTERM');
       setTimeout(() => killGroup('SIGKILL'), spec.killGraceMs ?? 5000).unref();
-    }, spec.timeoutMs);
+    };
+    const timer = setTimeout(() => { timedOut = true; takeDown(); }, spec.timeoutMs);
+    spec.signal?.addEventListener('abort', takeDown, { once: true });
     child.on('error', (e) => { clearTimeout(timer); fs.closeSync(out); fs.closeSync(err); reject(e); });
     child.on('close', (exitCode, signal) => {
       if (child.pid) live.delete(child.pid);
       clearTimeout(timer);
-      if (timedOut) killGroup('SIGKILL'); // stragglers that outlived the leader
+      spec.signal?.removeEventListener('abort', takeDown);
+      if (timedOut || spec.signal?.aborted) killGroup('SIGKILL'); // stragglers that outlived the leader
       fs.closeSync(out); fs.closeSync(err);
       resolve({ exitCode, signal, timedOut, startedAt, endedAt: new Date().toISOString() });
     });

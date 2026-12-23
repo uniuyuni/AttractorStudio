@@ -23,7 +23,7 @@ import { modelCatalog } from './models.ts';
 import { listPresets, rolesArgs, rolesFor } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
-import { activityDetail, newestShot, runActivity } from './activity.ts';
+import { activityDetail, newestShot, runActivities } from './activity.ts';
 import { councilViews } from './councilView.ts';
 import { recheckSafety } from './recheck.ts';
 import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
@@ -179,8 +179,9 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   /** What the running role is doing, in its own words or from its last step. */
   const nowOf = (p: ProjectBrief): string | null => {
     const r = p.runs.find((x) => x.status === 'running');
-    if (!r?.active) return null;
-    const a = runActivity(path.join(p.runsRoot, 'runs', r.id), p.workdir, true).summary;
+    if (r?.active.length !== 1) return null; // several at once: their number says more than one of them would
+    const root = path.join(p.runsRoot, 'runs', r.id);
+    const a = runActivities(root, p.workdir, true, readState(root)?.running)[0]!.summary;
     return a.intent ?? a.now?.text ?? null;
   };
   const anyRunGoing = () => listProjects(root).some((pb) => pb.runs.some((r) => r.status === 'running'));
@@ -241,7 +242,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'GET /api/activity': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const s = readState(runRoot);
-      return runActivity(runRoot, s?.config.workdir ?? null, runBrief(runRoot).status === 'running');
+      return { roles: runActivities(runRoot, s?.config.workdir ?? null, runBrief(runRoot).status === 'running', s?.running) };
     },
     'GET /api/activity-detail': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));

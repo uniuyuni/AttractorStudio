@@ -39,9 +39,8 @@ test('reviewers, the budget split and the joined list', () => {
   assert.deepEqual(reviewersOf(['types', 'code']).map((r) => r.id), ['code', 'types']);
   assert.throws(() => reviewersOf(['simplify']), /unknown reviewer/);
   // Whatever the reviewers spend, the verifier's part (35%) is still there after the last one.
-  let left = 10;
-  for (let i = 5; i > 0; i--) left -= reviewerCap(10, left, i);
-  assert.ok(left > 3.4, String(left));
+  assert.ok(Math.abs(5 * reviewerCap(10, 10, 5) - 6.5) < 1e-9);
+  assert.ok(reviewerCap(10, 2, 1) > 0, 'a little even when nothing else is left');
   const joined = joinFindings([{ role: 'review-code', findings: [{ ...f('F1'), severity: 'minor' }] }, { role: 'review-errors', findings: [{ ...f('F1'), title: 'worst', severity: 'critical' }] }]);
   assert.deepEqual(joined.map((x) => [x.id, x.title, x.by]), [['F1', 'worst', ['review-errors']], ['F2', 'F1', ['review-code']]]);
   assert.deepEqual(batches([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
