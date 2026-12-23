@@ -48,8 +48,14 @@ export async function connect(bin = AGENT_SCREEN): Promise<ScreenSession> {
   });
   const close = async () => {
     p.stdin!.end();
-    if (p.exitCode === null && p.signalCode === null) await Promise.race([new Promise((r) => p.once('close', r)), new Promise((r) => setTimeout(r, 5000).unref())]);
-    p.kill();
+    // Not only asked to end but seen to end: the app is quit only when no session is left.
+    for (const sig of ['SIGTERM', 'SIGKILL', null] as const) {
+      if (p.pid === undefined || p.exitCode !== null || p.signalCode !== null) return;
+      let t: NodeJS.Timeout;
+      await Promise.race([new Promise((r) => p.once('exit', r)), new Promise((r) => { t = setTimeout(r, 4000); })]);
+      clearTimeout(t!);
+      if (sig && p.exitCode === null && p.signalCode === null) p.kill(sig);
+    }
   };
   try {
     await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'attractor-studio', version: '1' } }, 40_000);
@@ -182,16 +188,17 @@ export class ScreenBroker extends Broker {
   private async agentScreen(): Promise<{ app: number[]; sessions: number }> {
     const r = await this.host.run('/bin/ps', ['-axww', '-o', 'pid=,args='], 10_000);
     const mine = r.out.split('\n').flatMap((l) => { const m = /^\s*(\d+)\s+(.*)$/.exec(l); return m && m[2]!.startsWith(AGENT_SCREEN) ? [{ pid: Number(m[1]), rest: m[2]!.slice(AGENT_SCREEN.length).trim() }] : []; });
-    return { app: mine.filter((p) => p.rest !== 'mcp').map((p) => p.pid), sessions: mine.filter((p) => p.rest === 'mcp').length };
+    return { app: mine.filter((p) => !/^mcp\b/.test(p.rest)).map((p) => p.pid), sessions: mine.filter((p) => /^mcp\b/.test(p.rest)).length };
   }
 
   /** Its displays can outlive the session until the app itself ends. So the last role to leave ends the app, but only one that the studio started. */
   private async quitAgentScreen(): Promise<void> {
     const mark = path.join(this.home, 'agent-screen.pid');
-    const { app, sessions } = await this.agentScreen();
+    let { app, sessions } = await this.agentScreen();
+    for (let i = 0; i < 10 && sessions; i++) { await this.host.sleep(500); ({ app, sessions } = await this.agentScreen()); }
     const pid = Number(readPlain(mark) ?? 0);
-    if (!app.includes(pid)) { fs.rmSync(mark, { force: true }); if (app.length) this.log('Agent Screen was open before; it stays open'); return; }
-    if (sessions) return;
+    if (!app.includes(pid)) { fs.rmSync(mark, { force: true }); this.log(app.length ? 'Agent Screen was open before; it stays open' : 'Agent Screen is not running any more'); return; }
+    if (sessions) { this.log(`Agent Screen stays open: ${sessions} other session(s) use it`); return; }
     fs.rmSync(mark, { force: true });
     await this.host.run('/bin/kill', ['-TERM', String(pid)], 5000);
     this.log('Agent Screen, started for this, has been ended');

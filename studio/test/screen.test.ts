@@ -21,10 +21,10 @@ test('planScreen: only the fixed actions, with checked arguments', () => {
   assert.deepEqual(pathTokens(".studio-screen/screen type '~/secret'"), []);
 });
 
-interface World { calls: [string, Record<string, unknown>][]; host: string[][]; alive: boolean; agent: boolean; ended: string[] }
+interface World { calls: [string, Record<string, unknown>][]; host: string[][]; alive: boolean; agent: boolean; sessions: number; ended: string[] }
 /** A Mac and an Agent Screen that behave as the real ones did, with the faults a test asks for. */
 function make(o: { locked?: boolean; unconfined?: boolean; slow?: boolean; pending?: boolean; noPermission?: boolean; openBefore?: boolean; failed?: boolean } = {}) {
-  const wd = tmp(); const home = tmp(); const w: World = { calls: [], host: [], alive: false, agent: !!o.openBefore, ended: [] };
+  const wd = tmp(); const home = tmp(); const w: World = { calls: [], host: [], alive: false, agent: !!o.openBefore, sessions: 0, ended: [] };
   fs.writeFileSync(path.join(wd, 'App'), 'x');
   const prog = Buffer.alloc(32 + 72); prog.writeUInt32BE(0xcffaedfe, 0); prog.writeUInt32LE(2, 12); prog.writeUInt32LE(1, 16); prog.writeUInt32LE(0x19, 32); prog.writeUInt32LE(72, 36);
   let exe = '';
@@ -38,7 +38,7 @@ function make(o: { locked?: boolean; unconfined?: boolean; slow?: boolean; pendi
         fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, prog); fs.writeFileSync(path.join(dir, 'exe.txt'), 'App\n');
         return { code: 0, out: '' };
       }
-      if (bin === '/bin/ps' && args.at(-1) === 'pid=,args=') return { code: 0, out: w.agent ? `  77 ${AGENT_SCREEN}\n` : '' };
+      if (bin === '/bin/ps' && args.at(-1) === 'pid=,args=') return { code: 0, out: (w.agent ? `  77 ${AGENT_SCREEN}\n` : '') + (w.sessions-- > 0 ? `  78 ${AGENT_SCREEN} mcp\n` : '') };
       if (bin === '/bin/kill' && args[1] === '77') { w.agent = false; w.ended.push('agent'); return { code: 0, out: '' }; }
       if (bin === '/bin/ps') return { code: 0, out: `    1 /sbin/launchd\n${w.alive ? `  321 ${exe}\n` : ''}` };
       if (bin === '/bin/kill') { assert.deepEqual(args.slice(1), ['321']); w.alive = false; w.ended.push('app'); return { code: 0, out: '' }; }
@@ -63,7 +63,7 @@ function make(o: { locked?: boolean; unconfined?: boolean; slow?: boolean; pendi
       if (o.pending && args.action === 'left_click') return ok('{"status":"input_pending"}');
       return ok('Done on display 3, without a screenshot.');
     },
-    async close() { w.ended.push('session'); },
+    async close() { w.sessions = 3; w.ended.push('session'); },
   };
   const broker = new ScreenBroker({ workdir: wd, logFile: path.join(tmp(), 's.log'), host, pollMs: 10, connect: async () => { w.agent = true; return session; }, home, personHome: tmp() });
   return { wd, home, w, broker };
@@ -131,6 +131,16 @@ test("ScreenBroker: an action that would need the person's pointer is taken back
   assert.equal(r.code, 1); assert.match(r.out, /was not done/);
   assert.deepEqual(w.calls.at(-1), ['input_queue', { display_id: 3, action: 'done' }]);
   await broker.discard();
+});
+
+test('connect: close waits until the program has really ended, also one that ignores the end of its input', async () => {
+  const bin = path.join(tmp(), 'slow'); const mark = bin + '.pid';
+  fs.writeFileSync(bin, `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(mark)}, String(process.pid)); setInterval(() => {}, 1000);
+process.stdin.on('data', (d) => { for (const l of String(d).split('\\n')) { const id = l && JSON.parse(l).id; if (id) console.log(JSON.stringify({ id, result: {} })); } });
+`, { mode: 0o755 });
+  const s = await connect(bin); await s.close();
+  assert.throws(() => process.kill(Number(fs.readFileSync(mark, 'utf8')), 0), /ESRCH/);
 });
 
 test('connect: speaks to the program over lines of JSON, passes no other environment, and fails when it ends', async () => {
