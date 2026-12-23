@@ -69,7 +69,7 @@ export const runProcess: Executor = (spec) =>
       if (child.pid) live.delete(child.pid);
       clearTimeout(timer);
       spec.signal?.removeEventListener('abort', takeDown);
-      if (timedOut || spec.signal?.aborted) killGroup('SIGKILL'); // stragglers that outlived the leader
+      killGroup('SIGKILL'); // what the role left running (a test that never ends) must not outlive it
       fs.closeSync(out); fs.closeSync(err);
       resolve({ exitCode, signal, timedOut, startedAt, endedAt: new Date().toISOString() });
     });

@@ -40,3 +40,11 @@ test('a normal exit is not a timeout', async () => {
   assert.equal(r.exitCode, 0);
   assert.equal(fs.readFileSync(path.join(dir, 'out'), 'utf8'), 'hi\n');
 });
+
+test('what a role leaves running ends with it, also after a normal exit', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-exec-'));
+  const pidFile = path.join(dir, 'pid');
+  const r = await runProcess(spec(dir, `sleep 60 >/dev/null 2>&1 & echo $! > ${pidFile}`, 5000));
+  assert.equal(r.exitCode, 0);
+  assert.ok(await waitDead(Number(fs.readFileSync(pidFile, 'utf8'))));
+});
