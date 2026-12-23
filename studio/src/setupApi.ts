@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { allStatus, cliStatus, loginCommand, storeKey, type CliStatus } from './accounts.ts';
 import { loadCatalog } from './catalog.ts';
 import { ENVIRONMENT_NOTE, FIXED_RULES_JA, loadFixedRules, loadInstructions, PROGRESS_NOTE, saveInstructions } from './context.ts';
@@ -17,7 +18,8 @@ import { catalogDraft, decideCatalog, ignoreModels, modelNews, offeredBy, REFRES
 import { CLI_IDS, cliFor, effortsOf, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
 import { clisOf, councilModels, listPresets, removePreset, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, savePreset, saveRoles, type Roles, type RolesChoice } from './roles.ts';
 import type { ScriptSpawner } from './serve.ts';
-import { approveMany, approveSkill, fetchSkills, importMany, importSkill, refound, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
+import { aloneBecause, approveMany, approveSkill, fetchSkills, importMany, importSkill, refound, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
+import { scannerDir, scannerReady, strong } from './skillScan.ts';
 import { inputsDir, listProjects, readProject, tail, updateOptions, type GuiRun, type Project } from './projects.ts';
 import { composeRules, freeRulesFile, libraryRules, localRules, ownLibraryDir, ownRulesDir, pickRules, readLocalRule, readRules, removeRule, ruleNotes, saveRule, sharedRulesDir, workFiles, type Rule } from './rules.ts';
 
@@ -32,6 +34,7 @@ export interface SetupContext {
   status?: () => Promise<CliStatus[]>;
   askUsage?: Asker;
 }
+const SCRIPTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 type Handler = (q: URLSearchParams, body: any) => unknown | Promise<unknown>;
 
 const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
@@ -73,6 +76,13 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
     if (!fs.existsSync(fetchedFile)) return;
     const r = JSON.parse(fs.readFileSync(fetchedFile, 'utf8')) as { found: Parameters<typeof refound>[1] };
     fs.writeFileSync(fetchedFile, JSON.stringify({ ...r, found: refound(root, r.found) }, null, 2) + '\n');
+  };
+  const scanGui = path.join(root, '.skill-scan', 'gui.json'); const scanLog = path.join(root, '.skill-scan', 'scan.log');
+  const toolGui = path.join(root, '.skill-scan', 'install.gui.json'); const toolLog = path.join(root, '.skill-scan', 'install.log');
+  /** Starts the automatic check when the tool is there and something has not been checked. */
+  const scanNew = (again = false) => {
+    if (!scannerReady() || c.alive(scanGui) || !listSkills(root).some((s) => !s.scan || (again && s.scan.error))) return;
+    c.spawnTracked(scanGui, ['skill-scan', '--root', root], scanLog, true);
   };
   const listOf = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.slice(0, 500).filter((i) => i && typeof i === 'object') : []);
 
@@ -200,10 +210,22 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       return { ok: true };
     }),
     // ---- the skill library ----
+    // Free: SkillSpector goes into a folder of its own, and works without a network afterwards.
+    'POST /api/scanner-install': () => told(() => {
+      if (c.alive(toolGui)) throw new Error('もう入れているところです');
+      fs.mkdirSync(path.dirname(toolLog), { recursive: true }); fs.rmSync(toolLog, { force: true });
+      const g: GuiRun = { pid: c.scriptSpawner('/bin/bash', [path.join(SCRIPTS_DIR, 'skillspector-setup.sh'), scannerDir()], {}, toolLog), startedAt: new Date().toISOString(), log: toolLog, action: 'start' };
+      fs.writeFileSync(toolGui, JSON.stringify(g, null, 2) + '\n');
+      return { ok: true };
+    }),
+    'POST /api/skills-scan': () => { scanNew(true); return { ok: true }; },
     'GET /api/skills': () => {
+      const ready = scannerReady();
+      const installing = c.alive(toolGui);
+      if (ready && !installing) scanNew(); // whatever way a skill came in, and right after the tool was installed
       const used: Record<string, string[]> = {};
       for (const p of listProjects(root)) for (const n of new Set([...(p.project?.options.skills?.build ?? []), ...(p.project?.options.skills?.audit ?? [])])) (used[n] ??= []).push(p.project?.title ?? p.name);
-      return { skills: listSkills(root).map((s) => ({ ...s, usedBy: used[s.name] ?? [] })), fetched: fs.existsSync(fetchedFile) ? JSON.parse(fs.readFileSync(fetchedFile, 'utf8')) : null };
+      return { scanner: { ready, installing, scanning: c.alive(scanGui), failed: !ready && !installing && fs.existsSync(toolLog) ? tail(toolLog, 8) : null }, skills: listSkills(root).map((s) => ({ ...s, scan: s.scan && { ...s.scan, strong: strong(s.scan).length }, alone: aloneBecause(s, ready), usedBy: used[s.name] ?? [] })), fetched: fs.existsSync(fetchedFile) ? JSON.parse(fs.readFileSync(fetchedFile, 'utf8')) : null };
     },
     'GET /api/skills-local': () => ({ found: localSkills(root) }),
     'GET /api/skill-file': (q) => told(() => ({ text: skillFile(root, q.get('name') ?? '', q.get('file') ?? '') })),

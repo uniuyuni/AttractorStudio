@@ -209,7 +209,7 @@ const reading = {};
 const skillForm = { url: '', path: '', text: '' };
 let localFound = null;
 
-function skillCard(s) {
+function skillCard(s, scanner) {
   const msg = h('span', { class: 'small' });
   const open = async (file) => { try { const seen = reading[s.name] && reading[s.name].hash === s.meta.hash ? reading[s.name].seen : []; reading[s.name] = { file, hash: s.meta.hash, seen: [...new Set([...seen, file])], text: (await api('GET', `/api/skill-file?name=${enc(s.name)}&file=${enc(file)}`)).text }; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
   const r = reading[s.name] && reading[s.name].hash === s.meta.hash ? reading[s.name] : null;
@@ -222,6 +222,7 @@ function skillCard(s) {
     h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, s.name), state), h('p', { class: 'small' }, s.description),
     h('p', { class: 'small muted' }, '取り込み元: ', remote ? link(s.meta.source) : s.meta.source, ` ・ ${dateOf(s.meta.importedAt)} ・ ファイル ${s.files.length}件${s.usedBy.length ? ` ・ 使っているプロジェクト: ${s.usedBy.join('、')}` : ''}`),
     !s.approved && s.warnings.length ? h('ul', { class: 'warn small' }, s.warnings.map((w) => h('li', {}, w))) : null,
+    scanNote(s, scanner),
     h('div', { class: 'row' }, h('button', { class: s.approved || r ? '' : 'primary', onclick: () => (r ? (delete reading[s.name], render()) : open('SKILL.md')) }, r ? '閉じる' : '中身を読む'),
       remote ? h('button', { onclick: () => { skillForm.url = s.meta.source; fetchFrom(s.meta.source, msg); } }, '更新を確かめる') : null,
       twoPress('外す', s.usedBy.length ? '使っているプロジェクトがありますが、外す' : 'スキル置き場から消す', async () => { await api('POST', '/api/skill-remove', { name: s.name }); render(); }, 'danger'), msg),
@@ -267,11 +268,39 @@ function foundTable(found, source) {
   })));
 }
 
+/** SkillSpector's kinds of findings, for the person. */
+const SCAN_JA = { 'Prompt Injection': '指示の乗っ取り', 'Anti-Refusal': '断らせない指示', 'Data Exfiltration': 'データの持ち出し', 'Privilege Escalation': '権限や秘密への手出し', 'Supply Chain': '部品の取り込み元', 'Excessive Agency': '確認なしの行動', 'Output Handling': '出力の扱い',
+  'System Prompt Leakage': '指示の聞き出し', 'Memory Poisoning': '記憶の書き換え', 'Tool Misuse': '道具の悪用', 'Rogue Agent': '勝手な動き', 'Trigger Abuse': '呼ばれ方の細工', 'Behavioral AST': '危ない命令', 'Data Flow': '秘密の流れ', 'Taint Tracking': '秘密の流れ', 'MCP Least Privilege': '使う道具の未申告', 'MCP Tool Poisoning': '道具の説明の細工', 'MCP Rug Pull': '後から変わりうる部品' };
+const SCAN_SEV = { CRITICAL: '重大', HIGH: '強い', MEDIUM: '中', LOW: '弱い' };
+/** What the automatic check says about one skill, with the places to look at folded away. */
+function scanNote(s, scanner) {
+  const c = s.scan;
+  if (!c) return scanner.ready ? h('div', { class: 'muted small' }, scanner.scanning ? '自動検査中…' : '自動検査はまだです') : null;
+  if (c.error) return h('div', { class: 'warn small' }, `自動検査ができませんでした: ${c.error}`);
+  const head = c.strong ? `自動検査: 強い疑い ${c.strong} 件${c.findings.length > c.strong ? `、ほか ${c.findings.length - c.strong} 件` : ''}` : c.findings.length ? `自動検査: 強い疑いなし（弱いもの ${c.findings.length} 件）` : '自動検査: 何も見つかりませんでした';
+  const partial = c.partial ? h('div', { class: 'muted small' }, '読み切れなかった部分があります') : null;
+  if (!c.findings.length) return h('div', { class: 'small' }, h('div', { class: 'muted' }, head), partial);
+  return h('div', { class: 'small' }, h('details', { 'data-key': `scan|${s.name}` }, h('summary', { class: c.strong ? 'err' : 'muted' }, head),
+    h('ul', {}, c.findings.slice(0, 30).map((f) => h('li', {}, `${SCAN_SEV[f.severity] || f.severity}・${SCAN_JA[f.category] || f.category}: ${f.file}${f.line ? ` の ${f.line} 行目` : ''}`, f.text ? h('div', {}, h('code', {}, f.text)) : null))), c.findings.length > 30 ? h('p', {}, `ほか ${c.findings.length - 30} 件`) : null), partial);
+}
+
+/** The tool behind the automatic check: install it once; after that it runs by itself. */
+function scannerCard(sc, skills) {
+  const failed = skills.filter((s) => s.scan && s.scan.error).length;
+  if (sc.ready && !sc.installing) return h('p', { class: 'small muted' }, sc.scanning ? '取り込んだスキルを自動検査しています…' : 'スキルは、取り込むと自動で検査されます（NVIDIA SkillSpector）。何も見つからなくても安全の証明にはならないので、承認はあなたが決めます。',
+    failed && !sc.scanning ? [' ', h('button', { class: 'quiet', onclick: async () => { await api('POST', '/api/skills-scan', {}); render(); } }, `できなかった ${failed} 件をやり直す`)] : null);
+  return h('div', { class: 'card' }, h('h3', { class: 'flat' }, '危険なスキルの自動検査'),
+    h('p', { class: 'small' }, 'NVIDIA が公開している検査の道具 SkillSpector（無料、Apache 2.0）で、取り込んだスキルを自動で調べます。鍵を盗む、データを外へ送る、指示を乗っ取るといった危ない型を、AI を使わずに探します。スキルの中身は外に送りません。'),
+    h('p', { class: 'small muted' }, '専用のフォルダに入れます（約260MB、入れるときだけ通信します）。ふだんの Python の環境は変えません。'),
+    sc.failed ? h('div', {}, h('p', { class: 'warn small' }, '前回は入りませんでした。'), h('pre', {}, sc.failed)) : null,
+    sc.installing ? h('p', { class: 'small', role: 'status' }, '入れています…（数分かかることがあります）') : twoPress('自動検査を入れる', 'SkillSpector を取得して入れる', async () => { await api('POST', '/api/scanner-install', {}); render(); }));
+}
+
 /** Everything that waits for approval, approved together. Ones with signs of hidden instructions are left to be read one by one. */
-function pendingCard(skills) {
+function pendingCard(skills, scanner) {
   const wait = skills.filter((s) => !s.approved);
   if (wait.length < 2) return null;
-  const rows = wait.filter((s) => !s.serious).map((s) => ({ key: `a|${s.name}|${s.meta.hash}`, name: s.name, on: true, s }));
+  const rows = wait.filter((s) => !s.alone).map((s) => ({ key: `a|${s.name}|${s.meta.hash}`, name: s.name, on: true, s }));
   const bar = rows.length ? pickList(rows, (n) => `選んだ ${n} 件を承認する`, (n) => `${n} 件を、いまの中身のまま承認する`, async (list) => {
     bulkSaid = saidOf((await api('POST', '/api/skills-approve', { picks: list.map((r) => ({ name: r.s.name, hash: r.s.meta.hash })) })).results, '承認しました');
   }) : null;
@@ -280,7 +309,7 @@ function pendingCard(skills) {
     h('table', {}, h('tr', {}, h('th'), h('th', {}, '名前と取り込み元'), h('th', {}, '気をつける点')), wait.map((s) => {
       const row = rows.find((r) => r.s === s);
       return h('tr', {}, h('td', {}, row ? row.box : null), h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted' }, s.meta.source), s.changed ? h('div', { class: 'small warn' }, '承認の後に中身が変わりました') : null),
-        h('td', { class: 'small' }, s.serious ? h('div', { class: 'err' }, '隠れた指示の疑いがあります。下で読んでから、1つずつ承認してください') : null, s.warnings.length ? s.warnings.map((w) => h('div', { class: 'muted' }, w)) : h('span', { class: 'muted' }, 'なし')));
+        h('td', { class: 'small' }, s.alone ? h('div', { class: s.serious || s.scan?.strong ? 'err' : 'warn' }, s.alone) : null, scanNote(s, scanner), s.warnings.length ? s.warnings.map((w) => h('div', { class: 'muted' }, w)) : s.scan || s.alone ? null : h('span', { class: 'muted' }, 'なし')));
     })));
 }
 
@@ -294,8 +323,8 @@ async function skillsView(show) {
   const act = (msg, f) => async () => { msg.className = 'small'; msg.textContent = ''; try { await f(); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
   show(h('h1', {}, 'スキル'),
     h('p', { class: 'muted small' }, 'スキルは、役に渡す手順書です（SKILL.md のある公開の形式。Claude Code や Codex のスキルと同じ形です）。取り込んで、中身を読んで承認すると、プロジェクトの設定で役ごとに選べます。中身が少しでも変わると、承認し直すまで使われません。'),
-    bulkNote(), pendingCard(d.skills),
-    d.skills.length ? d.skills.map(skillCard) : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'まだありません。下から取り込めます。')),
+    scannerCard(d.scanner, d.skills), bulkNote(), pendingCard(d.skills, d.scanner),
+    d.skills.length ? d.skills.map((s) => skillCard(s, d.scanner)) : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'まだありません。下から取り込めます。')),
     h('h2', {}, 'スキルを取り込む'),
     h('div', { class: 'card' }, h('h3', { class: 'flat' }, 'この Mac で使っているスキルから'), h('p', { class: 'small muted' }, 'Claude Code と Codex のスキルのフォルダを読むだけで、元のファイルは変えません。'),
       localFound ? (localFound.length ? foundTable(localFound, '') : h('p', { class: 'small' }, '見つかりませんでした。')) : h('button', { onclick: act(m1, async () => { localFound = (await api('GET', '/api/skills-local')).found; }) }, '一覧を見る'), m1),
@@ -304,5 +333,5 @@ async function skillsView(show) {
       d.fetched ? h('div', {}, h('p', { class: 'small muted' }, `${d.fetched.url}（${dateOf(d.fetched.at)} に取得）`), foundTable(d.fetched.found, d.fetched.url)) : null),
     h('div', { class: 'card' }, h('h3', { class: 'flat' }, 'フォルダから'), h('div', { class: 'row field-row' }, dir, h('button', { onclick: act(m3, async () => { await api('POST', '/api/skills-import-path', { path: dir.value }); skillForm.path = ''; }) }, '取り込む')), m3),
     h('div', { class: 'card' }, h('h3', { class: 'flat' }, '自分で書く'), text, h('div', { class: 'row' }, h('button', { onclick: act(m4, async () => { await api('POST', '/api/skills-write', { text: text.value }); skillForm.text = ''; }) }, '追加する'), m4)));
-  return 0;
+  return d.scanner.installing || d.scanner.scanning ? 4000 : 0;
 }

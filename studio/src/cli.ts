@@ -45,7 +45,7 @@ import { answerChat } from './chat.ts';
 import { childStart, runChain } from './fixChain.ts';
 import { refreshGuidance } from './guidanceRefresh.ts';
 import { checkModels, modelNews, refreshModels, saveCheck } from './modelCheck.ts';
-import { skillsForRun } from './skillLibrary.ts';
+import { scanLibrary, skillsForRun } from './skillLibrary.ts';
 import { digestHistory, draftDefinition, type Launch } from './drafts.ts';
 
 const USAGE = `usage:
@@ -83,6 +83,7 @@ const USAGE = `usage:
               reviewer per subject, all by default; then the verifier and the person's choice, as for inspect)
               (an existing --id resumes that run, --new-settings with the models and tools given now if it stopped before the work; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
+  studio skill-scan --root DIR   (checks the skills of the library DIR/skills that have not been checked, see src/skillScan.ts; no model, no network)
   studio fix-chain --run REVIEW_RUN_DIR   (the chosen findings of a review, fixed in groups one run after another; the GUI
               writes REVIEW_RUN_DIR/loop/fix/chain.json with the groups and the cap; started again, it goes on where it stopped)
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
@@ -411,6 +412,10 @@ async function main(): Promise<number> {
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'skill-scan') {
+    await scanLibrary(path.resolve(need(v.root, 'root')), (l) => console.log(l));
+    return 0;
   }
   if (cmd === 'fix-chain') {
     let child: number | null = null; let asked = false;

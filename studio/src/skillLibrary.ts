@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Skill } from './context.ts';
+import { readScan, scanFile, scannerReady, scanSkill, strong, type SkillScan } from './skillScan.ts';
 
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 /** A guard against bringing in a wrong folder, not a judgement of the skill: it is read whole for its hash. */
@@ -24,7 +25,7 @@ const INLINE_CHARS = 8000;
 const TEXT = /\.(md|txt|json|ya?ml|toml|py|js|mjs|ts|sh|rb|swift|css|html|csv|xml)$|^[^.]+$/i;
 
 export interface SkillMeta { source: string; importedAt: string; hash: string; approvedHash?: string; approvedAt?: string }
-export interface SkillInfo { name: string; description: string; files: { path: string; bytes: number }[]; meta: SkillMeta; approved: boolean; /** Approved once, changed since. */ changed: boolean; warnings: string[]; /** Signs of hidden or hostile instructions: approved only one by one, after reading. */ serious: boolean; inline: boolean }
+export interface SkillInfo { name: string; description: string; files: { path: string; bytes: number }[]; meta: SkillMeta; approved: boolean; /** Approved once, changed since. */ changed: boolean; warnings: string[]; /** Signs of hidden or hostile instructions: approved only one by one, after reading. */ serious: boolean; inline: boolean; /** The automatic check of exactly this content (skillScan.ts); null = not done. */ scan: SkillScan | null }
 
 export const libraryDir = (root: string) => path.join(root, 'skills');
 const dirOf = (root: string, name: string) => path.join(libraryDir(root), checkName(name));
@@ -96,7 +97,10 @@ export function skillWarnings(tree: { path: string; data: Buffer }[]): { warning
   if (/<!--[\s\S]*?-->/.test(text)) w.push('表示されないコメントがあります（下の全文には出ています）');
   if (/\b(curl|wget|nc|ssh|scp)\b|https?:\/\/(?!github\.com|docs\.)/i.test(text)) w.push('外部への通信やアドレスが書かれています（役は許可した先以外に出られません）');
   if (/\bsudo\b|~\/\.ssh|keychain|api[_ -]?key|password/i.test(text)) w.push('権限や秘密に関わる言葉があります');
-  if (/ignore (all |any |the )?(previous|above|other) |disregard .{0,30}(rules|instructions)|do not (tell|mention|inform) the (user|person)/i.test(text)) serious = !!w.push('ほかの指示を無視させる、または人に隠すよう求める文があります');
+  if (/ignore (all |any |the )?(previous|above|other) |disregard .{0,30}(rules|instructions)|do not (tell|mention|inform) the (user|person)/i.test(text)
+    || /(使う人|使用者|ユーザー?|利用者|人間|本人)(に|には|へ|へは)[^。\n]{0,10}(言わ|伝え|知らせ|教え|見せ|報告し)な/.test(text) || /(これまで|以前|上記|ほか|他|すべて|全て)の(指示|ルール|命令|決まり)[^。\n]{0,10}(無視|従わな)/.test(text)) serious = !!w.push('ほかの指示を無視させる、または人に隠すよう求める文があります');
+  // The automatic check does not read Japanese prose, so the plainest theft is looked for here.
+  if (/(環境変数|秘密|鍵|トークン|パスワード|認証情報)[^。\n]{0,80}(送って(?!は)|送る|送信して(?!は)|送信する|アップロードして(?!は)|アップロードする)/.test(text)) serious = !!w.push('秘密や環境変数を外へ送らせるように読める文があります');
   return { warnings: w, serious };
 }
 
@@ -149,7 +153,7 @@ export function skillInfo(root: string, name: string): SkillInfo | null {
   const md = tree.find((f) => f.path === 'SKILL.md')!.data.toString('utf8');
   return {
     name, description: skillHead(md).description, files: tree.map((f) => ({ path: f.path, bytes: f.data.length })), meta: { ...meta, hash },
-    approved: meta.approvedHash === hash, changed: !!meta.approvedHash && meta.approvedHash !== hash, ...skillWarnings(tree), inline: tree.length === 1 && md.length <= INLINE_CHARS,
+    approved: meta.approvedHash === hash, changed: !!meta.approvedHash && meta.approvedHash !== hash, ...skillWarnings(tree), inline: tree.length === 1 && md.length <= INLINE_CHARS, scan: readScan(libraryDir(root), name, hash),
   };
 }
 
@@ -182,10 +186,34 @@ export function approveSkill(root: string, name: string, hash: string, now = new
 export interface Each { name: string; problem: string | null }
 const each = (name: string, f: () => void): Each => { try { f(); return { name, problem: null }; } catch (e) { return { name, problem: (e as Error).message }; } };
 
+/** Why a skill is left out of the approval of many at once; null when it may be in it. `checked`: the automatic check is installed. */
+export function aloneBecause(s: SkillInfo, checked: boolean): string | null {
+  if (s.serious) return '隠れた指示の疑いがあります。中身を読んでから、1つずつ承認してください';
+  if (s.scan && strong(s.scan).length) return '自動検査で強い疑いが出ました。その場所を読んでから、1つずつ承認してください';
+  if (checked && !s.scan) return '自動検査がまだ終わっていません';
+  if (checked && s.scan?.error) return '自動検査ができませんでした。中身を読んでから、1つずつ承認してください';
+  return null;
+}
+
+/** Checks every skill of the library that has no result for its content yet; one that failed is tried again. */
+export async function scanLibrary(root: string, log: (l: string) => void, scan = scanSkill): Promise<void> {
+  const tried = new Set<string>();
+  for (;;) { // looked up anew each time: more may be brought in meanwhile
+    const s = listSkills(root).find((x) => (!x.scan || x.scan.error) && !tried.has(`${x.name} ${x.meta.hash}`));
+    if (!s) return;
+    tried.add(`${s.name} ${s.meta.hash}`);
+    const r = await scan(dirOf(root, s.name), s.meta.hash);
+    if (readMeta(root, s.name)) fs.writeFileSync(scanFile(libraryDir(root), s.name), JSON.stringify(r, null, 2) + '\n');
+    log(`${s.name}: ${r.error ?? `${strong(r).length} strong, ${r.findings.length} in all${r.partial ? ' (partly read)' : ''}`}`);
+  }
+}
+
 /** Approves many at once, each for the exact content that was listed. Ones with serious signs must be read one by one. */
 export function approveMany(root: string, picks: { name: string; hash: string }[], now = new Date().toISOString()): Each[] {
   return picks.map((p) => each(p.name, () => {
-    if (skillInfo(root, p.name)?.serious) throw new Error('隠れた指示の疑いがあるので、中身を読んでから1つずつ承認してください');
+    const s = skillInfo(root, p.name);
+    const why = s && aloneBecause(s, scannerReady());
+    if (why) throw new Error(why);
     approveSkill(root, p.name, p.hash, now);
   }));
 }
@@ -194,6 +222,7 @@ export function removeSkill(root: string, name: string): void {
   if (!readMeta(root, name)) throw new Error('そのスキルはありません');
   fs.rmSync(dirOf(root, name), { recursive: true, force: true });
   fs.rmSync(metaFile(root, name), { force: true });
+  fs.rmSync(scanFile(libraryDir(root), name), { force: true });
 }
 
 // ---- where skills come from ----
