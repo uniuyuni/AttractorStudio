@@ -494,7 +494,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     exportSnapshot(cfg.workdir, cfg.baseline, wd);
     deps.log(`  baseline tests: "${cfg.testCmd}" once in a VM on the starting version`);
     const r = await deps.baselineTests(wd, cfg.testCmd);
-    writeAtomic(baseTests, `Command: \`${cfg.testCmd}\` in \`~/work\` of a throwaway VM, on the starting version (\`.base\`).\nExit code: ${r.code}. Took ${Math.round(r.ms / 60_000)} min.\nEnd of the output:\n\`\`\`\n${r.out.slice(-12_000)}\n\`\`\`\n`);
+    writeAtomic(baseTests, `Command: \`${cfg.testCmd}\` in \`~/work\` of a throwaway VM, on the starting version (\`.base\`).\nExit code: ${r.code}. Took ${Math.round(r.ms / 60_000)} min.\nA test that passed there and fails in this folder with "Operation not permitted" is stopped by the sandbox, not broken by a change.\nEnd of the output:\n\`\`\`\n${r.out.slice(-12_000)}\n\`\`\`\n`);
     deps.log(`  baseline tests: exit ${r.code}, ${Math.round(r.ms / 60_000)} min`);
     spec = baseSpec + decisionsSection(dir) + baselineSection(dir);
   }

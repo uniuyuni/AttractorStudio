@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { SCRATCH_DIR } from './adapters/claude.ts';
 
 export interface Toolkit {
@@ -24,6 +25,12 @@ export interface Toolkit {
   /** Spots in the per-user temp folder (T) and cache folder (C) the tool writes to and cannot be told to move. */
   systemTemp: string[];
   systemCache: string[];
+  /**
+   * The system's own temp and cache folders become private ones for the work folder (`T/studio-…`, `C/studio-…`).
+   * Programs that ask macOS for the temp folder (Foundation: FileManager.temporaryDirectory) ignore TMPDIR, so tests
+   * that write there failed in the confinement. macOS appends DIRHELPER_USER_DIR_SUFFIX to both folders.
+   */
+  privateSystemDirs?: boolean;
   /** Environment for the role; `{W}` is the work folder, `{S}` its scratch folder. */
   env: Record<string, string>;
   /** Registry hosts (exact, or `*.host`). Never a general host such as github.com. */
@@ -61,12 +68,13 @@ export const TOOLKITS: Record<string, Toolkit> = {
     // xcrun keeps its lookup cache in T and ignores TMPDIR; Foundation's NSTemporaryDirectory users write TemporaryItems.
     systemTemp: ['xcrun_db', 'TemporaryItems'],
     systemCache: ['com.apple.DeveloperTools'],
+    privateSystemDirs: true,
     env: { CLANG_MODULE_CACHE_PATH: '{S}/clang-module-cache', SWIFTPM_MODULECACHE_OVERRIDE: '{S}/clang-module-cache' },
     domains: [],
     note:
       'Swift is set up for this work. Run SwiftPM with these options every time, so its caches stay in the scratch folder and its own nested sandbox (which cannot start here) is off: ' +
       `\`swift build ${SWIFT_FLAGS}\` (the same options for \`swift test\` and \`swift run\`; the scratch folder is the one TMPDIR names). ` +
-      'There is no network: packages that are not already in the project cannot be fetched. If a build fails with "Operation not permitted" on a path outside the current directory, say so in your report with the path, instead of working around it.',
+      'There is no network: packages that are not already in the project cannot be fetched. Tests that write to the system temp folder (FileManager.temporaryDirectory) get a private one here. If a build or a test fails with "Operation not permitted" on a path outside the current directory, say so in your report with the path, instead of working around it.',
     hostEnv: xcodeDeveloperDir,
     // Build, run, and test with both XCTest and Swift Testing: "it builds" alone missed "no such module 'Testing'".
     smoke: {
@@ -132,19 +140,44 @@ export interface ToolkitGrant {
   domains: string[];
   /** Folders inside the work folder to create before launch. */
   scratchDirs: string[];
+  /** Private folders in the system's temp and cache folders, to create before launch. */
+  privateDirs: string[];
   notes: string[];
 }
 
 const fill = (s: string, workdir: string) => s.replaceAll('{S}', path.join(workdir, SCRATCH_DIR)).replaceAll('{W}', workdir);
 
+const PRIVATE = /^studio-[0-9a-f]{16}$/;
+const privateName = (workdir: string) => `studio-${createHash('sha256').update(workdir).digest('hex').slice(0, 16)}`;
+const OLD_MS = 3 * 86_400_000;
+
+/** Makes the private folders, and removes those of work folders not used for three days. */
+export function makePrivateDirs(dirs: string[]): void {
+  for (const d of dirs) {
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    const now = new Date(); fs.utimesSync(d, now, now);
+    const parent = path.dirname(d);
+    for (const f of fs.readdirSync(parent)) {
+      const old = path.join(parent, f);
+      if (PRIVATE.test(f) && Date.now() - (fs.lstatSync(old, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > OLD_MS) fs.rmSync(old, { recursive: true, force: true });
+    }
+  }
+}
+
 /** Pure apart from the default temp folder lookup. */
 export function resolveToolkits(names: string[], workdir: string, dirs = systemDirs(), host = true): ToolkitGrant {
-  const g: ToolkitGrant = { names, writable: [], env: {}, domains: [], scratchDirs: [], notes: [] };
+  const g: ToolkitGrant = { names, writable: [], env: {}, domains: [], scratchDirs: [], privateDirs: [], notes: [] };
   for (const n of toolkitNames(names)) {
     const k = kit(n);
     if (dirs) {
       for (const p of k.systemTemp) g.writable.push(path.join(dirs.temp, p));
       for (const p of k.systemCache) g.writable.push(path.join(dirs.cache, p));
+      if (k.privateSystemDirs && !g.privateDirs.length) {
+        const own = privateName(workdir);
+        g.privateDirs.push(path.join(dirs.temp, own), path.join(dirs.cache, own));
+        g.writable.push(...g.privateDirs);
+        g.env.DIRHELPER_USER_DIR_SUFFIX = own;
+      }
     }
     for (const [key, v] of Object.entries(k.env)) {
       g.env[key] = fill(v, workdir);
@@ -161,7 +194,7 @@ export function resolveToolkits(names: string[], workdir: string, dirs = systemD
 export function describeToolkits(names: string[]): string[] {
   return toolkitNames(names).map((n) => {
     const k = kit(n);
-    const opened = [...k.systemTemp.map((p) => `一時フォルダの ${p}`), ...k.systemCache.map((p) => `キャッシュの ${p}`)];
+    const opened = [...k.systemTemp.map((p) => `一時フォルダの ${p}`), ...k.systemCache.map((p) => `キャッシュの ${p}`), ...(k.privateSystemDirs ? ['作業フォルダ専用の一時フォルダとキャッシュ'] : [])];
     return `${k.label}: ${opened.length ? `書き込み ${opened.join('、')}` : 'システムのフォルダは開けない'}` +
       `${k.domains.length ? `、ネット ${k.domains.join('、')}` : '、ネットは閉じたまま'}${k.untested ? '（実機未確認）' : ''}`;
   });

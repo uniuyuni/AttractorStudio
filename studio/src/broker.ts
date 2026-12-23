@@ -95,6 +95,8 @@ export abstract class Broker {
   private readonly pollMs: number;
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
+  /** The role has ended: nothing new is started for it. */
+  protected stopping = false;
   private lastProblem = '';
 
   constructor(kind: GuestKind, o: { workdir: string; logFile: string; host?: GuestHost; pollMs?: number }) {
@@ -129,6 +131,7 @@ export abstract class Broker {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     while (this.busy) await this.host.sleep(100);

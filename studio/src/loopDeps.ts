@@ -1,5 +1,5 @@
 /** The real `LoopDeps`: every role launch goes through run.ts (preflight first, then the confined CLI). */
-import { homeOf } from './places.ts';
+import { cacheDir, homeOf, studioHome } from './places.ts';
 import { vmCacheDir } from './runDir.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +41,8 @@ export interface RealDepsOptions {
   plan?: { ask?: Asker };
 }
 
-/** Where a project's VM build output is kept between roles and runs (the records folder: no role reads it). */
+/** One test VM at a time on this Mac, whatever project or studio folder asks for it. */
+const vmLock = () => path.join(cacheDir(studioHome()), 'vm.lock');
 
 export function realDeps(o: RealDepsOptions): LoopDeps {
   return {
@@ -63,10 +64,10 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       const notes = [roleGuidance(c.cfg.model, homeOf(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : [])].filter(Boolean);
       fs.writeFileSync(promptFile, `${[c.prompt.trimEnd(), ...notes].join('\n\n')}\n`);
       const broker = useVm
-        ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
+        ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), lockFile: vmLock(), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
         : null;
       const phone = usePhone ? new AndroidBroker({ workdir: c.workdir, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-android-${Date.now()}.log`) }) : null;
-      if (broker) { if (c.signal?.aborted) throw new Error('stopped before it started'); (o.log ?? console.log)(`${c.role}: starting a throwaway VM from ${o.vm!.golden}`); await broker.start(); }
+      if (broker) { if (c.signal?.aborted) throw new Error('stopped before it started'); await broker.start(); } // the VM starts at the role's first request
       if (phone) await phone.start(); // starts the emulator at the role's first request
       let out: Awaited<ReturnType<typeof runRole>>;
       try {
@@ -87,7 +88,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
     // The starting version's tests, once, in a throwaway VM (never on this Mac outside the confinement).
     ...(o.vm ? { async baselineTests(workdir: string, cmd: string) {
       const t0 = Date.now();
-      const broker = new VmBroker({ workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `baseline-tests-${t0}.log`) });
+      const broker = new VmBroker({ workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), lockFile: vmLock(), waitMs: BASELINE_TEST_SECONDS * 1000, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `baseline-tests-${t0}.log`) });
       await broker.start();
       try { const r = await broker.runLong(cmd, BASELINE_TEST_SECONDS); return { code: r.code, out: r.out, ms: Date.now() - t0 }; } finally { await broker.stop(); }
     } } : {}),

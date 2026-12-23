@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Broker, int, name, q, type GuestHost, type HostResult } from './broker.ts';
 import { writePlain } from './safeFs.ts';
+import { tryHold } from './runLock.ts';
 
 export const VM_DIR = '.studio-vm';
 const TART = 'tart-2.43.0/tart.app/Contents/MacOS/tart';
@@ -157,19 +158,19 @@ export function planRequest(argv: string[]): Plan {
 export function vmNote(runtime?: string): string {
   return [
     '# GUI checks in a macOS virtual machine',
-    'A throwaway macOS 15 virtual machine is available to run the app and look at it. It has no network, and it does not see this folder until you copy it in. Use the helper `.studio-vm/vm`; each call waits for its answer.',
+    'A throwaway macOS 15 virtual machine is available to run the app and look at it. It has no network, and it does not see this folder until you copy it in. Use the helper `.studio-vm/vm`; each call waits for its answer. The first call starts the VM and can take a few minutes: give that Bash call a timeout of 600000 ms. The VM takes much of this Mac\'s memory and only one runs at a time, so it is only for looking at the app and operating it: build and run the tests in this folder, not in the VM. Move a build or a test to the VM only when this folder\'s sandbox itself stops it ("Operation not permitted", a window that cannot open), and then only the part that is stopped; name that part in your report.',
     '- `.studio-vm/vm sync` copies this folder (without .git) to `~/work` in the VM. Run it again after each change you want to try there.',
     '- `.studio-vm/vm get PATH` brings one file built in the VM (PATH under `~/work`) back here, as `.studio-vm/out/NAME`.',
     "- `.studio-vm/vm run 'COMMAND'` runs COMMAND in `~/work` in the VM and prints its output (limit 120 s; put `--timeout SECONDS`, at most 600, before the command for longer).",
     "- `.studio-vm/vm run --bg NAME 'COMMAND'` starts a program that keeps running, such as the app's window, and returns; `.studio-vm/vm log NAME` shows its output and `.studio-vm/vm kill NAME` stops it.",
-    "- A command that can take longer than 10 minutes (a whole test suite, a first build) must use `--bg NAME`: a call that waits longer is cut off. End it with a marker, for example `.studio-vm/vm run --bg tests 'swift test; echo EXIT=$?'`, then `.studio-vm/vm wait tests` waits for it in one call (up to 600 s; call it again if it says still running) and prints the end of its output. Do not poll the log in a loop.",
+    "- A command that can take longer than 10 minutes (a first build) must use `--bg NAME`: a call that waits longer is cut off. End it with a marker, for example `.studio-vm/vm run --bg build 'swift build; echo EXIT=$?'`, then `.studio-vm/vm wait build` waits for it in one call (up to 600 s; call it again if it says still running) and prints the end of its output. Do not poll the log in a loop.",
     '- Build output (`.build`) is kept between the throwaway VMs of this project, so a build after the first one is incremental. `sync` leaves it in place.',
     '- `.studio-vm/vm shot NAME` takes a screenshot and saves it here as `.studio-vm/shots/NAME.png`; read that file to look at it. It is scaled to the screen size in points, so a pixel in it is a point for click and drag. Add `full` (`shot NAME full`) only when you must read fine detail such as small text; every picture you read stays in your conversation and makes each later step cost more.',
     '- `.studio-vm/vm ui [APP]` lists the controls in the windows of APP (default: the frontmost app) with position and size in points. Apps that draw their own widgets (Kivy, games, OpenGL views) show only their window here: find controls on a screenshot instead (in a default screenshot pixels are points; in a `full` one divide by 2).',
     '- The VM draws OpenGL in software (Apple Software Renderer, OpenGL 2.1): drawing is slower than on a real Mac and fine details may differ, so judge layout and behaviour here, not exact rendering.',
     '- `.studio-vm/vm click X Y [double|right]`, `move X Y`, `drag X1 Y1 X2 Y2`, `type TEXT`, `key NAME [cmd,shift,alt,ctrl]` (names as in cliclick: return, esc, tab, space, delete, arrow-left ...). Coordinates are screen points. These are real mouse and keyboard events and they do reach Kivy windows: drag has moved points on a Kivy curve in an earlier run. If a click seems to do nothing, take a screenshot, check the point against it, click the window once to focus it, and try again before you build any other way to send input.',
     '- `.studio-vm/vm reset` replaces the VM with a fresh copy.',
-    `In the VM: ${runtime?.trim() || 'what `.studio-vm/vm run \'cat ~/STUDIO-VM.md\'` lists'}. Nothing can be installed there. Tests that need no window run here as usual.`,
+    `In the VM: ${runtime?.trim() || 'what `.studio-vm/vm run \'cat ~/STUDIO-VM.md\'` lists'}. Nothing can be installed there. It has the project's build tools because the app is built there for the look.`,
     'Check what you change on screen: start the app in the VM, take screenshots, operate it, and read them. In your report, name the screenshots you looked at and what they showed.',
   ].join('\n');
 }
@@ -184,6 +185,10 @@ export interface BrokerOptions {
   pollMs?: number;
   /** Host folder that keeps the VM's build output between throwaway VMs (copied in after boot, back before delete). */
   cacheDir?: string;
+  /** The note that lets only one VM run at a time on this Mac (none: no limit). */
+  lockFile?: string;
+  /** How long a request waits for another role's VM to end. */
+  waitMs?: number;
 }
 
 /** Gradle's output: made in the VM, absent here, so a `sync` must neither copy nor delete it. */
@@ -204,6 +209,9 @@ export class VmBroker extends Broker {
   private readonly golden: string;
   private readonly tart: string;
   private readonly cacheDir: string | undefined;
+  private readonly lockFile: string | undefined;
+  private readonly waitMs: number;
+  private letGo: (() => void) | null = null;
   private vm: string | null = null;
   private ip: string | null = null;
   private stopVm: (() => void) | null = null;
@@ -214,6 +222,7 @@ export class VmBroker extends Broker {
   constructor(o: BrokerOptions) {
     super({ dir: VM_DIR, command: 'vm', what: 'the macOS test VM' }, o);
     this.golden = o.golden; this.tart = o.tart ?? tartBin(); this.cacheDir = o.cacheDir;
+    this.lockFile = o.lockFile; this.waitMs = o.waitMs ?? 8 * 60_000;
   }
 
   private sshArgs(): string[] {
@@ -229,8 +238,32 @@ export class VmBroker extends Broker {
     }
   }
 
-  /** Clone, boot, wait for SSH. Never throws: a failure is reported to every request instead. */
-  protected async boot(): Promise<void> {
+  /** Nothing yet: the VM takes 6 GB of this Mac's memory as long as it runs, and many roles never need it. */
+  protected async boot(): Promise<void> { /* see ready() */ }
+
+  /** Starts the VM at the first request. A failure is kept and given to every request; null = the VM is there. */
+  private async ready(): Promise<string | null> {
+    if (this.vm || this.bootError) return this.bootError;
+    const t0 = Date.now();
+    if (!(await this.myTurn())) return `another role is using the test VM (only one runs at a time on this Mac); go on with what does not need it and ask again later`;
+    await this.startVm();
+    if (this.bootError) await this.discard(); else this.log(`ready after ${Math.round((Date.now() - t0) / 1000)} s`);
+    return this.bootError;
+  }
+
+  /** Waits for the VM of another role, run or project to end. Not kept as a failure: the next request asks again. */
+  private async myTurn(): Promise<boolean> {
+    if (!this.lockFile || this.letGo) return true;
+    for (const end = Date.now() + this.waitMs; !this.stopping; await this.host.sleep(3000)) {
+      this.letGo = tryHold(this.lockFile);
+      if (this.letGo) return true;
+      if (Date.now() >= end) break;
+    }
+    return false;
+  }
+
+  /** Clone, boot, wait for SSH. Never throws. */
+  private async startVm(): Promise<void> {
     const h = this.host;
     this.vm = `tmp-studio-${Date.now().toString(36)}-${(this.seq++).toString(36)}`;
     this.ip = null;
@@ -277,7 +310,6 @@ export class VmBroker extends Broker {
 
   /** The studio's own long command in ~/work (after a sync), up to `seconds`. */
   async runLong(cmd: string, seconds: number): Promise<HostResult> {
-    if (this.bootError || !this.ip) return { code: 1, out: `no VM: ${this.bootError ?? 'not started'}` };
     const s = await this.handle(['sync']);
     if (s.code !== 0) return s;
     return this.ssh(longRunCmd(cmd, seconds), seconds * 1000 + 60_000);
@@ -303,13 +335,15 @@ export class VmBroker extends Broker {
       })();
     }
     await this.deleting;
+    this.letGo?.(); this.letGo = null;
   }
 
   async handle(argv: string[]): Promise<HostResult> {
     let plan: Plan;
     try { plan = planRequest(argv); } catch (e) { return { code: 2, out: `refused: ${(e as Error).message}` }; }
-    if (plan.kind === 'reset') { await this.shutdown(); await this.boot(); return this.bootError ? { code: 1, out: this.bootError } : { code: 0, out: 'fresh VM ready; run sync again' }; }
-    if (this.bootError || !this.ip) return { code: 1, out: `no VM: ${this.bootError ?? 'not started'}` };
+    if (plan.kind === 'reset') { await this.shutdown(); this.bootError = null; const none = await this.ready(); return none ? { code: 1, out: none } : { code: 0, out: 'fresh VM ready; run sync again' }; }
+    const none = await this.ready();
+    if (none) return { code: 1, out: `no VM: ${none}` };
     switch (plan.kind) {
       case 'ping': return { code: 0, out: 'ok' };
       case 'sync': {

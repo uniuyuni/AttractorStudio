@@ -7,7 +7,7 @@ import { findBin, installDirs, pathWithNode } from './bins.ts';
 import { startGateway, type Gateway } from './gateway.ts';
 import type { LogHeader, LogMeter } from './logFormat.ts';
 import type { Executor, ProcessResult } from './exec.ts';
-import { resolveToolkits } from './toolkits.ts';
+import { makePrivateDirs, resolveToolkits } from './toolkits.ts';
 import type { AuthMode, ConfinementSpec, ParsedLog } from './types.ts';
 
 export interface LaunchOptions {
@@ -56,6 +56,7 @@ export function writeConfinement(adapter: CliAdapter, workdir: string, configDir
   const { extraReadable = [], web = false, toolkits = [], auth = 'subscription' } = o;
   const g = resolveToolkits(web ? [] : toolkits, workdir);
   for (const d of g.scratchDirs) fs.mkdirSync(d, { recursive: true });
+  makePrivateDirs(g.privateDirs);
   const blocked = adapter.toolkitProblem?.(g.domains);
   if (blocked) throw new Error(blocked);
   const spec: ConfinementSpec = {

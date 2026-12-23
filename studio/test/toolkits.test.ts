@@ -8,7 +8,7 @@ import { claudeAdapter } from '../src/adapters/claude.ts';
 import { writeConfinement } from '../src/launch.ts';
 import { buildPreflightPrompt, deniedPaths, judgeProbes, probesFor, SECRET_VAR, type ProbeCtx } from '../src/preflight.ts';
 import { checkOptions } from '../src/projects.ts';
-import { describeToolkits, resolveToolkits, systemDirs, TOOLKITS, toolkitNames } from '../src/toolkits.ts';
+import { describeToolkits, makePrivateDirs, resolveToolkits, systemDirs, TOOLKITS, toolkitNames } from '../src/toolkits.ts';
 import type { ParsedLog, ToolCall } from '../src/types.ts';
 
 const T = '/var/folders/ab/xyz123/T';
@@ -26,8 +26,13 @@ test('tool sets: only the per-user macOS temp folder counts; elsewhere nothing i
 
 test('swift: named spots only (never the whole temp or cache folder), caches pointed into the scratch folder, no network', () => {
   const g = resolveToolkits(['swift'], '/w', dirs);
-  assert.deepEqual(g.writable, [`${T}/xcrun_db`, `${T}/TemporaryItems`, '/var/folders/ab/xyz123/C/com.apple.DeveloperTools']);
+  assert.deepEqual(g.writable, [`${T}/xcrun_db`, `${T}/TemporaryItems`, '/var/folders/ab/xyz123/C/com.apple.DeveloperTools', ...g.privateDirs]);
   for (const p of g.writable) assert.ok(p !== T && p !== dirs.cache && !p.endsWith('/'));
+  const own = g.env.DIRHELPER_USER_DIR_SUFFIX!;
+  assert.match(own, /^studio-[0-9a-f]{16}$/);
+  assert.deepEqual(g.privateDirs, [`${T}/${own}`, `/var/folders/ab/xyz123/C/${own}`]);
+  assert.notEqual(resolveToolkits(['swift'], '/other', dirs).env.DIRHELPER_USER_DIR_SUFFIX, own, 'another work folder gets its own');
+  assert.equal(resolveToolkits(['swift'], '/w', null).env.DIRHELPER_USER_DIR_SUFFIX, undefined);
   assert.equal(g.env.CLANG_MODULE_CACHE_PATH, '/w/.studio-tmp/clang-module-cache');
   assert.deepEqual(g.domains, []);
   assert.ok(g.scratchDirs.includes('/w/.studio-tmp/clang-module-cache'));
@@ -182,4 +187,13 @@ test('tool output keeps its end: a verdict printed last is still seen', async ()
   const c = clipResult(long);
   assert.ok(c.endsWith('toolkit-tests-ok') && c.startsWith('Compiling') && c.length < 7000);
   assert.equal(clipResult('short'), 'short');
+});
+
+test('private system folders: made for the person only; old ones of the studio go, other folders stay', () => {
+  const t = fs.mkdtempSync(path.join(os.tmpdir(), 'priv-')); const long = new Date(Date.now() - 4 * 86_400_000);
+  const [mine, old, other] = ['studio-' + '1'.repeat(16), 'studio-' + '2'.repeat(16), 'com.example.app'].map((n) => path.join(t, n)) as [string, string, string];
+  for (const d of [old, other]) { fs.mkdirSync(d); fs.utimesSync(d, long, long); }
+  makePrivateDirs([mine]);
+  assert.equal(fs.statSync(mine).mode & 0o777, 0o700);
+  assert.deepEqual([fs.existsSync(old), fs.existsSync(other)], [false, true]);
 });

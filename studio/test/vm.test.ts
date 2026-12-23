@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { q, type GuestHost } from '../src/broker.ts';
+import { tryHold } from '../src/runLock.ts';
 import { planRequest, VmBroker, VM_DIR, vmNote, WATCH } from '../src/vm.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'vm-test-'));
@@ -67,6 +68,8 @@ test('VmBroker: the helper in the workdir gets answers; screenshots land in the 
   const sh = (...a: string[]) => new Promise<{ code: number; out: string }>((resolve) => {
     import('node:child_process').then(({ execFile }) => execFile('bash', [helper, ...a], (err, stdout) => resolve({ code: err ? (err as { code?: number }).code ?? 1 : 0, out: stdout })));
   });
+  assert.equal(calls.length, 0, 'no VM until the role asks for something');
+  assert.equal((await sh('rm', '-rf', '/')).code, 2); assert.equal(calls.length, 0, 'nor for a request that is refused');
   assert.deepEqual(await sh('ping'), { code: 0, out: 'ok\n' });
   const shot = await sh('shot', 'first');
   assert.equal(shot.code, 0);
@@ -98,7 +101,21 @@ test('VmBroker: when the VM cannot be copied, every request says so instead of h
   const r = await broker.handle(['ping']);
   assert.equal(r.code, 1);
   assert.match(r.out, /no VM: could not copy the VM missing: no such VM/);
+  await broker.handle(['sync']);
+  assert.equal(calls.filter((c) => c[1] === 'run' || c[0] === 'start').length, 0);
   await broker.stop();
+});
+
+test('VmBroker: a VM that does not come up is deleted at once, not kept in memory until the role ends', async () => {
+  const calls: string[][] = []; const base = fakeHost(calls);
+  const host: GuestHost = { ...base, run: async (bin, args, ms) => (bin === 'ssh' && args.at(-1)!.includes('pfctl') ? { code: 0, out: 'Status: Disabled' } : base.run(bin, args, ms)) };
+  const b = new VmBroker({ workdir: tmp(), golden: 'gold', logFile: path.join(tmp(), 'vm.log'), host, tart: 'tart', pollMs: 10 });
+  await b.start();
+  assert.match((await b.handle(['sync'])).out, /firewall did not come up/);
+  assert.equal(calls.filter((c) => c[1] === 'delete').length, 1);
+  assert.match((await b.handle(['sync'])).out, /firewall did not come up/, 'and it is not tried again for every request');
+  assert.equal(calls.filter((c) => c[1] === 'clone').length, 1);
+  await b.stop();
 });
 
 test('vmNote names the helper, the coordinates and what is in the VM', () => {
@@ -112,7 +129,7 @@ test('vmNote names the helper, the coordinates and what is in the VM', () => {
 test('VmBroker: a second broker on the same folder takes over; the first stops answering and deletes its VM', async () => {
   const wd = tmp(); const c1: string[][] = []; const c2: string[][] = [];
   const b1 = new VmBroker({ workdir: wd, golden: 'gold', logFile: path.join(tmp(), 'a.log'), host: fakeHost(c1), tart: 'tart', pollMs: 10 });
-  await b1.start();
+  await b1.start(); await b1.handle(['ping']);
   const b2 = new VmBroker({ workdir: wd, golden: 'gold', logFile: path.join(tmp(), 'b.log'), host: fakeHost(c2), tart: 'tart', pollMs: 10 });
   await b2.start();
   await new Promise((r) => setTimeout(r, 80));
@@ -150,4 +167,30 @@ test("the VM's firewall lets the VM talk to itself before anything is blocked", 
   const rules = /<<PF\n([\s\S]*?)\nPF\n/.exec(fs.readFileSync(new URL('../scripts/vm-firewall.sh', import.meta.url), 'utf8'))![1]!.split('\n');
   assert.deepEqual(rules.slice(0, 2), ['pass quick on lo0 all', 'block drop out all']);
   for (const f of ['vm-setup.sh', 'vm-prepare.sh']) assert.match(fs.readFileSync(new URL(`../scripts/${f}`, import.meta.url), 'utf8'), /vm-firewall\.sh/);
+});
+
+test('one VM at a time: a second role waits for the first to end, and is told so when that takes too long', async () => {
+  const lockFile = path.join(tmp(), 'cache', 'vm.lock'); const c1: string[][] = []; const c2: string[][] = [];
+  const make = (calls: string[][], waitMs: number) => new VmBroker({ workdir: tmp(), golden: 'gold', logFile: path.join(tmp(), 'vm.log'), host: fakeHost(calls), tart: 'tart', pollMs: 10, lockFile, waitMs });
+  const a = make(c1, 0); const b = make(c2, 0); const patient = make(c2, 5000);
+  for (const x of [a, b, patient]) await x.start();
+  assert.equal((await a.handle(['ping'])).code, 0);
+  assert.match((await b.handle(['ping'])).out, /another role is using the test VM/);
+  assert.equal(c2.length, 0, 'no second VM was made');
+  const waiting = patient.handle(['ping']);
+  await a.stop();
+  assert.equal((await waiting).code, 0);
+  await patient.stop();
+  assert.equal((await b.handle(['ping'])).code, 0, 'a refusal is not kept'); await b.stop();
+  assert.equal(fs.existsSync(lockFile), false);
+  assert.ok(c1.length);
+});
+
+test('the note of a holder that died does not keep the others out', () => {
+  const f = path.join(tmp(), 'vm.lock');
+  fs.writeFileSync(f, JSON.stringify({ pid: 2 ** 30, id: 'x' }));
+  const go = tryHold(f); assert.ok(go); assert.equal(tryHold(f), null); go();
+  fs.writeFileSync(f, JSON.stringify({ pid: process.pid, id: 'x' })); const long = new Date(Date.now() - 60_000); fs.utimesSync(f, long, long);
+  const again = tryHold(f); assert.ok(again, 'its process number was given to another program'); again();
+  assert.deepEqual(fs.readdirSync(path.dirname(f)), []);
 });

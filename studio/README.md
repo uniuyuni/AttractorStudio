@@ -145,6 +145,9 @@ For apps with windows (the confinement cannot open them, and widening it opens a
 3. `studio loop ... --vm NAME --vm-note "what is in it"`: the build and audit roles each get a throwaway copy
    and the helper `.studio-vm/vm` (sync, run, shot, ui, click, type, key ...). Requests go through files in
    the workdir to a broker outside the sandbox (`src/vm.ts`), which only does those actions.
+   The VM starts at the role's first request, and only one runs at a time on the Mac (`cache/vm.lock`): it takes
+   6 GB. Builds and tests belong in the sandbox; the VM is for looking at the app. For Swift, the sandbox gives each
+   work folder private system temp and cache folders (`DIRHELPER_USER_DIR_SUFFIX`, `src/toolkits.ts`).
 4. `scripts/vm-smoke.sh NAME APP_DIR OUT_DIR` tries the whole path without a model.
 
 ## Screen checks of Android apps
