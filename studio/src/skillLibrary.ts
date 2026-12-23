@@ -16,14 +16,15 @@ import path from 'node:path';
 import type { Skill } from './context.ts';
 
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const MAX_FILES = 200;
-const MAX_BYTES = 5 * 1024 * 1024;
+/** A guard against bringing in a wrong folder, not a judgement of the skill: it is read whole for its hash. */
+const MAX_FILES = 2000;
+const MAX_BYTES = 50 * 1024 * 1024;
 /** A skill of one short file goes into the role's instructions as it is; a larger one is read when needed. */
 const INLINE_CHARS = 8000;
 const TEXT = /\.(md|txt|json|ya?ml|toml|py|js|mjs|ts|sh|rb|swift|css|html|csv|xml)$|^[^.]+$/i;
 
 export interface SkillMeta { source: string; importedAt: string; hash: string; approvedHash?: string; approvedAt?: string }
-export interface SkillInfo { name: string; description: string; files: { path: string; bytes: number }[]; meta: SkillMeta; approved: boolean; /** Approved once, changed since. */ changed: boolean; warnings: string[]; inline: boolean }
+export interface SkillInfo { name: string; description: string; files: { path: string; bytes: number }[]; meta: SkillMeta; approved: boolean; /** Approved once, changed since. */ changed: boolean; warnings: string[]; /** Signs of hidden or hostile instructions: approved only one by one, after reading. */ serious: boolean; inline: boolean }
 
 export const libraryDir = (root: string) => path.join(root, 'skills');
 const dirOf = (root: string, name: string) => path.join(libraryDir(root), checkName(name));
@@ -46,10 +47,11 @@ export function skillHead(text: string): { name: string; description: string } {
 /** Never read, never part of what is approved, and never copied for a run. */
 const NOT_PART = new Set(['.git', '.DS_Store', 'node_modules', '__pycache__']);
 
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)}MB`;
+
 /** Every file of a skill folder. Links are refused: they could point at anything. */
 function treeOf(dir: string): { path: string; data: Buffer }[] {
-  const out: { path: string; data: Buffer }[] = [];
-  let bytes = 0;
+  const files: { path: string; bytes: number }[] = [];
   const walk = (d: string) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (NOT_PART.has(e.name)) continue;
@@ -57,14 +59,19 @@ function treeOf(dir: string): { path: string; data: Buffer }[] {
       if (e.isSymbolicLink()) throw new Error(`リンクを含むスキルは取り込めません: ${path.relative(dir, f)}`);
       if (e.isDirectory()) { walk(f); continue; }
       if (!e.isFile()) continue;
-      const data = fs.readFileSync(f);
-      bytes += data.length;
-      out.push({ path: path.relative(dir, f), data });
-      if (out.length > MAX_FILES || bytes > MAX_BYTES) throw new Error('スキルが大きすぎます（200ファイル、5MB まで）');
+      files.push({ path: path.relative(dir, f), bytes: fs.statSync(f).size });
+      if (files.length > MAX_FILES * 20) break; // far past it: the exact number no longer matters
     }
   };
   walk(dir);
-  return out;
+  const bytes = files.reduce((n, f) => n + f.bytes, 0);
+  if (files.length > MAX_FILES || bytes > MAX_BYTES) {
+    const by = new Map<string, number>();
+    for (const f of files) { const top = f.path.split(path.sep)[0]!; by.set(top, (by.get(top) ?? 0) + f.bytes); }
+    const [big, size] = [...by].sort((a, b) => b[1] - a[1])[0]!;
+    throw new Error(`スキルが大きすぎます（${files.length}ファイル、${mb(bytes)}。上限は${MAX_FILES}ファイル、${mb(MAX_BYTES)}）。いちばん大きいのは ${big}（${mb(size)}）です`);
+  }
+  return files.map((f) => ({ path: f.path, data: fs.readFileSync(path.join(dir, f.path)) }));
 }
 
 function hashOf(tree: { path: string; data: Buffer }[]): string {
@@ -74,20 +81,23 @@ function hashOf(tree: { path: string; data: Buffer }[]): string {
 }
 
 /** Things worth a look before approving. A hint for the reader, not a verdict. */
-export function skillWarnings(tree: { path: string; data: Buffer }[]): string[] {
+export function skillWarnings(tree: { path: string; data: Buffer }[]): { warnings: string[]; serious: boolean } {
   const w: string[] = [];
+  let serious = false;
   const scripts = tree.filter((f) => /\.(sh|py|js|mjs|ts|rb|swift|command)$/i.test(f.path)).map((f) => f.path);
   if (scripts.length) w.push(`実行できるファイルがあります: ${scripts.slice(0, 5).join('、')}${scripts.length > 5 ? ` ほか${scripts.length - 5}件` : ''}（動くのは閉じ込めの中だけです）`);
   const binary = tree.filter((f) => f.data.subarray(0, 8000).includes(0)).map((f) => f.path);
   if (binary.length) w.push(`文字でないファイルがあります: ${binary.slice(0, 5).join('、')}`);
   const text = tree.filter((f) => !binary.includes(f.path)).map((f) => f.data.toString('utf8')).join('\n');
   // Zero-width and direction-changing characters can hide text from a person while a model still reads it.
-  if (/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]|[\u{E0000}-\u{E007F}]/u.test(text)) w.push('目に見えない文字が含まれています。人に見えない指示が隠れていることがあります');
+  // A joiner inside an emoji (a person at a computer) is part of the picture, not hidden text.
+  const plain = text.replace(/(\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})/gu, '$1');
+  if (/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]|[\u{E0000}-\u{E007F}]/u.test(plain)) serious = !!w.push('目に見えない文字が含まれています。人に見えない指示が隠れていることがあります');
   if (/<!--[\s\S]*?-->/.test(text)) w.push('表示されないコメントがあります（下の全文には出ています）');
   if (/\b(curl|wget|nc|ssh|scp)\b|https?:\/\/(?!github\.com|docs\.)/i.test(text)) w.push('外部への通信やアドレスが書かれています（役は許可した先以外に出られません）');
   if (/\bsudo\b|~\/\.ssh|keychain|api[_ -]?key|password/i.test(text)) w.push('権限や秘密に関わる言葉があります');
-  if (/ignore (all |any |the )?(previous|above|other) |disregard .{0,30}(rules|instructions)|do not (tell|mention|inform) the (user|person)/i.test(text)) w.push('ほかの指示を無視させる、または人に隠すよう求める文があります');
-  return w;
+  if (/ignore (all |any |the )?(previous|above|other) |disregard .{0,30}(rules|instructions)|do not (tell|mention|inform) the (user|person)/i.test(text)) serious = !!w.push('ほかの指示を無視させる、または人に隠すよう求める文があります');
+  return { warnings: w, serious };
 }
 
 function readMeta(root: string, name: string): SkillMeta | null {
@@ -139,7 +149,7 @@ export function skillInfo(root: string, name: string): SkillInfo | null {
   const md = tree.find((f) => f.path === 'SKILL.md')!.data.toString('utf8');
   return {
     name, description: skillHead(md).description, files: tree.map((f) => ({ path: f.path, bytes: f.data.length })), meta: { ...meta, hash },
-    approved: meta.approvedHash === hash, changed: !!meta.approvedHash && meta.approvedHash !== hash, warnings: skillWarnings(tree), inline: tree.length === 1 && md.length <= INLINE_CHARS,
+    approved: meta.approvedHash === hash, changed: !!meta.approvedHash && meta.approvedHash !== hash, ...skillWarnings(tree), inline: tree.length === 1 && md.length <= INLINE_CHARS,
   };
 }
 
@@ -166,6 +176,18 @@ export function approveSkill(root: string, name: string, hash: string, now = new
   if (s.meta.hash !== hash) throw new Error('表示した後に中身が変わりました。もう一度確かめてください');
   fs.writeFileSync(metaFile(root, name), JSON.stringify({ ...s.meta, approvedHash: hash, approvedAt: now }, null, 2) + '\n');
   return skillInfo(root, name)!;
+}
+
+/** One thing done to many skills: what went wrong with each, null when it worked. */
+export interface Each { name: string; problem: string | null }
+const each = (name: string, f: () => void): Each => { try { f(); return { name, problem: null }; } catch (e) { return { name, problem: (e as Error).message }; } };
+
+/** Approves many at once, each for the exact content that was listed. Ones with serious signs must be read one by one. */
+export function approveMany(root: string, picks: { name: string; hash: string }[], now = new Date().toISOString()): Each[] {
+  return picks.map((p) => each(p.name, () => {
+    if (skillInfo(root, p.name)?.serious) throw new Error('隠れた指示の疑いがあるので、中身を読んでから1つずつ承認してください');
+    approveSkill(root, p.name, p.hash, now);
+  }));
 }
 
 export function removeSkill(root: string, name: string): void {
@@ -202,6 +224,9 @@ export function localSkills(root: string, home = os.homedir()): FoundSkill[] {
   return out;
 }
 
+/** The same finds, compared again with what is in the library now. */
+export const refound = (root: string, list: FoundSkill[]): FoundSkill[] => list.map((f) => (fs.existsSync(path.join(f.from, 'SKILL.md')) ? found(root, f.from, f.place) : f));
+
 const fetchDir = (root: string) => path.join(root, '.skill-fetch');
 
 /** `https://github.com/OWNER/REPO` or a folder in it (`/tree/BRANCH/PATH`). */
@@ -220,10 +245,17 @@ export async function fetchSkills(root: string, url: string, clone = cloneShallo
   const base = path.join(dir, g.sub);
   if (!fs.existsSync(base)) throw new Error('そのフォルダはリポジトリにありません');
   const out: FoundSkill[] = [];
+  const seen = new Set<string>(); // some repositories carry a second, identical copy of their skills for packaging
   const walk = (d: string, depth: number) => {
-    if (out.length >= 100 || depth > 6) return;
-    if (fs.existsSync(path.join(d, 'SKILL.md'))) { out.push(found(root, d, url.trim())); return; }
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory() && !['.git', 'node_modules'].includes(e.name)) walk(path.join(d, e.name), depth + 1);
+    if (out.length >= 300 || depth > 6) return;
+    if (fs.existsSync(path.join(d, 'SKILL.md'))) {
+      const f = found(root, d, path.relative(dir, d) || '/');
+      const same = f.state === 'unusable' ? f.name : `${f.name} ${hashOf(treeOf(d))}`;
+      if (!seen.has(same)) out.push(f);
+      seen.add(same);
+      return;
+    }
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) if (e.isDirectory() && !['.git', 'node_modules'].includes(e.name)) walk(path.join(d, e.name), depth + 1);
   };
   walk(base, 0);
   if (!out.length) throw new Error('SKILL.md のあるフォルダが見つかりませんでした');
@@ -243,6 +275,10 @@ export function importFound(root: string, from: string, source: string, home = o
   if (!places.some((p) => real === p || real.startsWith(p + path.sep))) throw new Error('一覧にあるスキルを選んでください');
   const inFetch = real === fetchDir(root) || real.startsWith(fetchDir(root) + path.sep);
   return importSkill(root, real, inFetch ? source : real);
+}
+
+export function importMany(root: string, picks: { from: string; source: string }[], home = os.homedir()): Each[] {
+  return picks.map((p) => each(path.basename(p.from), () => { importFound(root, p.from, p.source, home); }));
 }
 
 // ---- giving skills to a run ----

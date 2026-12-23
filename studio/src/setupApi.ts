@@ -17,7 +17,7 @@ import { catalogDraft, decideCatalog, ignoreModels, modelNews, offeredBy, REFRES
 import { CLI_IDS, cliFor, effortsOf, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
 import { clisOf, councilModels, listPresets, removePreset, ROLE_KEYS, rolesArgs, rolesFile, rolesFor, savePreset, saveRoles, type Roles, type RolesChoice } from './roles.ts';
 import type { ScriptSpawner } from './serve.ts';
-import { approveSkill, fetchSkills, importFound, importSkill, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
+import { approveMany, approveSkill, fetchSkills, importMany, importSkill, refound, listSkills, localSkills, removeSkill, skillFile, writeSkill } from './skillLibrary.ts';
 import { inputsDir, listProjects, readProject, tail, updateOptions, type GuiRun, type Project } from './projects.ts';
 import { composeRules, freeRulesFile, libraryRules, localRules, ownLibraryDir, ownRulesDir, pickRules, readLocalRule, readRules, removeRule, ruleNotes, saveRule, sharedRulesDir, workFiles, type Rule } from './rules.ts';
 
@@ -67,6 +67,14 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
   const refreshGui = path.join(root, '.models', 'refresh.gui.json'); const refreshLog = path.join(root, '.models', 'refresh.log');
   const startedAt = (gui: string): number => { try { return Date.parse((JSON.parse(fs.readFileSync(gui, 'utf8')) as GuiRun).startedAt); } catch { return 0; } };
   const fetchedFile = path.join(root, '.skill-fetch.json');
+
+  /** After the library changed: what GitHub gave is compared with it again, without fetching. */
+  const recompare = () => {
+    if (!fs.existsSync(fetchedFile)) return;
+    const r = JSON.parse(fs.readFileSync(fetchedFile, 'utf8')) as { found: Parameters<typeof refound>[1] };
+    fs.writeFileSync(fetchedFile, JSON.stringify({ ...r, found: refound(root, r.found) }, null, 2) + '\n');
+  };
+  const listOf = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.slice(0, 500).filter((i) => i && typeof i === 'object') : []);
 
   return {
     // ---- the CLIs, their billing and the roles' models ----
@@ -205,10 +213,11 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       fs.writeFileSync(fetchedFile, JSON.stringify(r, null, 2) + '\n');
       return r;
     }),
-    'POST /api/skills-import': (_q, b) => told(() => importFound(root, String(b?.from ?? ''), String(b?.source ?? ''))),
+    'POST /api/skills-import': (_q, b) => told(() => { const results = importMany(root, listOf(b?.picks).map((x) => ({ from: String(x.from ?? ''), source: String(x.source ?? '') }))); recompare(); return { results }; }),
     'POST /api/skills-import-path': (_q, b) => told(() => importSkill(root, String(b?.path ?? '').trim())),
     'POST /api/skills-write': (_q, b) => told(() => writeSkill(root, String(b?.text ?? ''))),
     'POST /api/skill-approve': (_q, b) => told(() => approveSkill(root, String(b?.name ?? ''), String(b?.hash ?? ''))),
-    'POST /api/skill-remove': (_q, b) => told(() => { removeSkill(root, String(b?.name ?? '')); return { ok: true }; }),
+    'POST /api/skills-approve': (_q, b) => told(() => ({ results: approveMany(root, listOf(b?.picks).map((x) => ({ name: String(x.name ?? ''), hash: String(x.hash ?? '') }))) })),
+    'POST /api/skill-remove': (_q, b) => told(() => { removeSkill(root, String(b?.name ?? '')); recompare(); return { ok: true }; }),
   };
 }

@@ -233,14 +233,55 @@ async function fetchFrom(url, msg) {
   try { await api('POST', '/api/skills-fetch', { url }); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
 }
 
+/** Which rows are ticked, when the person changed it: key -> true/false. */
+const picks = new Map();
+/** Ticks for a list with one button for all ticked rows. `rows`: { key, on } where `on` is the tick to begin with. */
+function pickList(rows, label, confirm, run) {
+  const ticked = () => rows.filter((r) => picks.get(r.key) ?? r.on);
+  const go = twoPress(label(ticked().length), () => confirm(ticked().length), async () => { await run(ticked()); for (const r of rows) picks.delete(r.key); render(); });
+  const b = go.querySelector('button');
+  const count = () => { b.textContent = label(ticked().length); b.disabled = !ticked().length; for (const r of rows) r.box.checked = picks.get(r.key) ?? r.on; };
+  for (const r of rows) { r.box = h('input', { type: 'checkbox', 'aria-label': r.name }); r.box.addEventListener('change', () => { picks.set(r.key, r.box.checked); count(); }); }
+  count();
+  const all = (v) => h('button', { class: 'quiet', onclick: () => { for (const r of rows) picks.set(r.key, v); count(); } }, v ? '全部選ぶ' : '全部外す');
+  return h('div', { class: 'row' }, go, all(true), all(false));
+}
+/** What the last action on many said, until the next one. */
+let bulkSaid = null;
+const saidOf = (results, done) => { const bad = results.filter((r) => r.problem); return { text: `${results.length - bad.length}件を${done}`, bad }; };
+const bulkNote = () => (bulkSaid ? h('div', { class: 'card', role: 'status' }, h('p', { class: 'flat' }, bulkSaid.text), bulkSaid.bad.length ? h('ul', { class: 'small warn' }, bulkSaid.bad.map((r) => h('li', {}, `${r.name}: ${r.problem}`))) : null) : null);
+
 function foundTable(found, source) {
-  const STATE = { new: '', same: '取り込み済み', differs: '取り込んだものと違います' };
-  return h('table', {}, h('tr', {}, h('th', {}, '名前'), h('th', {}, '説明'), h('th')), found.map((f) => {
-    const msg = h('div', { class: 'small' });
-    const b = f.state === 'unusable' ? h('span', { class: 'small muted' }, `使えません: ${f.problem}`) : f.state === 'same' ? h('span', { class: 'small ok' }, STATE.same)
-      : h('button', { onclick: async () => { try { await api('POST', '/api/skills-import', { from: f.from, source }); if (localFound) localFound = (await api('GET', '/api/skills-local')).found; if (source) await api('POST', '/api/skills-fetch', { url: source }); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } } }, f.state === 'differs' ? '新しい方に入れ替える' : '取り込む');
-    return h('tr', {}, h('td', {}, h('b', {}, f.name), h('div', { class: 'small muted' }, f.place && !source ? f.place : '')), h('td', { class: 'small' }, h('div', { class: 'clamp', title: f.description }, f.description), f.state === 'differs' ? h('div', { class: 'warn' }, STATE.differs) : null), h('td', {}, b, msg));
-  }));
+  const names = new Set();
+  // The same name can stand in several places: only the first is ticked. An update replaces something, so it is not ticked.
+  const rows = found.filter((f) => f.state === 'new' || f.state === 'differs').map((f) => { const on = f.state === 'new' && !names.has(f.name); names.add(f.name); return { key: `i|${f.from}`, name: f.name, on, f }; });
+  const bar = rows.length ? pickList(rows, (n) => `選んだ ${n} 件を取り込む`, (n) => `${n} 件を取り込む（まだ使われません）`, async (list) => {
+    bulkSaid = saidOf((await api('POST', '/api/skills-import', { picks: list.map((r) => ({ from: r.f.from, source })) })).results, '取り込みました。承認すると使えます');
+    if (localFound) localFound = (await api('GET', '/api/skills-local')).found;
+  }) : null;
+  return h('div', {}, bar, h('table', {}, h('tr', {}, h('th'), h('th', {}, '名前'), h('th', {}, '説明'), h('th', {}, '状態')), found.map((f) => {
+    const row = rows.find((r) => r.f === f);
+    const state = f.state === 'unusable' ? h('span', { class: 'small muted' }, `使えません: ${f.problem}`) : f.state === 'same' ? h('span', { class: 'small ok' }, '取り込み済み')
+      : f.state === 'differs' ? h('span', { class: 'small warn' }, '取り込んだものと違います。選ぶと入れ替えます') : h('span', { class: 'small muted' }, 'まだ');
+    return h('tr', {}, h('td', {}, row ? row.box : null), h('td', {}, h('b', {}, f.name), h('div', { class: 'small muted' }, f.place)), h('td', { class: 'small' }, h('div', { class: 'clamp', title: f.description }, f.description)), h('td', {}, state));
+  })));
+}
+
+/** Everything that waits for approval, approved together. Ones with signs of hidden instructions are left to be read one by one. */
+function pendingCard(skills) {
+  const wait = skills.filter((s) => !s.approved);
+  if (wait.length < 2) return null;
+  const rows = wait.filter((s) => !s.serious).map((s) => ({ key: `a|${s.name}|${s.meta.hash}`, name: s.name, on: true, s }));
+  const bar = rows.length ? pickList(rows, (n) => `選んだ ${n} 件を承認する`, (n) => `${n} 件を、いまの中身のまま承認する`, async (list) => {
+    bulkSaid = saidOf((await api('POST', '/api/skills-approve', { picks: list.map((r) => ({ name: r.s.name, hash: r.s.meta.hash })) })).results, '承認しました');
+  }) : null;
+  return h('div', { class: 'card ask' }, h('h2', {}, `承認待ち ${wait.length} 件`),
+    h('p', { class: 'small' }, '作った人を信用できるものは、ここでまとめて承認できます。スキルは役への指示になるので、知らない人が作ったものは、下で中身を読んでからにしてください。'), bar,
+    h('table', {}, h('tr', {}, h('th'), h('th', {}, '名前と取り込み元'), h('th', {}, '気をつける点')), wait.map((s) => {
+      const row = rows.find((r) => r.s === s);
+      return h('tr', {}, h('td', {}, row ? row.box : null), h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted' }, s.meta.source), s.changed ? h('div', { class: 'small warn' }, '承認の後に中身が変わりました') : null),
+        h('td', { class: 'small' }, s.serious ? h('div', { class: 'err' }, '隠れた指示の疑いがあります。下で読んでから、1つずつ承認してください') : null, s.warnings.length ? s.warnings.map((w) => h('div', { class: 'muted' }, w)) : h('span', { class: 'muted' }, 'なし')));
+    })));
 }
 
 async function skillsView(show) {
@@ -253,6 +294,7 @@ async function skillsView(show) {
   const act = (msg, f) => async () => { msg.className = 'small'; msg.textContent = ''; try { await f(); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
   show(h('h1', {}, 'スキル'),
     h('p', { class: 'muted small' }, 'スキルは、役に渡す手順書です（SKILL.md のある公開の形式。Claude Code や Codex のスキルと同じ形です）。取り込んで、中身を読んで承認すると、プロジェクトの設定で役ごとに選べます。中身が少しでも変わると、承認し直すまで使われません。'),
+    bulkNote(), pendingCard(d.skills),
     d.skills.length ? d.skills.map(skillCard) : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'まだありません。下から取り込めます。')),
     h('h2', {}, 'スキルを取り込む'),
     h('div', { class: 'card' }, h('h3', { class: 'flat' }, 'この Mac で使っているスキルから'), h('p', { class: 'small muted' }, 'Claude Code と Codex のスキルのフォルダを読むだけで、元のファイルは変えません。'),

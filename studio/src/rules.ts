@@ -80,7 +80,7 @@ export function libraryRules(root: string): Sample[] {
 
 /** What the person should know before using a rule. */
 export function ruleNotes(r: Rule): string[] {
-  const notes = skillWarnings([{ path: `${r.name}.md`, data: Buffer.from(r.body) }]);
+  const notes = skillWarnings([{ path: `${r.name}.md`, data: Buffer.from(r.body) }]).warnings;
   if (r.body.length > LONG_CHARS) notes.push(`長めです（${r.body.length}文字）。役の指示に毎回入るので、短いほど守られやすく、費用も減ります`);
   return notes;
 }
