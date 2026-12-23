@@ -396,11 +396,12 @@ export function nextRunId(p: Project, tag: string): string {
   if (!RUN_TAG.test(tag)) throw new Error(RUN_TAG_HELP);
   const dir = path.join(p.runsRoot, 'runs');
   const have = new Set((fs.existsSync(dir) ? fs.readdirSync(dir) : []).map((n) => n.toLowerCase()));
-  // `<run>-fix` is kept for the fix of that run's findings (prepareFix).
-  const taken = (id: string) => have.has(id.toLowerCase()) || (id.toLowerCase().endsWith('-fix') && have.has(id.toLowerCase().slice(0, -4)));
-  const base = `${p.name}-${tag}`;
+  // `<run>-fix`, `<run>-fix-2`... are kept for the fixes of that run's findings (fixChain.ts).
+  const wanted = `${p.name}-${tag}`;
+  const of = /^(.+)-fix(-\d+)?$/.exec(wanted.toLowerCase());
+  const base = of && have.has(of[1]!) ? `${wanted}-other` : wanted;
   let id = base;
-  for (let n = 2; taken(id); n++) id = `${base}-${n}`;
+  for (let n = 2; have.has(id.toLowerCase()); n++) id = `${base}-${n}`;
   return id;
 }
 

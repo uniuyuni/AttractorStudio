@@ -141,14 +141,22 @@ test('a finished inspection starts a quick fix of the chosen findings, only on t
     g('reset', '-q', '--hard', 'HEAD~1');
     const r = await call('POST', '/api/fix', { project: 'qa', id: 'qa-1', maxCostUsd: 6 });
     assert.equal(r.code, 200, JSON.stringify(r.data));
-    assert.equal(r.data.id, 'qa-1-fix');
-    const args = calls[0]!.args;
-    assert.deepEqual(args.slice(0, 3), ['loop', '--playbook', 'quick-fix']);
-    assert.equal(args[args.indexOf('--max-cost') + 1], '6');
-    assert.equal(args[args.indexOf('--toolkit') + 1], 'swift');
-    assert.ok(args.includes('--compare-base'), 'the auditor gets the inspected version to compare with');
-    assert.ok(fs.existsSync(path.join(run, 'loop', 'fix', 'criteria.json')));
-    assert.equal((await call('POST', '/api/fix', { project: 'qa', id: 'qa-1' })).code, 409, 'only one fix run per inspection');
+    assert.deepEqual([r.data.id, r.data.groups], ['qa-1-fix', 1]);
+    assert.deepEqual(calls[0]!.args, ['fix-chain', '--run', run]);
+    const chain = () => JSON.parse(fs.readFileSync(path.join(run, 'loop', 'fix', 'chain.json'), 'utf8'));
+    assert.deepEqual([chain().capUsd, chain().batches], [6, [{ runId: 'qa-1-fix', ids: ['F1'] }]]);
+    // A group that was cut off is resumed through the chain, so that the groups after it follow.
+    const fix = path.join(p.runsRoot, 'runs', 'qa-1-fix'); fs.mkdirSync(path.join(fix, 'loop'), { recursive: true });
+    const state = { runId: 'qa-1-fix', config: { workdir: wd, playbook: 'quick-fix', limits: { maxCostUsd: 6 } }, final: null as unknown, attempts: [], costUsd: 4 };
+    fs.writeFileSync(path.join(fix, 'loop', 'state.json'), JSON.stringify(state));
+    assert.equal((await call('POST', '/api/resume', { project: 'qa', id: 'qa-1-fix' })).code, 200);
+    assert.deepEqual(calls[1]!.args, ['fix-chain', '--run', run]);
+    // Asked again, the cap is for what is left; once all groups are over there is nothing to go on with.
+    assert.equal((await call('POST', '/api/fix', { project: 'qa', id: 'qa-1', maxCostUsd: 5 })).code, 200);
+    assert.equal(chain().capUsd, 9);
+    fs.writeFileSync(path.join(fix, 'loop', 'state.json'), JSON.stringify({ ...state, final: { kind: 'done', reason: 'done' } }));
+    assert.equal((await call('POST', '/api/fix', { project: 'qa', id: 'qa-1' })).code, 409);
+    assert.equal((await call('POST', '/api/fix-stop', { project: 'qa', id: 'qa-1' })).code, 409, 'nothing is running');
   } finally { server.close(); }
 });
 

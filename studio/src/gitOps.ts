@@ -200,6 +200,11 @@ export function isClean(dir: string): boolean {
   return text(dir, ['status', '--porcelain']) === '';
 }
 
+/** Whether `commit` is part of the current version's history. */
+export function contains(dir: string, commit: string): boolean {
+  try { git(dir, ['merge-base', '--is-ancestor', commit, 'HEAD']); return true; } catch { return false; }
+}
+
 export function headOf(dir: string): string {
   return text(dir, ['rev-parse', 'HEAD']);
 }

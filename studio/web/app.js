@@ -313,19 +313,50 @@ function ownBranchCard(name, id, o) {
     h('p', { class: 'small muted' }, `どちらを選んでも「${o.name}」は残ります。要らなくなったら git branch -D ${o.name} で消せます。push はしません。`));
 }
 
-/** After a finished inspection: start a quick fix of the findings the person chose (two presses, with a cap). */
-function fixCard(name, id, s, d, pay) {
-  const fixId = `${id}-fix`;
-  if (d.runIds && d.runIds.includes(fixId)) {
-    return h('div', { class: 'card' }, h('h2', {}, '選んだ指摘の修正'), h('p', {}, '修正の実行があります: ', h('a', { href: `#/r/${encodeURIComponent(name)}/${encodeURIComponent(fixId)}` }, fixId)));
-  }
-  const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(s.config.limits.maxCostUsd) });
-  const go = twoPress('修正を始める', () => payAsk(pay, cap.value, '修正する'), async () => { const r = await api('POST', '/api/fix', { project: name, id, maxCostUsd: Number(cap.value) }); location.hash = `#/r/${enc(name)}/${enc(r.id)}`; });
+/** One group of findings, as its titles. */
+const groupTitles = (ids, ins) => ids.map((x) => { const f = ins?.findings.find((y) => y.id === x); return f ? `${x} ${f.title}` : x; });
+
+/** After a finished inspection: fix the findings the person chose, in groups (two presses, with one cap for all). */
+function fixCard(name, id, s, d, ins, pay) {
+  const groups = d.fixes.groups;
+  const legacy = `${id}-fix`;
+  if (d.runIds.includes(legacy)) return h('div', { class: 'card' }, h('h2', {}, '選んだ指摘の修正'), h('p', {}, '修正の実行があります: ', h('a', { href: `#/r/${enc(name)}/${enc(legacy)}` }, legacy)));
+  const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(Math.min(100, Math.max(s.config.limits.maxCostUsd, groups.length * 6))) });
+  const go = twoPress('修正を始める', () => payAsk(pay, cap.value, '修正する'), async () => { await api('POST', '/api/fix', { project: name, id, maxCostUsd: Number(cap.value) }); await render(); scrollTo(0, 0); }); // how far it is stands at the top
+  const many = groups.length > 1;
   return h('div', { class: 'card' }, h('h2', {}, '選んだ指摘を直す'),
-    h('p', { class: 'small muted' }, '「直す」を選んだ指摘を、作業フォルダで「小さな修正」の進め方で直します。指摘ごとに再現してから最小の変更で直し、直す前は落ちて直したあとは通るテストを足します。監査役が、指摘ごとに再現しなくなったか、前に通っていたテストが通るか、ほかが変わっていないかを確かめます。変更が広がったときは新規構築の進め方へ自動で移ります。作業フォルダが点検した版のままでないと始められません。' + payNote(pay)),
-    d.project.inPlace ? h('p', { class: 'small' }, d.project.options.ownBranch ? '専用のブランチを作って、そこで直します。' : '今のブランチに直接コミットします。専用のブランチで直したいときは、プロジェクトの「次を始める」の「作業フォルダの git」で選べます。') : null,
-    h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go));
+    h('p', { class: 'small' }, many ? `「直す」を選んだ ${groups.flat().length} 件を ${groups.length} 組に分け、重いものから1組ずつ順に、最後まで自動で直します。同じファイルの指摘は、できるだけ同じ組にしています。` : `「直す」を選んだ ${groups.flat().length} 件を直します。`),
+    many ? h('ol', { class: 'small' }, groups.map((g) => h('li', {}, groupTitles(g, ins).join(' ／ ')))) : null,
+    h('p', { class: 'small muted' }, `${many ? '組ごとに、' : ''}指摘を再現してから最小の変更で直し、直す前は落ちて直したあとは通るテストを足します。別の役がレビューし、監査役が、再現しなくなったか、前に通っていたテストが通るか、ほかが変わっていないかを確かめます。変更が広がったときは新規構築の進め方へ自動で移ります。${many ? '直しきれない指摘があっても、直った分を残して次の組へ進みます。' : ''}作業フォルダが点検した版のままでないと始められません。` + payNote(pay)),
+    d.project.inPlace ? h('p', { class: 'small' }, d.project.options.ownBranch ? `専用のブランチを1本作って、${many ? '全部の組を' : ''}そこで直します。` : '今のブランチに直接コミットします。専用のブランチで直したいときは、プロジェクトの「次を始める」の「作業フォルダの git」で選べます。') : null,
+    h('div', { class: 'row' }, h('span', {}, many ? '全部の組の合計の上限 $' : '上限 $'), cap, go));
 }
+
+/** The fixes of a finished inspection once they have been started: how far each group is, and how to go on. */
+function fixProgressCard(name, id, d, ins) {
+  const c = d.fixes.chain;
+  const msg = h('span', { class: 'small', role: 'status' });
+  const stop = async (e) => { e.target.disabled = true; try { await api('POST', '/api/fix-stop', { project: name, id }); msg.textContent = '停止を伝えました。いまの役の結果を保存してから止まります。'; } catch (x) { msg.textContent = x.message; } };
+  const done = c.batches.flatMap((b) => b.fixed || []).length;
+  const left = c.batches.filter((b) => b.fixed === null).length;
+  const cap = h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(Math.min(100, Math.max(6, left * 6))) });
+  const go = twoPress('残りを続ける', () => payAsk(d.pay.run, cap.value, '続ける'), async () => { await api('POST', '/api/fix', { project: name, id, maxCostUsd: Number(cap.value) }); render(); });
+  const rows = c.batches.map((b, i) => {
+    const open = b.fixed ? b.ids.filter((x) => !b.fixed.includes(x)) : [];
+    return h('tr', {}, h('td', {}, `${i + 1}`), h('td', { class: 'small' }, groupTitles(b.ids, ins).map((t) => h('div', {}, t))),
+      h('td', {}, b.status ? h('a', { href: `#/r/${enc(name)}/${enc(b.runId)}` }, badge(b.status)) : h('span', { class: 'small muted' }, 'まだ')),
+      h('td', { class: 'small' }, b.fixed === null ? '' : open.length ? `直った ${b.fixed.length} 件、残り ${open.join('、')}` : `${b.fixed.length} 件とも直った`), h('td', { class: 'num' }, b.status ? usd(b.costUsd) : ''));
+  });
+  return h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, '選んだ指摘の修正'), c.running ? h('button', { class: 'danger', onclick: stop }, '修正を止める') : null),
+    h('p', {}, `${c.batches.flatMap((b) => b.ids).length} 件のうち ${done} 件が直りました。${c.finished ? '最後の組まで終わっています。' : c.running ? '1組ずつ順に進めています。' : ''}`),
+    c.stopped && !c.finished ? h('p', { class: 'warn' }, c.stopped.text, c.stopped.runId ? [' ', h('a', { href: `#/r/${enc(name)}/${enc(c.stopped.runId)}` }, '開く')] : null) : null,
+    costBar(c.costUsd, c.capUsd),
+    h('table', {}, h('tr', {}, h('th', {}, '組'), h('th', {}, '指摘'), h('th', {}, '状態'), h('th', {}, '結果'), h('th', { class: 'num' }, '費用')), rows),
+    c.finished || c.running || c.stopped?.why === 'waiting' ? null : h('div', { class: 'row' }, h('span', {}, 'ここからの上限 $'), cap, go), msg);
+}
+
+/** On the page of one group's run: which group it is, and the way back to all of them. */
+const chainNote = (name, c) => (c && c.total > 1 ? h('p', { class: 'small' }, `「${c.review}」で選んだ指摘の修正、${c.total} 組のうち ${c.n} 組目です。`, h('a', { href: `#/r/${enc(name)}/${enc(c.review)}` }, '全体の進み具合')) : null);
 
 /** The inspect playbook's result: each finding with the verifier's verdict, and the score against the answer key if one was given. */
 const SEV_JA = { critical: '重大', major: '中', minor: '軽微', unknown: '不明' };
@@ -345,9 +376,9 @@ function inspectionCard(ins, title = '点検の結果') {
       h('div', { class: 'stat' }, h('b', {}, String(sc.confirmed)), h('span', { class: 'small muted' }, '再現した指摘')),
       h('div', { class: 'stat' + (sc.falseAlarms ? ' bad' : '') }, h('b', {}, String(sc.falseAlarms)), h('span', { class: 'small muted' }, '誤った指摘')),
       sc.missed.length ? h('span', { class: 'small muted' }, `見逃し: ${sc.missed.join(', ')}`) : null) : null,
+    ins.problems.length ? h('ul', { class: 'small warn' }, ins.problems.map((p) => h('li', {}, p))) : null,
     ins.findings.length ? h('table', {}, h('tr', {}, h('th', {}, '指摘'), h('th', {}, '重さ'), h('th', {}, '場所'), h('th', {}, '確認役'), h('th', {}, 'メモ')), rows) : h('p', {}, '問題は見つかりませんでした。'),
-    ins.merged && ins.merged.length ? h('p', { class: 'small muted' }, `同じ問題だったので1件にまとめた指摘: ${ins.merged.map((m) => `${m.id} → ${m.into}`).join('、')}`) : null,
-    ins.problems.length ? h('ul', { class: 'small warn' }, ins.problems.map((p) => h('li', {}, p))) : null);
+    ins.merged && ins.merged.length ? h('p', { class: 'small muted' }, `同じ問題だったので1件にまとめた指摘: ${ins.merged.map((m) => `${m.id} → ${m.into}`).join('、')}`) : null);
 }
 
 /** Runs the person has told to stop: the role at work ends first, so the button says so until it has. */
@@ -431,9 +462,10 @@ async function runView(show, name, id, tab = '') {
     const lastRun = runs.length ? runs[runs.length - 1][1] : null;
     /** Who a log belongs to: a role at work, else the one that ended last. */
     const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
-    show(top, d.ownBranch && s.final && !d.stoppable ? ownBranchCard(name, id, d.ownBranch) : null, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
-      isInspect(s) && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1)));
-    return running || d.stoppable ? 4000 : 15000;
+    show(top, chainNote(name, d.chainOf), d.ownBranch && s.final && !d.stoppable ? ownBranchCard(name, id, d.ownBranch) : null,
+      d.fixes?.ownBranch && !d.fixes.chain.running ? ownBranchCard(name, d.fixes.chain.batches[0].runId, d.fixes.ownBranch) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
+      isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1)));
+    return running || d.stoppable || d.fixes?.chain?.running ? 4000 : 15000;
   }
   show(top,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,

@@ -145,7 +145,7 @@ test("a run's name: the project, then the playbook or the person's word; a numbe
   assert.deepEqual([make('review'), make('review'), make('review'), make('Review'), make('git-badges')], ['app-review', 'app-review-2', 'app-review-3', 'app-Review-4', 'app-git-badges']);
   fs.mkdirSync(path.join(runs, 'app-1')); // an older run stays as it is
   assert.equal(make('1'), 'app-1-2');
-  assert.equal(make('review-fix'), 'app-review-fix-2', '<run>-fix is kept for the fix of that run');
+  assert.equal(make('review-fix'), 'app-review-fix-other', '<run>-fix, <run>-fix-2... are kept for the fixes of that run');
   for (const bad of ['', '-x', 'x-', 'a..b', 'a/b', '日本語', 'x.lock', 'x'.repeat(41)]) assert.throws(() => nextRunId(p, bad), /実行の名前/, bad);
   const c = loadCatalog(); const n = { playbook: 'refactor', title: 't', request: 'r', maxCostUsd: 1 };
   assert.equal(checkNextRun({ ...n, tag: 'tidy' }, c, p).next!.tag, 'tidy');

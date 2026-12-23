@@ -42,6 +42,7 @@ import { commitAll, ensureRepo, headOf } from './gitOps.ts';
 import { isInspection } from './nextRun.ts';
 import { reviewersOf } from './review.ts';
 import { answerChat } from './chat.ts';
+import { childStart, runChain } from './fixChain.ts';
 import { refreshGuidance } from './guidanceRefresh.ts';
 import { checkModels, modelNews, refreshModels, saveCheck } from './modelCheck.ts';
 import { skillsForRun } from './skillLibrary.ts';
@@ -82,6 +83,8 @@ const USAGE = `usage:
               reviewer per subject, all by default; then the verifier and the person's choice, as for inspect)
               (an existing --id resumes that run, --new-settings with the models and tools given now if it stopped before the work; models, auth and skills default to config/roles.json;
                --rules is this project's rules file, given to both roles)
+  studio fix-chain --run REVIEW_RUN_DIR   (the chosen findings of a review, fixed in groups one run after another; the GUI
+              writes REVIEW_RUN_DIR/loop/fix/chain.json with the groups and the cap; started again, it goes on where it stopped)
   studio improve --run RUN_DIR [--run RUN_DIR]... --out DIR [--model M] [--auth A] [--budget USD] [--ledger F]
               (propose + review edits to prompts/; nothing is applied)
   studio improve-apply --out DIR                      (copy the accepted files into prompts/; then review and commit)
@@ -408,6 +411,12 @@ async function main(): Promise<number> {
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
     return f?.kind === 'done' ? 0 : 3;
+  }
+  if (cmd === 'fix-chain') {
+    let child: number | null = null; let asked = false;
+    for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { asked = true; if (child) try { process.kill(child, 'SIGTERM'); } catch { /* it has just ended */ } });
+    const all = await runChain(fs.realpathSync(path.resolve(need(v.run?.[0], 'run'))), { start: childStart((pid) => { child = pid; }), stopping: () => asked, now: () => new Date().toISOString(), log: (l) => console.log(l) });
+    return all ? 0 : 3;
   }
   if (cmd === 'eval') {
     const spec = path.resolve(need(v.spec, 'spec')); const criteria = path.resolve(need(v.criteria, 'criteria'));

@@ -30,8 +30,9 @@ import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
 import { answersPath, type LoopContext } from './loop.ts';
 import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
-import { prepareFix } from './fixFromInspection.ts';
-import { gitCheck, headOf, isClean, leaveOwnBranch, ownBranchState } from './gitOps.ts';
+import { chainAlive, chainGui, chainLog, chainOf, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, saveChain } from './fixChain.ts';
+import { chosenIn } from './fixFromInspection.ts';
+import { gitCheck, leaveOwnBranch, ownBranchState } from './gitOps.ts';
 import { explainRun, probeJa } from './explain.ts';
 import { REOPENABLE } from './loopState.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
@@ -121,7 +122,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   };
   const busy = (runsRoot: string) => {
     const dir = path.join(runsRoot, 'runs');
-    return fs.existsSync(dir) && fs.readdirSync(dir).some((id) => runBrief(path.join(dir, id)).status === 'running');
+    return fs.existsSync(dir) && fs.readdirSync(dir).some((id) => runBrief(path.join(dir, id)).status === 'running' || chainAlive(path.join(dir, id)));
   };
   const dispatchGui = (runsRoot: string) => path.join(runsRoot, 'dispatch', 'gui.json');
   const dispatching = (runsRoot: string): GuiRun | null => {
@@ -193,6 +194,18 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const rolesOf = (runsRoot: string): string[] => { try { return rolesArgs(root, readProject(runsRoot)?.options.preset); } catch (e) { throw new HttpError(409, (e as Error).message); } };
   const payOf = (p: Project | null | undefined) => { let r; try { r = rolesFor(root, p?.options.preset); } catch { r = rolesFor(root); } return payInfo(r, p?.options); };
   /** Before a start: the project's combination still exists, and its skills are still approved. */
+  /** Goes on with a stopped run; one of a chain of fixes goes on together with the groups after it. */
+  const goOn = (runRoot: string, args: string[]) => {
+    const c = chainOf(runRoot);
+    return c ? spawnTracked(chainGui(c.reviewRoot), ['fix-chain', '--run', c.reviewRoot], chainLog(c.reviewRoot)) : launch(runRoot, args, 'resume');
+  };
+  /** The fixes of a finished inspection: the groups they would go in, or how far they are. */
+  const fixesOf = (runRoot: string) => {
+    if (!fs.existsSync(path.join(runRoot, 'loop', 'fix-request.md'))) return null;
+    const chain = chainView(runRoot);
+    if (chain) return { chain, groups: null, ownBranch: runBranch(readState(path.join(path.dirname(runRoot), chain.batches[0]!.runId))) };
+    try { const c = chosenIn(runRoot); return { chain: null, groups: groupFindings(c.chosen, c.verdicts).map((g) => g.map((f) => f.id)), ownBranch: null }; } catch { return null; }
+  };
   const skillGate = (p: Project) => {
     rolesOf(p.runsRoot);
     const want = [...new Set([...(p.options.skills?.build ?? []), ...(p.options.skills?.audit ?? [])])];
@@ -237,6 +250,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
         ownBranch: runBranch(readState(runRoot)),
+        fixes: fixesOf(runRoot),
+        chainOf: (() => { const c = chainOf(runRoot); return c ? { review: path.basename(c.reviewRoot), n: c.n, total: c.total } : null; })(),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
         explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null),
       };
@@ -325,7 +340,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       const runsRoot = path.dirname(path.dirname(runRoot));
       gitGate(runsRoot);
-      return launch(runRoot, resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot), s.final?.reason === 'preflight-failed' ? readProject(runsRoot) : null), 'resume');
+      return goOn(runRoot, resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot), s.final?.reason === 'preflight-failed' ? readProject(runsRoot) : null));
     },
     'POST /api/answer': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
@@ -342,28 +357,37 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, text);
       // Answering is the go-ahead to continue this run within its cap.
-      return launch(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)), 'resume');
+      return goOn(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)));
     },
-    // The findings the person chose in a finished inspection, fixed by a quick-fix run on the same work folder.
-    // The two-press start with its cap is the person's approval, like any start.
+    // The findings the person chose in a finished inspection, fixed in groups by quick-fix runs on the same work folder
+    // (fixChain.ts). Asked again, it goes on with the groups that are left. The two-press start with its cap is the person's approval, like any start.
     'POST /api/fix': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       const runsRoot = path.dirname(path.dirname(runRoot));
       const p = readProject(runsRoot);
       if (!p) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
       if (busy(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
-      let plan;
-      try { plan = prepareFix(runRoot); } catch (e) { throw new HttpError(409, (e as Error).message); }
-      if (fs.existsSync(path.join(runsRoot, 'runs', plan.runId))) throw new HttpError(409, `修正の実行 ${plan.runId} がもうあります。そちらを開いて続けてください`);
-      // Fix what was inspected: the work folder must still be at that version, with nothing uncommitted.
-      let head = '';
-      try { head = headOf(p.workdir); } catch { /* no commit */ }
-      if (head !== plan.baseCommit) throw new HttpError(409, `作業フォルダが、点検した版（${plan.baseCommit.slice(0, 8)}）から変わっています。もう一度点検してから直してください`);
-      if (!isClean(p.workdir)) throw new HttpError(409, '作業フォルダに未コミットの変更があります。コミットするか、元に戻してから始めてください');
+      const id = path.basename(runRoot);
+      const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
+      let chain = readChain(runRoot);
+      if (chain) {
+        const at = chainView(runRoot)!;
+        if (at.finished) throw new HttpError(409, '選んだ指摘の修正は、もう最後の組まで終わっています');
+        chain.capUsd = Math.round((at.costUsd + cap) * 100) / 100; // the cap is for what is left
+      } else {
+        let c;
+        try { c = chosenIn(runRoot); } catch (e) { throw new HttpError(409, (e as Error).message); }
+        chain = newChain(id, c.baseCommit, groupFindings(c.chosen, c.verdicts).map((g) => g.map((f) => f.id)), cap);
+        const there = chain.batches.find((x) => fs.existsSync(path.join(runsRoot, 'runs', x.runId)));
+        if (there) throw new HttpError(409, `${there.runId} という実行がもうあります。そちらを開いて続けてください`);
+      }
+      // A group that was cut off has its own half-done work in the folder; a new one needs a folder it can start from.
+      const bad = nextIsNew(runRoot, chain) ? folderProblem(p.workdir, chain) : null;
+      if (bad) throw new HttpError(409, bad);
       gitGate(runsRoot);
       skillGate(p);
-      const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
-      return { id: plan.runId, chosen: plan.chosen, ...launch(path.join(runsRoot, 'runs', plan.runId), fixArgs(p, plan, cap), 'start') };
+      saveChain(runRoot, chain);
+      return { id: chain.batches[0]!.runId, groups: chain.batches.length, ...spawnTracked(chainGui(runRoot), ['fix-chain', '--run', runRoot], chainLog(runRoot)) };
     },
     // ---- the end of a run: why it stopped, and what could come next ----
     'GET /api/next-steps': (q) => {
@@ -602,6 +626,13 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       const r = recheckSafety(openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot)), claudeAdapter, new Date().toISOString());
       return { cleared: r.cleared, message: r.message };
+    },
+    /** Stops the chain of fixes: the group at work saves its state, and no further one starts. */
+    'POST /api/fix-stop': (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      if (!chainAlive(runRoot)) throw new HttpError(409, '修正は、もう動いていません');
+      process.kill(readGui(chainGui(runRoot))!.pid, 'SIGTERM');
+      return { ok: true };
     },
     'POST /api/stop': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
