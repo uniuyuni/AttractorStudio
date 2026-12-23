@@ -16,7 +16,7 @@ import path from 'node:path';
 import { rolesArgs } from './roles.ts';
 import { execFileSync } from 'node:child_process';
 import { CATALOG_DIR, loadCatalog, playbook as activePlaybook, type Catalog, type Playbook } from './catalog.ts';
-import { inputsDir, readState, ruleArgs, RUN_TAG, RUN_TAG_HELP, skillArgs, type Project } from './projects.ts';
+import { guestArgs, inputsDir, readState, ruleArgs, RUN_TAG, RUN_TAG_HELP, skillArgs, type Project } from './projects.ts';
 import { REVIEWERS, reviewersOf } from './review.ts';
 import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
@@ -126,7 +126,7 @@ export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c:
   for (const d of o.allowRead) a.push('--allow-read', d);
   for (const cmd of o.requireCmds) a.push('--require-cmd', cmd);
   for (const t of o.toolkits ?? []) a.push('--toolkit', t);
-  if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
+  a.push(...guestArgs(o));
   if (o.learn === false) a.push('--no-learn');
   if (o.ownBranch && !isInspection(pb.id)) a.push('--own-branch');
   if (o.testCmd && pb.settings.existing && !isInspection(pb.id)) a.push('--test-cmd', o.testCmd);

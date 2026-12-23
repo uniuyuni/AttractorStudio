@@ -185,6 +185,7 @@ async function settingsCard(name, p, running) {
     specReview: h('input', { type: 'checkbox', checked: o.specReview }), codeReview: h('input', { type: 'checkbox', checked: o.codeReview }),
     allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
     vm: h('input', { type: 'text', value: o.vm, placeholder: '例: studio-dev（空なら VM なし）' }), vmNote: h('textarea', { class: 'short', placeholder: 'VM に入っているもの（役に伝えます）' }),
+    screen: h('select', {}, h('option', { value: '', selected: !o.screen }, 'VM の中（VM の名前を書いたとき。無人でも動く）'), h('option', { value: 'agent-screen', selected: o.screen === 'agent-screen' }, 'Agent Screen（軽い。Swift など標準部品のアプリ向け）')),
     testCmd: h('input', { type: 'text', value: o.testCmd || '', placeholder: '例: swift test --no-parallel（VM があるとき、元の版で1回だけ回して全役に渡します）' }),
   };
   f.preset = presetSelect(def, o.preset, { build: f.build, coder: f.coder, audit: f.audit });
@@ -207,7 +208,7 @@ async function settingsCard(name, p, running) {
         preset: f.preset.value, buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
         singleBuilder: f.single.checked, council: f.council.checked, learn: f.learn.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
-        toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, testCmd: f.testCmd.value.trim(),
+        toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, screen: f.screen.value, testCmd: f.testCmd.value.trim(),
         skills: { build: skills.filter((s) => s.build.checked).map((s) => s.name), audit: skills.filter((s) => s.audit.checked).map((s) => s.name) },
       } });
       dropKept(K); unsaved.hidden = true;
@@ -240,6 +241,8 @@ async function settingsCard(name, p, running) {
     h('label', {}, '読み取り専用で見せるフォルダ（1行に1つ）'), f.allowRead, h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
     h('div', { class: 'two' }, h('div', {}, h('label', {}, 'VM（画面とテストの確認用、「VM」の画面で作れます）'), f.vm), h('div', {}, h('label', {}, 'テストのコマンド'), f.testCmd)),
     h('label', {}, 'VM の説明'), f.vmNote,
+    h('label', {}, 'アプリの画面を確かめる場所'), f.screen,
+    h('p', { class: 'small muted' }, 'Agent Screen は、この Mac の仮想の画面にアプリを出します。マウスは取りません。画面がロックされている間は使えません。Kivy やゲームなど、自前で描くアプリは VM を選んでください。'),
     h('div', { class: 'row' }, save, unsaved, msg), pfBox);
 }
 

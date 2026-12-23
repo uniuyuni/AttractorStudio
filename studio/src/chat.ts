@@ -89,7 +89,7 @@ export function projectDigest(p: Project): string {
   const src = readIf(path.join(inp, 'source.json'));
   if (src) parts.push(`- Imported from a folder on this Mac (${(JSON.parse(src) as { mode: string }).mode === 'git' ? 'a git clone' : 'a copy'})`);
   const o = p.options;
-  parts.push(`- Settings: default cap $${o.maxCostUsd}, rounds ${o.maxRounds}${o.toolkits.length ? `, tool sets ${o.toolkits.join(', ')}` : ''}${o.vm ? `, VM ${o.vm}` : ', no VM'}`);
+  parts.push(`- Settings: default cap $${o.maxCostUsd}, rounds ${o.maxRounds}${o.toolkits.length ? `, tool sets ${o.toolkits.join(', ')}` : ''}${o.vm ? `, VM ${o.vm}` : ', no VM'}${o.screen ? ', app checks on a virtual display (Agent Screen)' : ''}`);
   let out = `${parts.join('\n')}\n`;
   if (hasSpec(p)) out += `\n### Specification (start)\n${clip(readIf(path.join(inp, 'spec.md')), 2500)}\n`;
   const hist = readIf(historyFile(p.runsRoot));

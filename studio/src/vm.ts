@@ -347,7 +347,7 @@ export class VmBroker extends Broker {
     switch (plan.kind) {
       case 'ping': return { code: 0, out: 'ok' };
       case 'sync': {
-        const r = await this.host.run('rsync', ['-a', '--delete', '--exclude', '.git', '--exclude', VM_DIR, '--exclude', '.studio-tmp', '--exclude', '.studio-android', ...[...CACHE_DIRS, ...(fs.existsSync(path.join(this.workdir, 'gradlew')) ? GRADLE_OUTPUT : [])].flatMap((d) => ['--exclude', d]), '-e', ['ssh', ...this.sshArgs()].join(' '), this.workdir + '/', `admin@${this.ip}:work/`], 300_000);
+        const r = await this.host.run('rsync', ['-a', '--delete', '--exclude', '.git', '--exclude', VM_DIR, '--exclude', '.studio-tmp', '--exclude', '.studio-android', '--exclude', '.studio-screen', ...[...CACHE_DIRS, ...(fs.existsSync(path.join(this.workdir, 'gradlew')) ? GRADLE_OUTPUT : [])].flatMap((d) => ['--exclude', d]), '-e', ['ssh', ...this.sshArgs()].join(' '), this.workdir + '/', `admin@${this.ip}:work/`], 300_000);
         return r.code === 0 ? { code: 0, out: 'copied this folder to ~/work in the VM' } : r;
       }
       case 'ssh': return this.ssh(plan.cmd, plan.timeoutMs);

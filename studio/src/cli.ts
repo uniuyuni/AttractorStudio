@@ -15,6 +15,7 @@ import { recheckSafety } from './recheck.ts';
 import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, type EvalSet } from './evalRuns.ts';
 import { commonInstinctsFile, projectInstinctsFile } from './instincts.ts';
 import { runProcess, signalChildren } from './exec.ts';
+import { checkScreen, SCREEN_DIR, ScreenBroker } from './screen.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
@@ -70,6 +71,7 @@ const USAGE = `usage:
               [--no-questions]  (by default the run pauses when the lead has questions for the person; answer in the GUI)
               [--vm NAME [--vm-note TEXT]]  (GUI checks: build and audit roles get a throwaway copy of the prepared
               macOS VM NAME, see scripts/vm-setup.sh and vm-prepare.sh; TEXT tells them what the VM holds)
+              [--screen agent-screen]  (GUI checks on a virtual display of this Mac instead; needs the app Agent Screen)
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
@@ -100,6 +102,7 @@ const USAGE = `usage:
        the request and answer key of one that exists, for its next run)
   studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
               (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/.attractorstudio)
+  studio screen-check --workdir COPY --target APP   (no model, no cost: opens the app built in COPY on a virtual display, confined, and tries the actions)
   studio android-check   (no model, no cost: starts the throwaway Android phone, proves it has no network, tries the actions)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
@@ -140,7 +143,7 @@ const OPTIONS = {
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
-  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, 'new-settings': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
+  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, 'new-settings': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, screen: { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
@@ -214,7 +217,7 @@ async function main(): Promise<number> {
   const pick = (model: string) => (v.cli ? getAdapter(v.cli) : adapterFor(model));
   const auth = authOf(v.auth ?? 'subscription');
   // Every command that starts a role takes its CLI down with it (the loop and the VM broker end in their own way).
-  if (cmd !== 'loop' && cmd !== 'vm-broker' && cmd !== 'android-check') for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
+  if (cmd !== 'loop' && cmd !== 'vm-broker' && cmd !== 'android-check' && cmd !== 'screen-check') for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
     if (!signalChildren('SIGTERM')) process.exit(130);
     setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000);
   });
@@ -315,6 +318,17 @@ async function main(): Promise<number> {
     console.log(`${ok ? 'すべて動きました' : 'うまくいかない項目があります'}。画面: ${path.join(workdir, ANDROID_DIR, 'shots')}  記録: ${logFile}`);
     return ok ? 0 : 1;
   }
+  if (cmd === 'screen-check') {
+    const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
+    const logFile = path.join(cacheDir(studioHome()), 'screen', `check-${Date.now()}.log`);
+    const broker = new ScreenBroker({ workdir, logFile });
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { void discardGuests().finally(() => process.exit(130)); });
+    await broker.start();
+    let ok = false;
+    try { ok = await checkScreen(broker, need(v.target, 'target'), (l) => console.log(l)); } finally { await broker.stop(); }
+    console.log(`${ok ? 'すべて動きました' : 'うまくいかない項目があります'}。画面: ${path.join(workdir, SCREEN_DIR, 'shots')}  記録: ${logFile}`);
+    return ok ? 0 : 1;
+  }
   if (cmd === 'loop') {
     const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
     const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
@@ -398,6 +412,7 @@ async function main(): Promise<number> {
             coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build), ...(v['no-council'] ? { council: { off: true } } : roles.council ? { council: roles.council } : {}),
           } } : {}),
           ...(v.vm ? { vm: { golden: v.vm, ...(v['vm-note'] ? { note: v['vm-note'] } : {}) } } : {}),
+          ...(v.screen === 'agent-screen' ? { screen: 'agent-screen' as const } : {}),
         },
       });
     }
@@ -415,11 +430,11 @@ async function main(): Promise<number> {
       setTimeout(() => signalChildren('SIGKILL'), 5000).unref();
       setTimeout(() => { letGo(); process.exit(130); }, 90_000).unref();
     });
-    const vm = loadState(dir)?.config.vm;
+    const { vm, screen } = loadState(dir)?.config ?? {};
     const toolkits = loadState(dir)?.config.toolkits ?? [];
     for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
     const instincts = { project: projectInstinctsFile(runsRoot), common: commonInstinctsFile(runsRoot) };
-    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? ledgerFile(homeOf(runsRoot))), instincts, ...(vm ? { vm } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? ledgerFile(homeOf(runsRoot))), instincts, ...(vm ? { vm } : {}), ...(screen ? { screen: true } : {}), ...(toolkits.length ? { toolkits } : {}) }));
     letGo();
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);

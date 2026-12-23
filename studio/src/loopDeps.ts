@@ -17,6 +17,7 @@ import type { Asker } from './usage.ts';
 import { AndroidBroker, androidNote } from './android.ts';
 import { GUEST_ROLES, type GuestHost } from './broker.ts';
 import { VmBroker, vmNote } from './vm.ts';
+import { ScreenBroker, screenNote } from './screen.ts';
 
 /** The studio's one run of the starting version's tests (a whole suite with a cold build). */
 export const BASELINE_TEST_SECONDS = 3600;
@@ -35,6 +36,8 @@ export interface RealDepsOptions {
   instincts?: { project: string; common: string };
   /** GUI checks in a throwaway macOS VM for the build and audit roles. */
   vm?: { golden: string; note?: string; host?: GuestHost; tart?: string };
+  /** Look at the app on a virtual display of this Mac instead of in the VM. */
+  screen?: boolean;
   /** Tool sets for every role that has a shell (toolkits.ts). */
   toolkits?: string[];
   /** Hold roles back while little is left of the subscription (planGate.ts); `ask` is a test seam. */
@@ -59,15 +62,18 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       const promptFile = layout.promptFile(dir, seat);
       const exec: Executor = (spec) => o.exec(c.signal ? { ...spec, signal: c.signal } : spec);
       const hit = (logPath: string) => { const h = c.cfg.auth === 'subscription' && fs.existsSync(logPath) ? planHit(fs.readFileSync(logPath, 'utf8'), c.cfg.model) : null; return h ? { planHit: h } : {}; };
-      const useVm = !!o.vm && GUEST_ROLES.has(c.role);
       const usePhone = !!o.toolkits?.includes('android') && GUEST_ROLES.has(c.role) && !c.web;
-      const notes = [roleGuidance(c.cfg.model, homeOf(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : [])].filter(Boolean);
+      const useScreen = !!o.screen && GUEST_ROLES.has(c.role) && !c.web;
+      const useVm = !!o.vm && GUEST_ROLES.has(c.role) && (!useScreen || usePhone); // an Android app is built in the VM
+      const notes = [roleGuidance(c.cfg.model, homeOf(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : []), ...(useScreen ? [screenNote()] : [])].filter(Boolean);
       fs.writeFileSync(promptFile, `${[c.prompt.trimEnd(), ...notes].join('\n\n')}\n`);
       const broker = useVm
         ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), lockFile: vmLock(), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
         : null;
       const phone = usePhone ? new AndroidBroker({ workdir: c.workdir, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-android-${Date.now()}.log`) }) : null;
       if (broker) { if (c.signal?.aborted) throw new Error('stopped before it started'); await broker.start(); } // the VM starts at the role's first request
+      const screen = useScreen ? new ScreenBroker({ workdir: c.workdir, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-screen-${Date.now()}.log`) }) : null;
+      if (screen) await screen.start(); // makes the display when the role first opens the app
       if (phone) await phone.start(); // starts the emulator at the role's first request
       let out: Awaited<ReturnType<typeof runRole>>;
       try {
@@ -77,7 +83,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
           ...(o.toolkits?.length && !c.web ? { toolkits: o.toolkits } : {}),
         });
       } finally {
-        await Promise.all([broker?.stop(), phone?.stop()]);
+        await Promise.all([broker?.stop(), phone?.stop(), screen?.stop()]);
       }
       if (out.status === 'preflight-failed') {
         const bad = out.preflight.probes.filter((p) => p.verdict === 'fail').map((p) => p.id);

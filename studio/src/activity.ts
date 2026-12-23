@@ -121,6 +121,12 @@ function describeTool(name: string, input: Record<string, any>, workdir: string 
         const VERB: Record<string, string> = { sync: 'VM に写す', get: 'VM からファイルを取り出す', run: 'VM で実行', log: 'VM のアプリのログを見る', kill: 'VM のアプリを止める', shot: 'VM の画面を撮影', ui: 'VM の窓と部品を調べる', click: 'VM でクリック', move: 'VM でポインタを動かす', drag: 'VM でドラッグ', type: 'VM で文字入力', key: 'VM でキー入力', reset: 'VM を作り直す', ping: 'VM の確認' };
         return { kind: 'vm', text: `${VERB[vm[2]!] ?? 'VM: ' + vm[2]}${vm[3]!.trim() ? ' ' + cut(vm[3]!.trim(), 120) : ''}`, group: 'screen', target: VERB[vm[2]!] ?? vm[2]! };
       }
+      const screen = /(^|\s|\/)\.studio-screen\/screen\s+(\w+)(.*)$/.exec(cmd);
+      if (screen) {
+        const VERB: Record<string, string> = { open: 'アプリを仮想の画面で開く', quit: 'アプリを終わらせる', shot: '仮想の画面を撮影', ui: 'アプリの部品を調べる', windows: 'アプリの窓を調べる', act: 'アプリの部品を操作', click: '仮想の画面でクリック', move: '仮想の画面でポインタを動かす', drag: '仮想の画面でドラッグ', scroll: '仮想の画面でスクロール', type: '仮想の画面で文字入力', key: '仮想の画面でキー入力', ping: '仮想の画面の確認' };
+        const what = VERB[screen[2]!] ?? '仮想の画面: ' + screen[2];
+        return { kind: 'vm', text: `${what}${screen[3]!.trim() ? ' ' + cut(screen[3]!.trim(), 120) : ''}`, group: 'screen', target: what };
+      }
       const phone = /(^|\s|\/)\.studio-android\/device\s+(\w+)(.*)$/.exec(cmd);
       if (phone) {
         const VERB: Record<string, string> = { install: 'スマホにアプリを入れる', start: 'スマホでアプリを開く', stop: 'スマホのアプリを止める', clear: 'アプリのデータを消す', uninstall: 'スマホからアプリを消す', shot: 'スマホの画面を撮影', ui: 'スマホの画面の部品を調べる', tap: 'スマホでタップ', hold: 'スマホで長押し', swipe: 'スマホでスワイプ', type: 'スマホで文字入力', key: 'スマホのキーを押す', rotate: 'スマホの向きを変える', dark: 'スマホのダーク表示を切り替える', log: 'スマホのアプリのログを見る', test: 'スマホでテスト', reset: 'スマホを作り直す', ping: 'スマホの確認' };
@@ -333,10 +339,10 @@ export function activityDetail(runRoot: string, log: string, ref: string): { too
 
 export function newestShot(workdir: string | null): { file: string; at: number } | null {
   if (!workdir) return null;
-  const files = ['.studio-vm', '.studio-android'].map((d) => path.join(workdir, d, 'shots')).filter((d) => fs.existsSync(d)).flatMap((d) => fs.readdirSync(d).map((n) => path.join(d, n)));
+  const files = ['.studio-vm', '.studio-android', '.studio-screen'].map((d) => path.join(workdir, d, 'shots')).filter((d) => fs.existsSync(d)).flatMap((d) => fs.readdirSync(d).map((n) => path.join(d, n)));
   let best: { file: string; at: number } | null = null;
   for (const file of files) {
-    if (!/\.png$/i.test(file)) continue;
+    if (!/\.(png|jpg)$/i.test(file)) continue;
     const st = fs.lstatSync(file);
     if (!st.isFile()) continue; // a link could show a picture from outside the work folder
     const at = st.mtimeMs;

@@ -150,6 +150,22 @@ For apps with windows (the confinement cannot open them, and widening it opens a
    work folder private system temp and cache folders (`DIRHELPER_USER_DIR_SUFFIX`, `src/toolkits.ts`).
 4. `scripts/vm-smoke.sh NAME APP_DIR OUT_DIR` tries the whole path without a model.
 
+## GUI checks without a VM (Agent Screen)
+
+For apps made of standard controls (Swift), while the person is at the Mac: about 150 MB instead of 6 GB. Chosen per
+project (`screen: agent-screen`). Apps that draw everything themselves (Kivy) ignore clicks in the background, and
+nothing works while the screen is locked: both stay in the VM. The tests before the first round still use the VM if one is named.
+
+- Agent Screen (MIT, https://github.com/Fanzzzd/agent-screen) is installed by the person, who also gives it the macOS
+  permissions. It can operate every app, so roles never reach it: `src/screen.ts` offers them a few fixed actions
+  (`.studio-screen/screen open, ui, act, shot, click ...`), and never one that takes the person's pointer.
+- The role's build runs as a copy with its own identifier, home and signature (`src/screenApp.ts`), confined from inside:
+  a small library (`native/confine.c`) applies the profile before the app's own code, because an app wrapped in
+  `sandbox-exec` gets no window. `native/confined.c` then asks macOS from outside whether the confinement holds; if not, the app is ended.
+- Known limit: a standard app needs macOS services, so the profile allows by default and denies what matters (network,
+  the home folder, writes, other apps, keychain, clipboard, camera). It is weaker than the VM.
+- `studio screen-check --workdir COPY --target APP` tries all of it, free.
+
 ## Screen checks of Android apps
 
 An Android emulator cannot run inside a macOS VM (Apple's virtualization does not nest there), so it runs on the Mac

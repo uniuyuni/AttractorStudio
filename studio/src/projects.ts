@@ -49,6 +49,8 @@ export interface ProjectOptions {
   vm: string;
   /** What the VM holds, told to the roles (e.g. which Python and packages). */
   vmNote: string;
+  /** Look at the app on a virtual display of this Mac (Agent Screen, screen.ts) instead of in the VM. For apps made of standard controls. */
+  screen?: 'agent-screen';
   /** The project's own test command (e.g. `swift test --no-parallel`): run once on the starting version in the VM. */
   testCmd?: string;
   /** Each run that changes files works on a branch of its own. Absent = on the current branch. */
@@ -145,6 +147,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   for (const k of ['singleBuilder', 'specReview', 'codeReview', 'council'] as const) d[k] = d[k] === true;
   if (d.learn !== false) delete d.learn;
   if (d.ownBranch !== true) delete d.ownBranch;
+  if (d.screen !== 'agent-screen') delete d.screen;
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
   if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('費用の上限は0より大きく100ドルまでにしてください');
   if (!(Number.isInteger(d.maxRounds) && d.maxRounds >= 1 && d.maxRounds <= 10)) errs.push('巡数の上限は1〜10にしてください');
@@ -424,6 +427,9 @@ export function ruleArgs(p: Project): string[] {
 }
 
 /** An inspection: the request and the answer key live in the records folder, where no role can read them. */
+/** Where the roles look at the app. */
+export const guestArgs = (o: ProjectOptions): string[] => [...(o.vm ? ['--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : [])] : []), ...(o.screen ? ['--screen', o.screen] : [])];
+
 function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
   const o = p.options;
   const a = ['loop', '--playbook', 'inspect', '--workdir', p.workdir, '--runs-root', p.runsRoot, '--id', runId, ...rolesArgs(homeOf(p.runsRoot), p.options.preset), ...skillArgs(p),
@@ -446,7 +452,7 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   if (o.coderModel) a.push('--coder-model', o.coderModel);
   if (o.auditModel) a.push('--audit-model', o.auditModel);
   a.push(...toolArgs(o));
-  if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
+  a.push(...guestArgs(o));
   if (o.testCmd) a.push('--test-cmd', o.testCmd);
   if (o.ownBranch) a.push('--own-branch');
   return a;
@@ -469,7 +475,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   if (o.codeReview) a.push('--code-review');
   if (o.council === false) a.push('--no-council');
   a.push(...toolArgs(o));
-  if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
+  a.push(...guestArgs(o));
   if (o.ownBranch) a.push('--own-branch');
   if (choice) {
     a.push('--playbook', choice.team.playbook, '--team', choice.teamFile);

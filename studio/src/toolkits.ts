@@ -148,7 +148,12 @@ export interface ToolkitGrant {
 const fill = (s: string, workdir: string) => s.replaceAll('{S}', path.join(workdir, SCRATCH_DIR)).replaceAll('{W}', workdir);
 
 const PRIVATE = /^studio-[0-9a-f]{16}$/;
-const privateName = (workdir: string) => `studio-${createHash('sha256').update(workdir).digest('hex').slice(0, 16)}`;
+/** The private temp and cache folders for one work folder, and the suffix that makes macOS hand them out. */
+export function privateSystemDirs(workdir: string, dirs = systemDirs()): { suffix: string; dirs: string[] } | null {
+  if (!dirs) return null;
+  const suffix = `studio-${createHash('sha256').update(workdir).digest('hex').slice(0, 16)}`;
+  return { suffix, dirs: [path.join(dirs.temp, suffix), path.join(dirs.cache, suffix)] };
+}
 const OLD_MS = 3 * 86_400_000;
 
 /** Makes the private folders, and removes those of work folders not used for three days. */
@@ -173,10 +178,10 @@ export function resolveToolkits(names: string[], workdir: string, dirs = systemD
       for (const p of k.systemTemp) g.writable.push(path.join(dirs.temp, p));
       for (const p of k.systemCache) g.writable.push(path.join(dirs.cache, p));
       if (k.privateSystemDirs && !g.privateDirs.length) {
-        const own = privateName(workdir);
-        g.privateDirs.push(path.join(dirs.temp, own), path.join(dirs.cache, own));
-        g.writable.push(...g.privateDirs);
-        g.env.DIRHELPER_USER_DIR_SUFFIX = own;
+        const own = privateSystemDirs(workdir, dirs)!;
+        g.privateDirs.push(...own.dirs);
+        g.writable.push(...own.dirs);
+        g.env.DIRHELPER_USER_DIR_SUFFIX = own.suffix;
       }
     }
     for (const [key, v] of Object.entries(k.env)) {

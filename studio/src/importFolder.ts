@@ -20,7 +20,7 @@ const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYS
 const git = (cwd: string, args: string[]) => run('git', args, { cwd, env: GIT_ENV, maxBuffer: 64 * 1024 * 1024 });
 
 /** Caches and build output that are not copied from a folder without git (they are rebuilt). */
-export const SKIP_DIRS = ['node_modules', '.build', '.venv', 'venv', '.pixi', 'DerivedData', '__pycache__', '.gradle', '.tox', '.mypy_cache', '.pytest_cache', '.next', '.cache', '.studio-tmp', '.studio-vm', '.studio-android'];
+export const SKIP_DIRS = ['node_modules', '.build', '.venv', 'venv', '.pixi', 'DerivedData', '__pycache__', '.gradle', '.tox', '.mypy_cache', '.pytest_cache', '.next', '.cache', '.studio-tmp', '.studio-vm', '.studio-screen', '.studio-android'];
 export const MAX_IMPORT_BYTES = 2 * 1024 ** 3;
 
 export interface ImportInput { name: string; source: string; request?: string; options?: Partial<ProjectOptions>; /** Where the copy goes (new or empty); absent = <root>/<name>. */ folder?: string; title?: string; /** Work in the folder itself, no copy. */ inPlace?: boolean }

@@ -275,7 +275,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const s = readState(runRootOf(q.get('project'), q.get('id')));
       const shot = newestShot(s?.config.workdir ?? null);
       if (!shot) throw new HttpError(404, 'まだ画面の写しがありません');
-      return new Binary(fs.readFileSync(shot.file), 'image/png');
+      return new Binary(fs.readFileSync(shot.file), /jpg$/i.test(shot.file) ? 'image/jpeg' : 'image/png');
     },
     'GET /api/file': (q) => {
       try { return { text: readRunFile(runRootOf(q.get('project'), q.get('id')), q.get('path') ?? '') }; } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, (e as Error).message); }

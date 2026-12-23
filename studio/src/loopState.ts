@@ -36,6 +36,8 @@ export interface LoopConfig {
   lenses?: { specReview?: boolean; codeReview?: boolean };
   /** GUI checks: the prepared macOS VM (Tart name) that build and audit roles may use, and what is in it. */
   vm?: { golden: string; note?: string };
+  /** GUI checks on a virtual display of this Mac (Agent Screen) instead of in the VM. */
+  screen?: 'agent-screen';
   /** false = the lead cannot send questions to the external researcher (no web at all in this run). */
   research?: boolean;
   /** false = no learning step after the run. */
