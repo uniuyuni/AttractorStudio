@@ -165,7 +165,9 @@ function activityCard(name, id, act, seat, several) {
   const nowLine = sm.now || sm.intent ? h('div', { class: 'now g-' + (sm.now ? sm.now.group : 'think') + (live ? ' live' : '') }, h('span', { class: 'big' }, g(sm.now ? sm.now.group : 'think')[0]),
     h('div', {}, h('div', {}, (live ? '' : '最後: ') + (sm.intent || sm.now.text)), sm.intent && sm.now ? h('div', { class: 'small muted plain' }, sm.now.text) : null)) : null;
   const said = sm.said ? h('div', { class: 'said' }, sm.said) : null;
-  const slow = live && quiet > 120 ? h('p', { class: 'small muted' }, 'しばらく新しい動きがありません。長い考えごとや、テストや VM の操作のような時間のかかるコマンドを待っている間は、表示が増えません。') : null;
+  const mins = `${Math.floor(quiet / 60)} 分`;
+  const slow = !live || quiet < 60 ? null : sm.waiting ? h('p', { class: 'small' }, `次の操作が終わるのを ${mins}待っています: `, h('code', { class: 'path' }, sm.waiting))
+    : h('p', { class: 'small muted' }, `${mins}ほど新しい動きがありません。役が考えている間は、表示が増えません。`);
   // 3. Its own to-do list.
   const todos = sm.todos.length ? h('div', {}, h('h3', {}, `この役のやること（${sm.todos.filter((t) => t.state === 'done').length}/${sm.todos.length}）`),
     h('ul', { class: 'todos' }, sm.todos.map((t) => h('li', { class: 't-' + t.state }, h('span', { class: 'icon' }, t.state === 'done' ? '✓' : t.state === 'now' ? '▶' : '○'), t.text)))) : null;

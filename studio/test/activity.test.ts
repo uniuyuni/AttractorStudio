@@ -83,6 +83,11 @@ test('summary: steps of one kind fold into a block; now, words, to-do list, writ
   assert.equal(sm.mix.edit, 3);
   assert.equal(commandKind('node --experimental-strip-types --test test/a.test.ts').group, 'test');
   assert.equal(commandKind('npm test').group, 'test');
+  for (const c of ['mkdir -p .studio-tmp && swift test --no-parallel', 'cd /a && mkdir -p x; swift test', 'mkdir -p x\nswift test 2>&1 | tail', 'FOO=1 swift test']) assert.equal(commandKind(c).label, 'テスト', c);
+  assert.equal(commandKind('mkdir -p x && swift build').label, 'ビルド'); assert.equal(commandKind('mkdir -p x').label, 'mkdir'); assert.equal(commandKind('A=1; ls x').group, 'look');
+  const call = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'mkdir -p x && swift test' } }] } });
+  const back = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
+  assert.equal(summarizeActivity(parseActivity(call, null)).waiting, '$ mkdir -p x && swift test'); assert.equal(summarizeActivity(parseActivity(`${call}\n${back}`, null)).waiting, null);
   assert.equal(commandKind('ls -la src').group, 'look');
   assert.equal(commandKind('git diff --stat').label, 'git diff');
   const { testTally } = await import('../src/activity.ts');

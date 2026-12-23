@@ -28,6 +28,8 @@ export interface ActivityItem {
   ofTest?: boolean;
   /** The tool call this line is about: the GUI fetches its whole input and output on a click (activityDetail). */
   ref?: string;
+  /** A tool call that has not come back yet. */
+  pending?: boolean;
   /** The whole of a message that `text` cut short. */
   full?: string;
 }
@@ -44,6 +46,8 @@ export interface ActivitySummary {
   now: { group: Group; text: string } | null;
   /** What the role said it is doing and why (its latest `いま:` line), unless that is stale. */
   intent: string | null;
+  /** The tool call it is waiting for right now, as the list shows it. */
+  waiting: string | null;
   /** The role's latest own words, shortened. */
   said: string | null;
   /** The role's own to-do list, as it last wrote it. */
@@ -88,13 +92,14 @@ const host = (u: string) => { try { return new URL(u).host; } catch { return cut
 
 /** What a shell command is for, in a word: tests, a build, a look at files, git, or something else. */
 export function commandKind(cmd: string): { group: Group; label: string } {
-  const c = cmd.replace(/^(cd [^;&|]+(&&|;)\s*)+/, '').trim();
-  if (/(^|\s|\/)(pytest|jest|vitest|mocha)\b|node\s+(--[\w-]+\s+)*--test|\b(npm|pnpm|yarn|pixi)\s+(run\s+)?test\b|\bnpm\s+t\b|\bcargo test\b|\bgo test\b|-m\s+(pytest|unittest)/.test(c)) return { group: 'test', label: 'テスト' };
+  // What only prepares the real command says nothing about it: `mkdir -p x && swift test` is a test run.
+  const c = cmd.replace(/\n/g, ' ; ').replace(/^(\s*((cd|mkdir|export|set|rm|touch)\b[^;&|]*|[A-Za-z_]\w*=[^\s;&|]*\s*)(&&|;)\s*)+(?=\S)/, '').replace(/^([A-Za-z_]\w*=[^\s;&|]*\s+)+(?=\S)/, '').trim();
+  if (/(^|\s|\/)(pytest|jest|vitest|mocha)\b|node\s+(--[\w-]+\s+)*--test|\b(npm|pnpm|yarn|pixi)\s+(run\s+)?test\b|\bnpm\s+t\b|\bcargo test\b|\bgo test\b|\bswift test\b|-m\s+(pytest|unittest)/.test(c)) return { group: 'test', label: 'テスト' };
   if (/^(ls|cat|head|tail|wc|find|tree|file|stat|du|pwd|grep|rg|sed -n|awk)\b/.test(c)) return { group: 'look', label: 'ファイルを見る' };
   if (/^git\s+(\w+)/.test(c)) return { group: 'cmd', label: 'git ' + /^git\s+(\w+)/.exec(c)![1] };
-  if (/\b(tsc|make|cargo build|npm run build|pyinstaller|xcodebuild|swift build)\b/.test(c)) return { group: 'cmd', label: 'ビルド' };
+  if (/\b(tsc|make|cargo build|npm run build|pyinstaller|xcodebuild|gradlew|swift build)\b/.test(c)) return { group: 'cmd', label: 'ビルド' };
   if (/\b(pip|npm|pnpm|brew|pixi)\s+(install|add)\b/.test(c)) return { group: 'cmd', label: 'インストール' };
-  if (/^(python3?|node|pixi run python)\b/.test(c)) return { group: 'cmd', label: 'プログラムを実行' };
+  if (/^(python3?|node|pixi run python|swift run)\b/.test(c)) return { group: 'cmd', label: 'プログラムを実行' };
   return { group: 'cmd', label: cut(c.split(/\s+/)[0] ?? 'コマンド', 20) };
 }
 
@@ -133,7 +138,7 @@ function describeTool(name: string, input: Record<string, any>, workdir: string 
         const what = VERB[phone[2]!] ?? 'スマホ: ' + phone[2];
         return { kind: 'vm', text: `${what}${phone[3]!.trim() ? ' ' + cut(phone[3]!.trim(), 120) : ''}`, group: 'screen', target: what };
       }
-      const c = commandKind(cmd);
+      const c = commandKind(String(input.command ?? '').trim());
       return { kind: 'run', text: `$ ${cut(cmd, 200)}`, group: c.group, ...(c.group === 'test' ? {} : { target: c.label }) };
     }
     default: return { kind: 'other', text: name };
@@ -158,7 +163,7 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
           items.push({ kind: 'say', text: cut(said, 300), sub, group: 'think', ...(st ? { status: st } : {}), ...(said.length > 300 ? { full: cut(String(c.text).trim(), 8000) } : {}) });
         }
         else if (c.type === 'tool_use') {
-          const it: ActivityItem = { ...describeTool(String(c.name), c.input ?? {}, workdir), sub, ...(c.id ? { ref: String(c.id) } : {}) };
+          const it: ActivityItem = { ...describeTool(String(c.name), c.input ?? {}, workdir), sub, ...(c.id ? { ref: String(c.id), pending: true } : {}) };
           if (c.id) { byId.set(String(c.id), it); if (c.name === 'Bash') cmdById.set(String(c.id), String(c.input?.command ?? '')); }
           items.push(it);
         }
@@ -168,6 +173,7 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
         if (c.type !== 'tool_result') continue;
         const body = Array.isArray(c.content) ? c.content.map((x: any) => x.text ?? '').join(' ') : String(c.content ?? '');
         const from = byId.get(String(c.tool_use_id ?? ''));
+        delete from?.pending;
         if (from?.group === 'test') { // a test run: show its tally on the test block instead of a separate error
           const t = testTally(body);
           if (t) from.target = t.text;
@@ -238,7 +244,7 @@ const NOW_TEXT: Record<Group, string> = {
  * its own to-do list, the last thing it said, and its work as a short row of blocks (reading, writing, testing...).
  */
 export function summarizeActivity(items: ActivityItem[], maxSteps = 14): ActivitySummary {
-  const out: ActivitySummary = { now: null, intent: null, said: null, todos: [], steps: [], mix: {}, files: [], errors: 0, refused: 0 };
+  const out: ActivitySummary = { now: null, intent: null, waiting: null, said: null, todos: [], steps: [], mix: {}, files: [], errors: 0, refused: 0 };
   const files = new Map<string, number>();
   let sinceIntent = 0;
   for (const it of items) {
@@ -266,6 +272,7 @@ export function summarizeActivity(items: ActivityItem[], maxSteps = 14): Activit
   out.files = [...files].map(([file, times]) => ({ file, times })).sort((a, b) => b.times - a.times).slice(0, 10);
   const last = items.filter((i) => !i.ofTest).pop();
   if (last) {
+    out.waiting = items.slice(-10).findLast((i) => i.pending)?.text ?? null;
     const g: Group = last.sub && last.group !== 'trouble' ? 'helper' : last.group ?? 'cmd';
     const todo = out.todos.find((t) => t.state === 'now');
     const what = g === 'think' && todo ? todo.text : last.target && g !== 'trouble' ? last.target : '';
