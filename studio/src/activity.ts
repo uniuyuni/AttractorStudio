@@ -272,7 +272,7 @@ export function summarizeActivity(items: ActivityItem[], maxSteps = 14): Activit
   out.files = [...files].map(([file, times]) => ({ file, times })).sort((a, b) => b.times - a.times).slice(0, 10);
   const last = items.filter((i) => !i.ofTest).pop();
   if (last) {
-    out.waiting = items.slice(-10).findLast((i) => i.pending)?.text ?? null;
+    out.waiting = items.slice(-10).filter((i) => i.pending).pop()?.text ?? null;
     const g: Group = last.sub && last.group !== 'trouble' ? 'helper' : last.group ?? 'cmd';
     const todo = out.todos.find((t) => t.state === 'now');
     const what = g === 'think' && todo ? todo.text : last.target && g !== 'trouble' ? last.target : '';
