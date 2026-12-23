@@ -103,6 +103,8 @@ Samples the person changed or added are in `<projects root>/rule-library/`; the 
 
 **Roles side by side** (`together` in `src/loop.ts`): work that needs nothing from each other starts at once, with no limit on the number: the reviewers, the verifier's batches, the council's first and second answers. A role alone is a group of one and takes the same path. Each has its own number, settings, preflight and prompt (`<run>/seats/NN/`) and its own copy; its cap is set aside when it starts, so the total holds for any number. Results come back in the order given. `state.running` lists who is at work. A role that broke out of its confinement stops the ones beside it; any other failure lets them end first. Roles that write in the work folder never run beside others.
 
+**A branch of its own** (`--own-branch`, off by default; the GUI has it under 「次を始める」 for a folder used in place): a run that changes files makes `studio/<run id>` from the current branch before its first commit and leaves the folder there. The run's page then offers to go back, or to move the first branch forward to the work (fast-forward only). The studio never deletes or pushes a branch.
+
 **Subscription windows** (`src/planGate.ts`): no role is started while less than 10% of a window is left (`<projects root>/studio-plan.json`, `#/usage/<vendor>`; 0 = off; only Claude and Codex can be asked), and a role that ran into the limit is done again when the window is back. The run waits by itself, up to its time limit in all; beyond that it stops with `plan-window` and can be taken up again.
 
 ## Hand-over (STATUS.md)

@@ -84,6 +84,42 @@ export function branchOf(dir: string): string | null {
   try { return text(dir, ['symbolic-ref', '-q', '--short', 'HEAD']) || null; } catch { return null; }
 }
 
+/** A new branch at the current version, with what is uncommitted carried along. Throws when the name is taken. */
+export function startBranch(dir: string, name: string): void {
+  git(dir, ['checkout', '-q', '-b', name]);
+}
+
+export interface OwnBranch {
+  name: string;
+  /** The branch the run was started from. */
+  from: string;
+  /** Where the folder is now. */
+  current: string | null;
+  clean: boolean;
+  /** Commits on the run's branch that `from` does not have. */
+  commits: number;
+  /** `from` has not moved on, so taking the work in is only moving it forward (no merge to decide about). */
+  canMerge: boolean;
+}
+
+/** A run's own branch as it is now; null when it or the branch it came from is gone. */
+export function ownBranchState(dir: string, name: string, from: string): OwnBranch | null {
+  try {
+    const [behind, commits] = text(dir, ['rev-list', '--left-right', '--count', `refs/heads/${from}...refs/heads/${name}`]).split(/\s+/).map(Number);
+    return { name, from, current: branchOf(dir), clean: isClean(dir), commits: commits!, canMerge: commits! > 0 && behind === 0 };
+  } catch { return null; }
+}
+
+/** Back to the branch the run came from; with `merge`, that branch first takes in the run's commits. The run's branch stays. */
+export function leaveOwnBranch(dir: string, b: OwnBranch, merge: boolean): void {
+  if (!b.clean) throw new Error('作業フォルダに未コミットの変更があります。コミットするか、元に戻してからもう一度押してください');
+  if (b.current !== b.name && b.current !== b.from) throw new Error(`作業フォルダは、いま別のブランチ（${b.current ?? 'なし'}）にいます。「${b.name}」か「${b.from}」に切り替えてからもう一度押してください`);
+  if (merge && !b.canMerge) throw new Error(`「${b.from}」が先に進んでいるか、取り込むコミットがありません。自分でマージしてください`);
+  // An ignored file that the other branch tracks is never overwritten: git refuses instead.
+  if (b.current !== b.from) git(dir, ['checkout', '-q', '--no-overwrite-ignore', b.from, '--']);
+  if (merge) git(dir, ['merge', '-q', '--ff-only', '--no-overwrite-ignore', `refs/heads/${b.name}`]);
+}
+
 export interface GitCheck {
   /** The folder is the top of its own repository. */
   repo: boolean;
@@ -114,8 +150,9 @@ const SECRET_NAME = /(^|\/)(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(
 /**
  * Reads, never changes, the git state of a folder the person already works in, before the studio commits there:
  * things that make a start unsafe (an operation half done, no branch, a nested repository) and things to accept first.
+ * `ownBranch`: a run that changes files makes its own branch, so the texts say where the commits go.
  */
-export function gitCheck(dir: string): GitCheck {
+export function gitCheck(dir: string, ownBranch = false): GitCheck {
   const t = (args: string[]) => { try { return text(dir, args); } catch { return null; } };
   const real = fs.realpathSync(dir);
   const top = t(['rev-parse', '--show-toplevel']);
@@ -136,7 +173,7 @@ export function gitCheck(dir: string): GitCheck {
       (line.startsWith('??') ? c.untracked : c.changed).push(name);
     }
     c.secretLike = c.untracked.filter((f) => SECRET_NAME.test(f));
-    if (c.changed.length || c.untracked.length) c.confirm.push(`未コミットの変更 ${c.changed.length} 件と、まだ追加していないファイル ${c.untracked.length} 件があります。始めると、studio の最初のコミット（「studio: before round 1」）にまとめて入ります。分けておきたいときは、先に自分でコミットしてください。`);
+    if (c.changed.length || c.untracked.length) c.confirm.push(`未コミットの変更 ${c.changed.length} 件と、まだ追加していないファイル ${c.untracked.length} 件があります。コードを変える実行を始めると、${ownBranch ? '専用のブランチの' : 'studio の'}最初のコミット（「studio: before round 1」）にまとめて入ります${ownBranch ? '。元のブランチに戻ると、作業フォルダからは見えなくなります' : ''}（点検と全体レビューはコミットせず、最後のコミットの版を見ます）。分けておきたいときは、先に自分でコミットしてください。`);
     if (c.secretLike.length) c.confirm.push(`秘密らしいファイル（${c.secretLike.slice(0, 5).join('、')}${c.secretLike.length > 5 ? ' ほか' : ''}）が無視の設定（.gitignore）に入っていません。始めるとコミットに入ります（studio は push しません）。`);
     if (!c.head) c.info.push('まだコミットがありません。始めると今の中身が最初のコミットになります。');
     c.upstream = t(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
@@ -145,9 +182,10 @@ export function gitCheck(dir: string): GitCheck {
       if (lr) { const [a, b] = lr.split(/\s+/).map(Number); c.ahead = a ?? 0; c.behind = b ?? 0; }
       if (c.behind) c.confirm.push(`最後に取得した情報では、${c.upstream} より ${c.behind} 件遅れています（studio は取得も push もしません）。新しい状態で始めたいときは、先に pull してください。`);
     }
-    if (c.branch) c.info.push(`studio のコミットは、今のブランチ「${c.branch}」に積まれます（新しいブランチは作りません。push もしません）。`);
+    if (c.branch) c.info.push(ownBranch ? `コードを変える実行は、今のブランチ「${c.branch}」から専用のブランチ（studio/<実行の名前>）を作り、そこにコミットします（「${c.branch}」には積みません。push もしません）。`
+      : `studio のコミットは、今のブランチ「${c.branch}」に積まれます（新しいブランチは作りません。push もしません）。`);
   }
-  c.fingerprint = createHash('sha1').update(JSON.stringify([c.repo, c.head, c.branch, c.changed, c.untracked, c.behind])).digest('hex').slice(0, 16);
+  c.fingerprint = createHash('sha1').update(JSON.stringify([c.repo, c.head, c.branch, c.changed, c.untracked, c.behind, ...(ownBranch ? ['own'] : [])])).digest('hex').slice(0, 16);
   return c;
 }
 

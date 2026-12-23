@@ -298,6 +298,21 @@ function questionsCard(name, id, qs, inspect) {
     ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, inspect ? '選んで点検を終える' : '答えて再開'), msg));
 }
 
+/** After a run on its own branch: what is on it, and the two ways back to the person's branch. */
+function ownBranchCard(name, id, o) {
+  const go = (action) => async () => { await api('POST', '/api/run-branch', { project: name, id, action }); render(); };
+  const back = o.current === o.name;
+  return h('div', { class: 'card' }, h('h2', {}, '専用のブランチ'),
+    h('p', { class: 'small' }, `この実行は「${o.from}」から作ったブランチ「${o.name}」で作業しました。`,
+      o.commits ? `「${o.from}」にまだ無いコミットが ${o.commits} 件あります。` : `コミットはすべて「${o.from}」に入っています。`, back ? 'いま作業フォルダは、この専用のブランチにいます。' : `いま作業フォルダは「${o.current || 'ブランチなし'}」にいます。`),
+    o.commits && !o.canMerge ? h('p', { class: 'small warn' }, `「${o.from}」が先に進んでいるので、ここからは取り込めません。自分でマージしてください。`) : null,
+    o.clean ? null : h('p', { class: 'small warn' }, '未コミットの変更があるので、切り替えられません。先にコミットするか、元に戻してください。'),
+    o.clean && (back || o.canMerge) ? h('div', { class: 'row' },
+      o.canMerge ? twoPress(`「${o.from}」に取り込む`, () => `取り込んで「${o.from}」に切り替える`, go('merge')) : null,
+      back ? twoPress(`取り込まずに「${o.from}」に戻る`, () => `「${o.from}」に切り替える`, go('back')) : null) : null,
+    h('p', { class: 'small muted' }, `どちらを選んでも「${o.name}」は残ります。要らなくなったら git branch -D ${o.name} で消せます。push はしません。`));
+}
+
 /** After a finished inspection: start a quick fix of the findings the person chose (two presses, with a cap). */
 function fixCard(name, id, s, d, pay) {
   const fixId = `${id}-fix`;
@@ -308,6 +323,7 @@ function fixCard(name, id, s, d, pay) {
   const go = twoPress('修正を始める', () => payAsk(pay, cap.value, '修正する'), async () => { const r = await api('POST', '/api/fix', { project: name, id, maxCostUsd: Number(cap.value) }); location.hash = `#/r/${enc(name)}/${enc(r.id)}`; });
   return h('div', { class: 'card' }, h('h2', {}, '選んだ指摘を直す'),
     h('p', { class: 'small muted' }, '「直す」を選んだ指摘を、作業フォルダで「小さな修正」の進め方で直します。指摘ごとに再現してから最小の変更で直し、直す前は落ちて直したあとは通るテストを足します。監査役が、指摘ごとに再現しなくなったか、前に通っていたテストが通るか、ほかが変わっていないかを確かめます。変更が広がったときは新規構築の進め方へ自動で移ります。作業フォルダが点検した版のままでないと始められません。' + payNote(pay)),
+    d.project.inPlace ? h('p', { class: 'small' }, d.project.options.ownBranch ? '専用のブランチを作って、そこで直します。' : '今のブランチに直接コミットします。専用のブランチで直したいときは、プロジェクトの「次を始める」の「作業フォルダの git」で選べます。') : null,
     h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go));
 }
 
@@ -415,7 +431,7 @@ async function runView(show, name, id, tab = '') {
     const lastRun = runs.length ? runs[runs.length - 1][1] : null;
     /** Who a log belongs to: a role at work, else the one that ended last. */
     const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
-    show(top, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
+    show(top, after, d.ownBranch && s.final && !d.stoppable ? ownBranchCard(name, id, d.ownBranch) : null, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
       isInspect(s) && s.final?.kind === 'done' && d.files.includes('loop/fix-request.md') && !d.stoppable ? fixCard(name, id, s, d, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1)));
     return running || d.stoppable ? 4000 : 15000;
   }

@@ -51,6 +51,8 @@ export interface ProjectOptions {
   vmNote: string;
   /** The project's own test command (e.g. `swift test --no-parallel`): run once on the starting version in the VM. */
   testCmd?: string;
+  /** Each run that changes files works on a branch of its own. Absent = on the current branch. */
+  ownBranch?: true;
   /** Approved skills of the person's library (skillLibrary.ts) for the makers and for the auditor. */
   skills?: { build: string[]; audit: string[] };
   /** Rules (rules.ts) this project always or never uses; the others go by the files in the work folder. */
@@ -144,6 +146,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (!d.preset) delete d.preset; else if (typeof d.preset !== 'string' || !PRESET_ID.test(d.preset)) errs.push('モデルの組み合わせの選び方が正しくありません');
   for (const k of ['singleBuilder', 'specReview', 'codeReview', 'council'] as const) d[k] = d[k] === true;
   if (d.learn !== false) delete d.learn;
+  if (d.ownBranch !== true) delete d.ownBranch;
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
   if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('費用の上限は0より大きく100ドルまでにしてください');
   if (!(Number.isInteger(d.maxRounds) && d.maxRounds >= 1 && d.maxRounds <= 10)) errs.push('巡数の上限は1〜10にしてください');
@@ -429,6 +432,7 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   a.push(...toolArgs(o));
   if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
   if (o.testCmd) a.push('--test-cmd', o.testCmd);
+  if (o.ownBranch) a.push('--own-branch');
   return a;
 }
 
@@ -450,6 +454,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   if (o.council === false) a.push('--no-council');
   a.push(...toolArgs(o));
   if (o.vm) a.push('--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : []));
+  if (o.ownBranch) a.push('--own-branch');
   if (choice) {
     a.push('--playbook', choice.team.playbook, '--team', choice.teamFile);
     if (choice.requestFile) a.push('--request', choice.requestFile);

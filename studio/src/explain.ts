@@ -113,6 +113,12 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
     }
     case 'workdir-changed': {
       const m = /moved from branch (.+) to (.+) during the run/.exec(f.detail);
+      const own = /^could not make the branch (\S+): (.*)$/.exec(f.detail);
+      if (own) return {
+        tone: 'stop', title: '専用のブランチを作れなかったので止めました',
+        lines: [`ブランチ「${own[1]}」を作れませんでした（git の答え: ${own[2]}）。`, '同じ名前のブランチが残っていないか、git の状態を確かめてから「続きから再開」を押してください。役はまだ動いていません。', cost],
+        actions: [{ kind: 'resume', label: '続きから再開' }],
+      };
       return {
         tone: 'stop', title: '作業フォルダのブランチが変わったので止めました',
         lines: [

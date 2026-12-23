@@ -31,7 +31,7 @@ import { answersPath, type LoopContext } from './loop.ts';
 import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
 import { prepareFix } from './fixFromInspection.ts';
-import { gitCheck, headOf, isClean } from './gitOps.ts';
+import { gitCheck, headOf, isClean, leaveOwnBranch, ownBranchState } from './gitOps.ts';
 import { explainRun, probeJa } from './explain.ts';
 import { REOPENABLE } from './loopState.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
@@ -157,7 +157,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   // A project in the person's own folder: before anything that may commit there, its git state must be safe, and what
   // needs accepting (uncommitted work, possible secrets, being behind) must have been accepted for exactly this state.
   const gitAckFile = (runsRoot: string) => path.join(inputsDir(runsRoot), 'git-ack.json');
-  const gitState = (p: Project) => { try { return gitCheck(p.workdir); } catch { throw new HttpError(409, `作業フォルダが見つかりません: ${p.workdir}`); } };
+  const gitState = (p: Project) => { try { return gitCheck(p.workdir, p.options.ownBranch); } catch { throw new HttpError(409, `作業フォルダが見つかりません: ${p.workdir}`); } };
+  const runBranch = (s: ReturnType<typeof readState>) => (s?.fromBranch && s.branch ? ownBranchState(s.config.workdir, s.branch, s.fromBranch) : null);
   const gitGate = (runsRoot: string) => {
     const p = readProject(runsRoot);
     if (!p?.inPlace) return;
@@ -235,6 +236,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
+        ownBranch: runBranch(readState(runRoot)),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
         explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null),
       };
@@ -438,7 +440,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const check = gitState(p);
       let ack: { fingerprint?: string; at?: string } | null = null;
       try { ack = JSON.parse(fs.readFileSync(gitAckFile(runsRoot), 'utf8')); } catch { /* none */ }
-      return { inPlace: true, workdir: p.workdir, check, accepted: !check.confirm.length || ack?.fingerprint === check.fingerprint };
+      return { inPlace: true, workdir: p.workdir, ownBranch: p.options.ownBranch === true, check, accepted: !check.confirm.length || ack?.fingerprint === check.fingerprint };
     },
     'POST /api/git-ack': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
@@ -448,6 +450,16 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (c.blocking.length) throw new HttpError(409, c.blocking.join(' '));
       if (b?.fingerprint !== c.fingerprint) throw new HttpError(409, '確かめた後に作業フォルダの状態が変わりました。もう一度確かめてください');
       fs.writeFileSync(gitAckFile(runsRoot), JSON.stringify({ fingerprint: c.fingerprint, at: new Date().toISOString(), accepted: c.confirm }, null, 2) + '\n');
+      return { ok: true };
+    },
+    // After a run on its own branch: back to the person's branch, or that branch takes the work in first. Nothing is deleted or pushed.
+    'POST /api/run-branch': (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
+      const o = runBranch(readState(runRoot));
+      if (!o) throw new HttpError(409, 'この実行の専用のブランチか、元のブランチが見つかりません');
+      if (b?.action !== 'back' && b?.action !== 'merge') throw new HttpError(400, '操作の指定が正しくありません');
+      try { leaveOwnBranch(readState(runRoot)!.config.workdir, o, b.action === 'merge'); } catch (e) { throw new HttpError(409, (e as Error).message.trim().split('\n').pop()!); }
       return { ok: true };
     },
     'POST /api/project-title': (_q, b) => {

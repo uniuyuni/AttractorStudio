@@ -319,7 +319,7 @@ async function importView(show) {
   } }, '写して登録する');
   show(h('h1', {}, '既存のフォルダを取り込む'),
     h('p', { class: 'small muted' }, `元のフォルダは読むだけで変えません。写しは ${def.root}/<名前>（または指定した場所）に置き、役はその写しだけで作業します。登録すると、点検・小さな修正・リファクタリング・テスト追加・構成整理・診断を始められます。`),
-    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row' }, src, check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', { class: 'check' }, inPlace, '写さずに、このフォルダで直接作業する（実行の前に git の状態を確かめ、今のブランチにコミットを積みます。新しいブランチは作りません）'), h('label', {}, '写しを置く場所'), folder, h('label', {}, '最初の点検で見てほしいこと'), req,
+    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row' }, src, check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', { class: 'check' }, inPlace, '写さずに、このフォルダで直接作業する（実行の前に git の状態を確かめ、今のブランチにコミットを積みます。登録したあと「次を始める」で、実行ごとに専用のブランチを作る設定にもできます）'), h('label', {}, '写しを置く場所'), folder, h('label', {}, '最初の点検で見てほしいこと'), req,
       h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)), go, msg));
   return 0;
 }
@@ -407,6 +407,9 @@ async function gitCard(name) {
   if (!g.inPlace) return null;
   const c = g.check;
   const msg = h('span', { class: 'small' });
+  const own = h('input', { type: 'checkbox', checked: g.ownBranch, onchange: async () => {
+    try { await api('POST', '/api/project-options', { project: name, options: { ownBranch: own.checked } }); render(); } catch (e) { own.checked = g.ownBranch; msg.textContent = e.message; msg.className = 'err'; }
+  } });
   const files = (title, list) => list.length ? h('details', { 'data-key': `git|${name}|${title}` }, h('summary', { class: 'small' }, `${title}（${list.length} 件）`),
     h('pre', {}, list.slice(0, 200).join('\n') + (list.length > 200 ? `\n…ほか ${list.length - 200} 件` : ''))) : null;
   const accept = c.confirm.length && !c.blocking.length && !g.accepted ? h('button', { class: 'primary', onclick: async () => {
@@ -416,7 +419,8 @@ async function gitCard(name) {
   const ok = !c.blocking.length && (!c.confirm.length || g.accepted);
   return h('div', { class: `card ${ok ? '' : 'ask'}` },
     h('div', { class: 'row spread' }, h('h2', {}, '作業フォルダの git'), h('button', { class: 'quiet', onclick: () => render() }, '確かめ直す')),
-    h('p', { class: 'small muted' }, `${g.workdir} を写さずに使っています。実行は始める前と区切りごとにこのフォルダへコミットし、後退した巡は戻します（戻す前に、studio が作っていない変更は refs/studio/kept/ に残します）。実行中はこのフォルダで作業したり、ブランチを切り替えたりしないでください。`),
+    h('p', { class: 'small muted' }, `${g.workdir} を写さずに使っています。コードを変える実行は、始める前と区切りごとにこのフォルダへコミットし、後退した巡は戻します（戻す前に、studio が作っていない変更は refs/studio/kept/ に残します）。実行中はこのフォルダで作業したり、ブランチを切り替えたりしないでください。`),
+    h('label', { class: 'check' }, own, 'コードを変える実行は、専用のブランチ（studio/<実行の名前>）を作って作業する（次の実行から。点検と全体レビューでは作りません）'),
     h('p', { class: 'small' }, head),
     c.blocking.length ? h('div', {}, h('p', { class: 'err' }, '始められません:'), h('ul', {}, c.blocking.map((x) => h('li', { class: 'err' }, x)))) : null,
     c.confirm.length ? h('div', {}, h('p', { class: g.accepted ? 'small muted' : 'warn' }, g.accepted ? '次のことは確認済みです:' : '始める前に確認してください:'), h('ul', {}, c.confirm.map((x) => h('li', { class: 'small' }, x)))) : null,

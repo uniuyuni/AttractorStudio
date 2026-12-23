@@ -51,6 +51,8 @@ export interface LoopConfig {
   /** Whole-project review: which reviewers look at it (review.ts); absent = all. */
   reviewers?: string[];
   /** The playbook this run follows (catalog/playbooks); absent = build. */
+  /** Work on a branch of its own (studio/<run id>), made from the current one before the first commit. */
+  ownBranch?: boolean;
   playbook?: string;
   /** Where the run moves on its own when its work grows (e.g. a quick fix that turns out large); cleared once used. */
   escalateTo?: { to: string; changedFilesOver: number; build: RoleConfig; coder: RoleConfig; council?: LoopConfig['council'] };
@@ -156,6 +158,8 @@ export interface LoopState {
   rechecks?: SafetyRecheck[];
   /** The branch the run started on; a switch during the run stops it. null = the folder was not on a branch. */
   branch?: string | null;
+  /** With LoopConfig.ownBranch: the branch the run's own one was made from. */
+  fromBranch?: string;
   /** What was in the folder before each restore, kept under refs/studio/kept/*. */
   kept?: { ref: string; at: string; why: string }[];
   /** Advisory roles (reviews, research, council seats) that were left out because their preflight failed. */

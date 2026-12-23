@@ -69,6 +69,7 @@ const USAGE = `usage:
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
+              [--own-branch]  (work on a new branch studio/<id>, made from the current one)
               [--compare-base]  (the auditor also gets the starting version as .base/: for fixing an existing project)
               [--skills-root DIR --skill-build NAME... --skill-audit NAME...]  (approved skills of the library DIR/skills)
               [--test-cmd CMD]  (with --compare-base and --vm: the studio runs CMD once on the starting version in a VM
@@ -137,7 +138,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'compare-base': { type: 'boolean' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   vendor: { type: 'string' }, 'skills-root': { type: 'string' }, 'skill-build': { type: 'string', multiple: true }, 'skill-audit': { type: 'string', multiple: true },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
@@ -373,6 +374,7 @@ async function main(): Promise<number> {
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           ...(pb.id === 'review' ? { reviewers: reviewersOf(v.reviewer).map((r) => r.id) } : {}),
           playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
+          ...(v['own-branch'] ? { ownBranch: true } : {}),
           ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, renderCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
-import { branchOf, changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, keepBeforeRestore, restoreTo } from './gitOps.ts';
+import { branchOf, changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, keepBeforeRestore, restoreTo, startBranch } from './gitOps.ts';
 import { renderStatus, STATUS_MARK } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
@@ -463,6 +463,23 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
   }
   delete s.running; delete s.planWait; // what an earlier process left there is over
   saveState(dir, s);
+
+  // The person asked for a branch of its own: made before the first commit, so theirs stays as it is.
+  if (cfg.ownBranch && !isInspection(cfg.playbook) && !s.final && s.attempts.length === 0 && s.branch === undefined) {
+    const own = `studio/${s.runId}`;
+    try {
+      ensureRepo(cfg.workdir);
+      try { headOf(cfg.workdir); } catch { commitAll(cfg.workdir, 'studio: before round 1 (first commit)'); } // a branch needs a commit to start from
+      const now = branchOf(cfg.workdir);
+      if (!now) throw new Error('the folder is on no branch');
+      if (now !== own || !s.fromBranch) { // else it was made just before the studio was cut off
+        s.fromBranch = now; save();
+        startBranch(cfg.workdir, own);
+      }
+      s.branch = own; save();
+      deps.log(`  working on its own branch ${own}, made from ${s.fromBranch}`);
+    } catch (e) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: `could not make the branch ${own}: ${(e as Error).message.trim().split('\n').pop()}` }); }
+  }
 
   // The starting version's tests, run once by the studio in the VM: every role gets the result instead of running them again.
   const baseTests = baselinePath(dir);
