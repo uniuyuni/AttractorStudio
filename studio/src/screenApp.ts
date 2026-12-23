@@ -24,7 +24,8 @@ const s = (p: string) => JSON.stringify(p);
 /**
  * What the app may do: draw, compute, read the system, and use its own home, the work folder and its own copy.
  * Not: the network, the person's files, other apps (opening, scripting, their clipboard, keys and clicks), the
- * keychain, and macOS's permission prompts, which would appear on the person's real screen.
+ * keychain. The permission service (tccd) stays open: without it Agent Screen never gets the app's window. So a macOS
+ * permission prompt of the app can appear on the person's screen, under the name of the copy.
  */
 export function appProfile(o: { app: string; home: string; workdir: string; systemDirs?: string[] }): string {
   const mine = [o.home, o.workdir, ...(o.systemDirs ?? [])];
@@ -37,7 +38,7 @@ export function appProfile(o: { app: string; home: string; workdir: string; syst
     '(deny file-write*)', `(allow file-write* ${own} (literal "/dev/null") (literal "/dev/dtracehelper") (literal "/dev/tty"))`,
     '(deny lsopen)', '(deny appleevent-send)', '(deny job-creation)', '(deny hid-control)', '(deny device-camera)', '(deny device-microphone)',
     '(deny signal)', '(allow signal (target same-sandbox))',
-    '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.pasteboard.1") (global-name "com.apple.tccd") (global-name "com.apple.tccd.system"))',
+    '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.pasteboard.1"))',
   ].join('\n') + '\n';
 }
 

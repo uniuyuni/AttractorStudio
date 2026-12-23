@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { GuestHost } from '../src/broker.ts';
 import { newestShot } from '../src/activity.ts';
 import { pathTokens } from '../src/pathScope.ts';
-import { checkScreen, connect, planScreen, SCREEN_DIR, ScreenBroker, screenNote, type ScreenSession } from '../src/screen.ts';
+import { AGENT_SCREEN, checkScreen, connect, planScreen, SCREEN_DIR, ScreenBroker, screenNote, type ScreenSession } from '../src/screen.ts';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'screen-test-')));
 
@@ -21,10 +21,10 @@ test('planScreen: only the fixed actions, with checked arguments', () => {
   assert.deepEqual(pathTokens(".studio-screen/screen type '~/secret'"), []);
 });
 
-interface World { calls: [string, Record<string, unknown>][]; host: string[][]; alive: boolean; ended: string[] }
+interface World { calls: [string, Record<string, unknown>][]; host: string[][]; alive: boolean; agent: boolean; ended: string[] }
 /** A Mac and an Agent Screen that behave as the real ones did, with the faults a test asks for. */
-function make(o: { locked?: boolean; unconfined?: boolean; slow?: boolean; pending?: boolean; noPermission?: boolean; failed?: boolean } = {}) {
-  const wd = tmp(); const home = tmp(); const w: World = { calls: [], host: [], alive: false, ended: [] };
+function make(o: { locked?: boolean; unconfined?: boolean; slow?: boolean; pending?: boolean; noPermission?: boolean; openBefore?: boolean; failed?: boolean } = {}) {
+  const wd = tmp(); const home = tmp(); const w: World = { calls: [], host: [], alive: false, agent: !!o.openBefore, ended: [] };
   fs.writeFileSync(path.join(wd, 'App'), 'x');
   const prog = Buffer.alloc(32 + 72); prog.writeUInt32BE(0xcffaedfe, 0); prog.writeUInt32LE(2, 12); prog.writeUInt32LE(1, 16); prog.writeUInt32LE(0x19, 32); prog.writeUInt32LE(72, 36);
   let exe = '';
@@ -38,6 +38,8 @@ function make(o: { locked?: boolean; unconfined?: boolean; slow?: boolean; pendi
         fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, prog); fs.writeFileSync(path.join(dir, 'exe.txt'), 'App\n');
         return { code: 0, out: '' };
       }
+      if (bin === '/bin/ps' && args.at(-1) === 'pid=,args=') return { code: 0, out: w.agent ? `  77 ${AGENT_SCREEN}\n` : '' };
+      if (bin === '/bin/kill' && args[1] === '77') { w.agent = false; w.ended.push('agent'); return { code: 0, out: '' }; }
       if (bin === '/bin/ps') return { code: 0, out: `    1 /sbin/launchd\n${w.alive ? `  321 ${exe}\n` : ''}` };
       if (bin === '/bin/kill') { assert.deepEqual(args.slice(1), ['321']); w.alive = false; w.ended.push('app'); return { code: 0, out: '' }; }
       return o.unconfined ? { code: 1, out: 'network open' } : { code: 0, out: 'confined' };
@@ -63,7 +65,7 @@ function make(o: { locked?: boolean; unconfined?: boolean; slow?: boolean; pendi
     },
     async close() { w.ended.push('session'); },
   };
-  const broker = new ScreenBroker({ workdir: wd, logFile: path.join(tmp(), 's.log'), host, pollMs: 10, connect: async () => session, home, personHome: tmp() });
+  const broker = new ScreenBroker({ workdir: wd, logFile: path.join(tmp(), 's.log'), host, pollMs: 10, connect: async () => { w.agent = true; return session; }, home, personHome: tmp() });
   return { wd, home, w, broker };
 }
 
@@ -88,7 +90,7 @@ test('ScreenBroker: nothing before the first open, a full pass, and at the end t
   await broker.handle(['open', 'App']);
   w.ended.length = 0;
   await broker.stop();
-  assert.deepEqual(w.ended, ['app', 'watch', 'display', 'session']);
+  assert.deepEqual(w.ended, ['app', 'watch', 'display', 'session', 'agent']);
   assert.deepEqual(fs.readdirSync(path.join(home, 'apps')), []);
 });
 
@@ -114,6 +116,12 @@ test('ScreenBroker: a locked screen, a missing permission, a failed start and an
   w.alive = false;
   assert.match((await broker.handle(['shot', 'a'])).out, /ended by itself/);
   await broker.discard();
+});
+
+test('ScreenBroker: an Agent Screen that the person had open stays open', async () => {
+  const { w, broker } = make({ openBefore: true });
+  await broker.handle(['open', 'App']); await broker.stop();
+  assert.ok(w.agent && w.ended.includes('session'));
 });
 
 test("ScreenBroker: an action that would need the person's pointer is taken back", async () => {

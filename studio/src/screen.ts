@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Broker, int, name, type GuestHost, type HostResult } from './broker.ts';
 import { cacheDir, studioHome } from './places.ts';
-import { writePlain } from './safeFs.ts';
+import { readPlain, writePlain } from './safeFs.ts';
 import { confinementProblem, nativeTools, pidsOf, stageApp, type StagedApp } from './screenApp.ts';
 
 export const SCREEN_DIR = '.studio-screen';
@@ -175,6 +175,38 @@ export class ScreenBroker extends Broker {
     const r = await s.call('end_display', { display_id: this.display }, 15_000).catch((e: Error) => ({ text: e.message }));
     this.log(`display ended: ${r.text.slice(0, 300)}`);
     await s.close();
+    await this.quitAgentScreen();
+  }
+
+  /** The running Agent Screen: the menu bar app, and the sessions other roles have open. */
+  private async agentScreen(): Promise<{ app: number[]; sessions: number }> {
+    const r = await this.host.run('/bin/ps', ['-axww', '-o', 'pid=,args='], 10_000);
+    const mine = r.out.split('\n').flatMap((l) => { const m = /^\s*(\d+)\s+(.*)$/.exec(l); return m && m[2]!.startsWith(AGENT_SCREEN) ? [{ pid: Number(m[1]), rest: m[2]!.slice(AGENT_SCREEN.length).trim() }] : []; });
+    return { app: mine.filter((p) => p.rest !== 'mcp').map((p) => p.pid), sessions: mine.filter((p) => p.rest === 'mcp').length };
+  }
+
+  /** Its displays can outlive the session until the app itself ends. So the last role to leave ends the app, but only one that the studio started. */
+  private async quitAgentScreen(): Promise<void> {
+    const mark = path.join(this.home, 'agent-screen.pid');
+    const { app, sessions } = await this.agentScreen();
+    const pid = Number(readPlain(mark) ?? 0);
+    if (!app.includes(pid)) { fs.rmSync(mark, { force: true }); if (app.length) this.log('Agent Screen was open before; it stays open'); return; }
+    if (sessions) return;
+    fs.rmSync(mark, { force: true });
+    await this.host.run('/bin/kill', ['-TERM', String(pid)], 5000);
+    this.log('Agent Screen, started for this, has been ended');
+  }
+
+  private async join(): Promise<ScreenSession> {
+    const before = await this.agentScreen();
+    const s = await this.connect();
+    if (before.app.length || before.sessions) return s;
+    for (let i = 0; i < 20; i++) {
+      const pid = (await this.agentScreen()).app[0];
+      if (pid) { writePlain(this.home, 'agent-screen.pid', String(pid)); break; }
+      await this.host.sleep(250);
+    }
+    return s;
   }
 
   private async quitApp(): Promise<void> {
@@ -206,7 +238,7 @@ export class ScreenBroker extends Broker {
     const app = await stageApp({ workdir: this.workdir, rel, stages, personHome: this.personHome, tools, host: this.host });
     this.app = app;
     try {
-      this.session ??= await this.connect();
+      this.session ??= await this.join();
       const d = await this.session.call('create_display', { title: 'studio の画面確認', width: WIDTH, height: HEIGHT }, 60_000);
       if (d.isError) throw new Error(d.text);
       this.display = (JSON.parse(d.text) as { display_id: number }).display_id;

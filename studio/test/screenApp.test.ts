@@ -38,6 +38,7 @@ test('programs that would run before or without the confinement are refused', ()
 test('the profile closes the network, the home folder, other apps and prompts; it opens three folders', () => {
   const p = appProfile({ app: '/Users/me/.attractorstudio/cache/screen/app-1/Test.app', home: '/Users/me/.attractorstudio/cache/screen/app-1/home', workdir: '/Users/me/Projects/x' });
   for (const line of ['(deny network*)', '(deny lsopen)', '(deny appleevent-send)', '(deny hid-control)', '(deny file-write*)']) assert.ok(p.includes(line), line);
+  assert.ok(!p.includes('tccd'), 'without the permission service Agent Screen gets no window');
   assert.match(p, /deny file-read\* \(subpath "\/Users"\)/);
   assert.match(p, /allow file-write\* \(subpath "[^"]+home"\) \(subpath "\/Users\/me\/Projects\/x"\)/);
   assert.ok(!/allow file-(read|write)\* [^\n]*\(subpath "\/Users\/me"\)/.test(p));
