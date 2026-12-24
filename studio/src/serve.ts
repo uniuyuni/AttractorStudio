@@ -34,8 +34,10 @@ import { openRunDir } from './runDir.ts';
 import { archiveProject, deleteArchive, deleteProject, listArchives, projectParts, restoreProject } from './archive.ts';
 import { chainAlive, chainGui, chainLog, chainOf, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, saveChain } from './fixChain.ts';
 import { chosenIn } from './fixFromInspection.ts';
-import { gitCheck, leaveOwnBranch, ownBranchState } from './gitOps.ts';
+import { gitCheck } from './gitOps.ts';
+import { branchWork, goBack, mainBranch, push, takeIn, type Taken } from './branchWork.ts';
 import { explainRun, probeJa } from './explain.ts';
+import { runReport } from './report.ts';
 import { raisable, REOPENABLE } from './loopState.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
 import { playbook } from './catalog.ts';
@@ -161,7 +163,23 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   // needs accepting (uncommitted work, possible secrets, being behind) must have been accepted for exactly this state.
   const gitAckFile = (runsRoot: string) => path.join(inputsDir(runsRoot), 'git-ack.json');
   const gitState = (p: Project) => { try { return gitCheck(p.workdir, p.options.ownBranch); } catch { throw new HttpError(409, `作業フォルダが見つかりません: ${p.workdir}`); } };
-  const runBranch = (s: ReturnType<typeof readState>) => (s?.fromBranch && s.branch ? ownBranchState(s.config.workdir, s.branch, s.fromBranch) : null);
+  const takenFile = (runRoot: string) => path.join(runRoot, 'loop', 'taken-in.json');
+  /**
+   * The branch a finished run worked on, and the one to take it into: where the studio made it from (this run or an
+   * earlier one of the project that made it), else main.
+   */
+  const workOf = (runRoot: string) => {
+    const s = readState(runRoot);
+    if (!s?.final || !s.branch || !s.attempts?.length) return null;
+    const runs = path.dirname(runRoot);
+    const from = s.fromBranch ?? fs.readdirSync(runs).map((id) => readState(path.join(runs, id))).find((x) => x?.fromBranch && x.branch === s.branch)?.fromBranch ?? mainBranch(s.config.workdir);
+    const w = branchWork(s.config.workdir, s.branch, from);
+    if (!w) return null;
+    let taken: Taken | null = null;
+    try { taken = JSON.parse(fs.readFileSync(takenFile(runRoot), 'utf8')) as Taken; } catch { /* not taken in */ }
+    // A squashed branch never looks merged to git: what was taken in is on record.
+    return { ...w, taken: taken && taken.head === w.head ? { ...taken, undo: w.fromHead === taken.after } : null, checked: s.final.kind === 'done' };
+  };
   const gitGate = (runsRoot: string) => {
     const p = readProject(runsRoot);
     if (!p?.inPlace) return;
@@ -212,8 +230,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const fixesOf = (runRoot: string) => {
     if (!fs.existsSync(path.join(runRoot, 'loop', 'fix-request.md'))) return null;
     const chain = chainView(runRoot);
-    if (chain) return { chain, groups: null, ownBranch: runBranch(readState(path.join(path.dirname(runRoot), chain.batches[0]!.runId))) };
-    try { const c = chosenIn(runRoot); return { chain: null, groups: groupFindings(c.chosen, c.verdicts).map((g) => g.map((f) => f.id)), ownBranch: null }; } catch { return null; }
+    if (chain) {
+      const workRun = chain.batches.filter((x) => x.status).at(-1)?.runId ?? chain.batches[0]!.runId; // all groups share one branch: the newest speaks for it
+      return { chain, groups: null, workRun, work: chain.running ? null : workOf(path.join(path.dirname(runRoot), workRun)) };
+    }
+    try { const c = chosenIn(runRoot); return { chain: null, groups: groupFindings(c.chosen, c.verdicts).map((g) => g.map((f) => f.id)), work: null }; } catch { return null; }
   };
   const skillGate = (p: Project) => {
     rolesOf(p.runsRoot);
@@ -257,7 +278,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
-        ownBranch: runBranch(readState(runRoot)),
+        work: workOf(runRoot), report: runReport(runRoot, readState(runRoot)),
         fixes: fixesOf(runRoot),
         chainOf: (() => { const c = chainOf(runRoot); return c ? { review: path.basename(c.reviewRoot), n: c.n, total: c.total } : null; })(),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
@@ -493,15 +514,34 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       fs.writeFileSync(gitAckFile(runsRoot), JSON.stringify({ fingerprint: c.fingerprint, at: new Date().toISOString(), accepted: c.confirm }, null, 2) + '\n');
       return { ok: true };
     },
-    // After a run on its own branch: back to the person's branch, or that branch takes the work in first. Nothing is deleted or pushed.
+    // After a run: back to the person's branch, or that branch takes the work in. Nothing is deleted; pushing is a press of its own.
     'POST /api/run-branch': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
-      const o = runBranch(readState(runRoot));
-      if (!o) throw new HttpError(409, 'この実行の専用のブランチか、元のブランチが見つかりません');
+      const w = workOf(runRoot);
+      if (!w?.from) throw new HttpError(409, 'この実行のブランチか、取り込む先のブランチが見つかりません');
       if (b?.action !== 'back' && b?.action !== 'merge') throw new HttpError(400, '操作の指定が正しくありません');
-      try { leaveOwnBranch(readState(runRoot)!.config.workdir, o, b.action === 'merge'); } catch (e) { throw new HttpError(409, (e as Error).message.trim().split('\n').pop()!); }
-      return { ok: true };
+      const dir = readState(runRoot)!.config.workdir;
+      try {
+        if (b.action === 'back') { goBack(dir, w); return { ok: true }; }
+        // What is taken in is what the person was shown, and an unchecked version only when they said so.
+        if (b.head !== w.head || b.fromHead !== w.fromHead) throw new Error('表示した後にブランチが変わりました。画面を新しくして、もう一度確かめてください');
+        if (w.taken) throw new Error('この変更は、もう取り込んであります');
+        if (!w.checked && b.unchecked !== true) throw new Error('この実行は完了していません。まだ確かめていない変更が入ります');
+        const ask = path.join(runRoot, 'loop', 'request.md');
+        const line = fs.existsSync(ask) ? fs.readFileSync(ask, 'utf8').split('\n').find((l) => l.trim() && !l.startsWith('#'))?.trim().slice(0, 200) : '';
+        const taken = takeIn(dir, w, { squash: b.squash === true, message: `studio: ${path.basename(runRoot)}${line ? `\n\n${line}` : ''}` });
+        fs.writeFileSync(takenFile(runRoot), JSON.stringify({ ...taken, at: new Date().toISOString() }, null, 2) + '\n');
+        return { ok: true };
+      } catch (e) { throw new HttpError(409, (e as Error).message.trim()); }
+    },
+    // The one thing that leaves this machine: a plain push of the commit that was shown, to the place that was shown.
+    'POST /api/run-push': async (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
+      const t = workOf(runRoot)?.pushes.find((x) => x.branch === b?.branch);
+      if (!t || t.head !== b?.head || t.remote !== b?.remote || t.url !== b?.url || t.remoteBranch !== b?.remoteBranch) throw new HttpError(409, '表示した後に、ブランチか送り先が変わりました。画面を新しくして、もう一度確かめてください');
+      try { return { said: await push(readState(runRoot)!.config.workdir, t) }; } catch (e) { throw new HttpError(409, (e as Error).message.trim()); }
     },
     'POST /api/project-title': (_q, b) => {
       try { return setTitle(runsRootOf(b?.project), b?.title); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, (e as Error).message); }
@@ -682,7 +722,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project|usage|archive)\.js$|^\/style\.css$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project|usage|archive|result)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];

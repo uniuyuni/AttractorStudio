@@ -29,6 +29,9 @@ export interface MutationResult {
   known: boolean;
 }
 
+/** What the person reads of an audit, in plain Japanese. */
+export interface ForPerson { summary: string; items: { id: string; text: string }[]; fixed: string[]; left: string[]; unchecked: string[] }
+
 export interface Audit {
   schema: 1;
   items: AuditItem[];
@@ -37,6 +40,7 @@ export interface Audit {
   mutations: MutationResult[];
   /** Re-checks of the previous audit's findings (absent in the first audit). */
   followUps?: FollowUp[];
+  forPerson?: ForPerson;
 }
 
 export const MIN_NEW_MUTATIONS = 3;
@@ -48,6 +52,15 @@ const SEVERITIES: readonly string[] = ['critical', 'major', 'minor'];
 const CLAIMS: readonly string[] = ['confirmed', 'refuted', 'unverifiable'];
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Read leniently: a slip in it must not cost a whole audit. Absent when there is no summary. */
+function forPersonOf(raw: unknown): ForPerson | null {
+  const o = raw as Record<string, unknown> | null;
+  if (typeof o !== 'object' || o === null || !isStr(o.summary)) return null;
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter(isStr) : []);
+  const items = (Array.isArray(o.items) ? o.items as Record<string, unknown>[] : []).filter((i) => isStr(i?.id) && isStr(i.text)).map((i) => ({ id: i.id as string, text: i.text as string }));
+  return { summary: o.summary, items, fixed: list(o.fixed), left: list(o.left), unchecked: list(o.unchecked) };
+}
 
 export interface AuditCheck {
   ok: boolean;
@@ -118,5 +131,6 @@ export function checkAudit(raw: unknown, criteria: Criteria, knownMutations: rea
     }
   }
   if (problems.length) return { ok: false, problems, audit: null };
-  return { ok: true, problems: [], audit: { schema: 1, items, findings, claimChecks, mutations, ...(followUps.length ? { followUps } : {}) } };
+  const forPerson = forPersonOf(o.forPerson);
+  return { ok: true, problems: [], audit: { schema: 1, items, findings, claimChecks, mutations, ...(followUps.length ? { followUps } : {}), ...(forPerson ? { forPerson } : {}) } };
 }

@@ -1,0 +1,57 @@
+/* The result of a finished run: the report for the person, and what to do with its branch (take it in, push). */
+
+const VERDICT_JA = { pass: '合格', partial: '一部だけ', fail: '不合格', unverifiable: '確かめられず' };
+const sizeText = (c) => `${c.files} ファイル、追加 ${c.added} 行、削除 ${c.removed} 行`;
+
+function reportCard(r, status) {
+  const list = (title, rows, cls = '') => (rows.length ? h('div', {}, h('h3', {}, title), h('ul', { class: cls }, rows.map((x) => h('li', {}, x)))) : null);
+  const whole = r.passed === r.total;
+  const head = status === 'done' ? `完了しました。必須の ${r.total} 項目がすべて合格です。` : `まだ完了していません。必須の ${r.total} 項目のうち、合格は ${r.passed} 項目です。`;
+  return h('div', { class: 'card report' }, h('h2', {}, '結果レポート'),
+    h('p', {}, h('b', { class: status === 'done' ? 'ok' : 'warn' }, status === 'done' || !whole ? head : `必須の ${r.total} 項目は合格していますが、まだ完了していません。`)),
+    r.upToDate ? null : h('p', { class: 'warn' }, 'このレポートは、最後に監査した版のものです。そのあとの変更は、まだ誰も確かめていません。'),
+    r.summary ? h('p', {}, r.summary) : null,
+    h('table', {}, h('tr', {}, h('th', {}, '項目'), h('th', {}, '判定'), h('th', {}, '確かめたこと')), r.items.map((i) => h('tr', {},
+      h('td', {}, i.text, i.required ? null : h('span', { class: 'small muted' }, '（必須ではない）')), h('td', { class: i.verdict === 'pass' ? 'ok' : 'warn' }, VERDICT_JA[i.verdict] || i.verdict),
+      h('td', { class: 'small' }, i.note || h('details', { 'data-key': `evidence|${r.auditFile}|${i.id}` }, h('summary', { class: 'muted' }, '監査役の記録（英語）'), i.evidence))))),
+    list('前の指摘のうち、直ったもの', r.fixed), list('残っている指摘', r.left), list('確かめられなかったこと', r.unchecked),
+    list('最後まで進まなかった工程', r.gaps, 'warn'),
+    r.plain ? null : h('p', { class: 'small muted' }, 'この実行は、日本語のレポートに対応する前のものなので、指摘が英語のままです。次の実行からは日本語で出ます。'),
+    h('p', { class: 'small muted' }, [r.change ? `変更: ${sizeText(r.change)}（コミット ${r.change.commit.slice(0, 8)}）` : null, `費用 ${usd(r.costUsd)}`, `${r.rounds} 巡`, `役が動いた時間 ${r.minutes} 分`, `元の記録は「記録」の ${r.auditFile}`].filter(Boolean).join(' ・ ')));
+}
+
+/** What git answered to a push, until the page is left. */
+const pushSaid = {};
+
+function branchCard(name, id, w) {
+  const t = w.taken;
+  const open = w.from && w.commits && !t;
+  if (!open && !t && !w.pushes.length && w.current === (w.from || w.name)) return null;
+  const act = (body) => async () => { await api('POST', '/api/run-branch', { project: name, id, ...body }); render(); };
+  const squash = h('input', { type: 'checkbox' });
+  const back = w.from && w.current === w.name ? twoPress(`「${w.from}」に戻る`, () => `取り込まずに「${w.from}」へ切り替える`, act({ action: 'back' }), 'quiet') : null;
+  const HOW = { forward: 'そのまま', merge: '両方の変更を合わせて', squash: '1つのコミットにまとめて' };
+  const key = `${name}|${id}`;
+  return h('div', { class: 'card' }, h('h2', {}, 'できた変更をどうするか'),
+    h('p', { class: 'small' }, w.from ? `この実行の変更は、ブランチ「${w.name}」にあります。` : `この実行の変更は、ブランチ「${w.name}」に直接入っています。`, w.current === w.name ? '' : `いま作業フォルダは「${w.current || 'ブランチなし'}」にいます。`),
+    t ? h('p', { class: 'small ok' }, `✓ 「${t.into}」に${HOW[t.how]}取り込みました。「${w.name}」は残してあります。`) : null,
+    t && t.undo && t.before !== t.after ? h('p', { class: 'small muted' }, '取り消したいとき（push する前だけ）は、ターミナルで: ', h('code', {}, `git switch ${t.into} && git reset --hard ${t.before.slice(0, 12)}`)) : null,
+    w.from && !w.commits && !t ? h('p', { class: 'small ok' }, `✓ 変更はすべて「${w.from}」に入っています。`) : null,
+    open ? h('div', {}, h('h3', {}, `「${w.from}」に取り込む`),
+      h('p', { class: 'small' }, `「${w.from}」にまだ無い変更: コミット ${w.commits} 件（${sizeText(w.size)}）`),
+      w.behind ? h('p', { class: 'small warn' }, `「${w.from}」も ${w.behind} 件進んでいます。両方の変更を合わせるので、取り込んだ後に一度テストしてください。ぶつかるときは、取り込まずに元へ戻します。`) : null,
+      w.checked ? null : h('p', { class: 'small warn' }, 'この実行は完了していません。まだ確かめていない変更も入ります。'),
+      w.clean ? h('div', {}, h('label', { class: 'check' }, squash, '1つのコミットにまとめる（途中の細かいコミットを残さない）'),
+        h('div', { class: 'row' }, twoPress(`「${w.from}」に取り込む`, () => `${w.checked ? '' : '確かめていない変更ごと、'}「${w.from}」を書き換える（もう一度押すと取り込みます）`, () => act({ action: 'merge', head: w.head, fromHead: w.fromHead, squash: squash.checked, ...(w.checked ? {} : { unchecked: true }) })(), w.checked ? 'primary' : 'danger'), back))
+        : h('p', { class: 'small warn' }, '作業フォルダに未コミットの変更があるので、取り込めません。先にコミットするか、元に戻してください。')) : back && w.clean ? h('div', { class: 'row' }, back) : null,
+    w.pushes.length ? h('div', {}, h('h3', {}, 'リモートに送る（push）'), w.pushes.map((p) => h('div', { class: 'push' },
+      h('p', { class: 'small' }, h('b', {}, `「${p.branch}」`), ` → ${p.remote} の「${p.remoteBranch}」${p.isNew ? '（リモートに新しく作ります）' : ''} `, h('code', {}, p.url)),
+      p.ahead ? h('details', { class: 'small', 'data-key': `push|${key}|${p.branch}` }, h('summary', {}, `送るコミット ${p.ahead} 件`), h('ul', {}, p.subjects.map((x) => h('li', {}, x)), p.ahead > p.subjects.length ? h('li', { class: 'muted' }, `ほか ${p.ahead - p.subjects.length} 件`) : null)) : null,
+      p.behind ? h('p', { class: 'small warn' }, `リモートに、手元に無いコミットが ${p.behind} 件あります。先に git pull してください。`)
+        : p.hook ? h('p', { class: 'small warn' }, 'push の前に動く設定（pre-push フック）があるので、ターミナルで送ってください: ', h('code', {}, `git push ${p.remote} ${p.branch}:${p.remoteBranch}`))
+          : twoPress(`「${p.branch}」を push`, () => `${p.remote} の「${p.remoteBranch}」へ送る（元に戻しにくい操作です）`, async () => {
+            const r = await api('POST', '/api/run-push', { project: name, id, branch: p.branch, head: p.head, remote: p.remote, url: p.url, remoteBranch: p.remoteBranch });
+            pushSaid[key] = { branch: p.branch, text: r.said }; render();
+          }, '')))) : null,
+    pushSaid[key] ? h('div', { role: 'status' }, h('p', { class: 'small ok' }, `✓ 「${pushSaid[key].branch}」を push しました。リモートの答え:`), h('pre', {}, pushSaid[key].text)) : null);
+}

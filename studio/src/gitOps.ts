@@ -31,6 +31,8 @@ function userSettings(): string[] {
   return excludes;
 }
 
+/** git as the studio runs it: none of the person's settings, no hooks. */
+export const runGit = (cwd: string, args: string[]): Buffer => git(cwd, args);
 function git(cwd: string, args: string[], input?: Buffer): Buffer {
   return execFileSync('git', [...IDENT, ...userSettings(), ...args], { cwd, env: GIT_ENV, input, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
 }
@@ -102,35 +104,12 @@ export function startBranch(dir: string, name: string): void {
   git(dir, ['checkout', '-q', '-b', name]);
 }
 
-export interface OwnBranch {
-  name: string;
-  /** The branch the run was started from. */
-  from: string;
-  /** Where the folder is now. */
-  current: string | null;
-  clean: boolean;
-  /** Commits on the run's branch that `from` does not have. */
-  commits: number;
-  /** `from` has not moved on, so taking the work in is only moving it forward (no merge to decide about). */
-  canMerge: boolean;
-}
-
-/** A run's own branch as it is now; null when it or the branch it came from is gone. */
-export function ownBranchState(dir: string, name: string, from: string): OwnBranch | null {
-  try {
-    const [behind, commits] = text(dir, ['rev-list', '--left-right', '--count', `refs/heads/${from}...refs/heads/${name}`]).split(/\s+/).map(Number);
-    return { name, from, current: branchOf(dir), clean: isClean(dir), commits: commits!, canMerge: commits! > 0 && behind === 0 };
-  } catch { return null; }
-}
-
-/** Back to the branch the run came from; with `merge`, that branch first takes in the run's commits. The run's branch stays. */
-export function leaveOwnBranch(dir: string, b: OwnBranch, merge: boolean): void {
-  if (!b.clean) throw new Error('作業フォルダに未コミットの変更があります。コミットするか、元に戻してからもう一度押してください');
-  if (b.current !== b.name && b.current !== b.from) throw new Error(`作業フォルダは、いま別のブランチ（${b.current ?? 'なし'}）にいます。「${b.name}」か「${b.from}」に切り替えてからもう一度押してください`);
-  if (merge && !b.canMerge) throw new Error(`「${b.from}」が先に進んでいるか、取り込むコミットがありません。自分でマージしてください`);
-  // An ignored file that the other branch tracks is never overwritten: git refuses instead.
-  if (b.current !== b.from) git(dir, ['checkout', '-q', '--no-overwrite-ignore', b.from, '--']);
-  if (merge) git(dir, ['merge', '-q', '--ff-only', '--no-overwrite-ignore', `refs/heads/${b.name}`]);
+export interface ChangeSize { files: number; added: number; removed: number }
+/** How much a range of commits (`a..b`, or `a...b` for b since it left a) changes. Binary files count as files only. */
+export function changeSize(dir: string, range: string): ChangeSize {
+  const rows = text(dir, ['diff', '--numstat', range, '--']).split('\n').filter(Boolean).map((l) => l.split('\t'));
+  const sum = (k: number) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
+  return { files: rows.length, added: sum(0), removed: sum(1) };
 }
 
 export interface GitCheck {

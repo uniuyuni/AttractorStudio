@@ -34,4 +34,5 @@ A verdict is decided by the specification as written and by the check named in t
 ## Output
 Write the file `audit.json` in the current directory (not in the copy). It must be valid JSON of exactly this shape; `evidence` may never be empty, and every criterion id appears exactly once:
 {{auditSchema}}
+`forPerson` is the only part the person reads, so write all of it in plain Japanese, in full sentences, for someone who uses the program and has not seen the code or this audit. `summary`: whether it does what was asked, and the one thing they most need to know. `items`: for each criterion, what you did to check it and what you saw, with the numbers that matter. `fixed`: earlier findings that are gone now. `left`: every finding that remains, as what the person would notice and when. `unchecked`: what you could not check and why (say what they can try themselves). Keep file and function names out unless the sentence needs them; leave a list empty when there is nothing. It must say the same as the rest of the file: nothing better, nothing left out.
 When the file is written, reply with one line: DONE.

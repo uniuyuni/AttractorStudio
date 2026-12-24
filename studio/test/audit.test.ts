@@ -118,3 +118,11 @@ test('audit: beyondSpec and followUps are kept; a malformed followUp makes the a
   assert.doesNotMatch(p, /odd with html blocks/); // beyond-spec findings are not re-litigated
   assert.match(p, /\.prev\//);
 });
+
+test('the words for the person are kept when usable; a slip in them never costs the audit', () => {
+  const a = audit({ A: 'pass', B: 'pass' });
+  const good = { summary: '直りました。', items: [{ id: 'A', text: '見ました。' }, { id: 'B' }], fixed: 'x', left: ['遅い', 3], unchecked: [] };
+  assert.deepEqual(checkAudit({ ...a, forPerson: good }, crit()).audit!.forPerson, { summary: '直りました。', items: [{ id: 'A', text: '見ました。' }], fixed: [], left: ['遅い'], unchecked: [] });
+  for (const bad of ['text', null, { items: [] }]) { const r = checkAudit({ ...a, forPerson: bad }, crit()); assert.ok(r.ok && !r.audit!.forPerson); }
+  assert.match(auditorPrompt({ spec: 'S', criteria: crit(), round: 1, prevAudit: null }), /"forPerson"/);
+});

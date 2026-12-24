@@ -39,7 +39,8 @@ export const AUDIT_SCHEMA_TEXT = `{
   "findings": [ { "severity": "critical|major|minor", "text": "...", "itemId": "F3 (optional)", "beyondSpec": false } ],
   "followUps": [ { "finding": "a finding of the previous audit", "status": "fixed|open", "evidence": "..." } ],
   "claimChecks": [ { "claim": "the builder's statement", "result": "confirmed|refuted|unverifiable", "evidence": "..." } ],
-  "mutations": [ { "description": "one specific line", "detected": true, "known": false } ]
+  "mutations": [ { "description": "one specific line", "detected": true, "known": false } ],
+  "forPerson": { "summary": "日本語で2〜3文", "items": [ { "id": "F1", "text": "日本語で1文" } ], "fixed": ["..."], "left": ["..."], "unchecked": ["..."] }
 }`;
 
 export interface RoundPromptInput {
