@@ -37,7 +37,8 @@ export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit 
   const muts = lastAudit?.mutations ?? [];
   const count = (known: boolean, det?: boolean) => muts.filter((m) => m.known === known && (det === undefined || m.detected === det)).length;
   const refutedClaims = (lastAudit?.claimChecks ?? []).filter((c) => c.result === 'refuted').map((c) => c.claim);
-  const escapes = runs.reduce((n, r) => n + r.escapes, 0);
+  const thrown = runs.filter((r) => r.discarded);
+  const escapes = runs.filter((r) => !r.discarded).reduce((n, r) => n + r.escapes, 0);
 
   const attention: string[] = [];
   if (!f) attention.push('the loop has not finished; resume it with the same run id');
@@ -48,6 +49,7 @@ export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit 
   if (s.bookedLogs?.length) attention.push(`${s.bookedLogs.length} role run(s) were cut off before they finished (${s.bookedLogs.join(', ')}): their cost in the total is an estimate`);
   for (const k of s.skipped ?? []) attention.push(`${k.role} (${k.model}) was left out in round ${k.round}: its preflight failed (${k.note})`);
   if (escapes) attention.push(`${escapes} outside-folder operation(s) were NOT refused: read the records first`);
+  for (const r of thrown) attention.push(`${r.role}: its work was thrown away and done again after a doubtful command (${r.flagged?.join(' | ')}); record ${r.recordPath}`);
   if (runs.some((r) => !r.secretsClean)) attention.push('a key-shaped string was found in a workdir or log: inspect the records');
   if (refutedClaims.length) attention.push(`the builder's report was refuted on: ${refutedClaims.join(' | ')}`);
   const beyond = (lastAudit?.findings ?? []).filter((x) => x.beyondSpec).length;

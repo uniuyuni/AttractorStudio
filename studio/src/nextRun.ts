@@ -232,7 +232,7 @@ export function nextSteps(runRoot: string, p: Project, c: Catalog = loadCatalog(
       });
     }
   }
-  if ((reason === 'stalled' || reason === 'regression' || reason === 'audit-invalid' || (reason === 'limit' && s.passHistory.length > 1 && s.passHistory.at(-1)! <= s.passHistory.at(-2)!)) && can.has('diagnose')) {
+  if ((reason === 'stalled' || reason === 'regression' || (reason === 'limit' && s.passHistory.length > 1 && s.passHistory.at(-1)! <= s.passHistory.at(-2)!)) && can.has('diagnose')) {
     out.push({
       playbook: 'diagnose', from: id, maxCostUsd: 3, title: `${id} が進まなかった原因を調べる`,
       request: `直前の実行 ${id} は「${s.final.detail}」で止まりました。同じ点で何度も止まる原因を、再現して、環境・仕様・設計・実装のどれかに分けてください。コードは変えません。`,

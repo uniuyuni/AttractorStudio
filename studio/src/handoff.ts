@@ -37,7 +37,7 @@ export function renderStatus(i: HandoffInput): string {
   const L: string[] = [STATUS_MARK + '。手で編集しても次の手順で上書きされます）', '', `更新: ${i.now}　実行 ID: ${s.runId}`, ''];
 
   L.push('## いまの状態', '');
-  if (s.final) L.push(s.final.kind === 'done' ? '- **完了**: 必須の基準がすべて達成と監査されました。' : `- **打ち切り（${s.final.reason}）**: ${s.final.detail}。作業は終わっていません。`);
+  if (s.final) L.push(s.final.kind === 'done' ? '- **完了**: 必須の基準がすべて達成と監査されました。' : `- **途中で停止（${s.final.reason}）**: ${s.final.detail}。作業は終わっていません。`);
   else L.push(`- **途中**: ${a ? `${a.round} 巡目（${a.attempt} 回目）` : '開始前'}。次の手順は「${STEP_TEXT[step.kind] ?? step.kind}」。`);
   if (!s.final && a?.phase === 'start') L.push('- 作る役の実行中に止まった場合、作業フォルダに途中の変更が残っていることがあります（`git status` で確認できます）。再開すると作る役はその状態から続けます。');
   L.push(`- 作業フォルダの中身: ${s.accepted ? `${s.accepted.round} 巡目の成果（コミット ${s.accepted.commit.slice(0, 8)}）。監査で後退と判定された巡の変更は戻してあります。` : 'まだ監査を通った巡はありません。'}`);
@@ -74,7 +74,7 @@ export function renderStatus(i: HandoffInput): string {
   L.push('', '## 続け方', '');
   if (s.final?.kind === 'done') L.push('- この仕組みでの作業は終わりです。上の「仕様書に書かれていない点」を見て、仕様を広げるかを決めてください。');
   else {
-    L.push(`- **この仕組みで続ける**: \`studio loop --workdir ${s.config.workdir} --id ${s.runId}\`（同じ ID で、止まった手順から再開します。${s.final ? '打ち切り後に続ける場合は、新しい ID で上限を上げて起動します。' : ''}）`);
+    L.push(`- **この仕組みで続ける**: \`studio loop --workdir ${s.config.workdir} --id ${s.runId}\`（同じ ID で、止まった手順から再開します。${s.final ? '停止後に続ける場合は、新しい ID で上限を上げて起動します。' : ''}）`);
     L.push('- **この仕組みを使わずに続ける**: 作業フォルダはそのまま普通の git リポジトリです。上の未達の基準と未解決の指摘を、重い順に直してください。仕様と基準の写しは下の記録フォルダにあります。');
   }
   L.push('', '## 記録の場所', '', `- 記録フォルダ: ${i.runRoot}`, '- 仕様と基準: `loop/spec.md`、`loop/criteria.json`　監査: `loop/audits/`　作る役の報告: `loop/reports/`　まとめ: `summary.md`', '- 渡した決まりとスキルの版: `loop/context.json`', '');

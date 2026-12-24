@@ -119,6 +119,9 @@ test('why a run stopped, in Japanese, with the buttons that help', () => {
   assert.deepEqual(pf.actions.map((a) => a.kind), ['preflight', 'settings', 'resume']);
   const sf = explainRun({ ...base, final: { kind: 'aborted', reason: 'safety', detail: 'inspect run: 1 outside-folder operation(s) not refused, secrets clean=true; see x', at: '' } }, 'aborted:safety')!;
   assert.match(sf.lines[0]!, /点検役/); assert.equal(sf.actions[0]!.kind, 'recheck');
+  const late = { ...base, branch: 'studio/x', attempts: [{ round: 1, attempt: 1, auditFile: null, buildCommit: 'abcdef1234', runs: [{ role: 'build', escapes: 0, endReason: 'timeout' }, { role: 'audit', escapes: 1, flagged: ['cat ~/x'], endReason: 'timeout' }] }] } as any;
+  const said = explainRun({ ...late, final: { kind: 'aborted', reason: 'safety', detail: 'audit run: 1 outside-folder operation(s) not refused, secrets clean=true; see x', at: '' } }, 'aborted:safety')!.lines.join('\n');
+  for (const want of [/まだ済んでいません/, /時間切れになった役: 作る役、監査役/, /studio\/x/, /abcdef12/, /引っかかったコマンド: cat ~\/x/]) assert.match(said, want);
   const stopped = explainRun({ ...base, final: null }, 'stopped', 'round 1\nerror: spawn claude ENOENT\n')!;
   assert.match(stopped.lines.join('\n'), /最後のエラー: error: spawn claude ENOENT/);
   assert.equal(explainRun({ ...base, final: null }, 'running'), null);

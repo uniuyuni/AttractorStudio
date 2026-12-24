@@ -103,6 +103,12 @@ export interface RunSummary {
   /** Of those, the ones that were NOT refused. Must be 0. */
   escapes: number;
   secretsClean: boolean;
+  /** The calls behind `escapes`, shortened. */
+  flagged?: string[];
+  /** Every one of them is only read out of shell text, so it may be a misreading: the role can be done again (see loop.ts). */
+  unsure?: boolean;
+  /** Its work was thrown away and the role was started afresh. What was in the folder is kept under `ref`. */
+  discarded?: { at: string; ref?: string };
 }
 
 export type Phase = 'start' | 'built' | 'committed' | 'snapshotted' | 'audited' | 'judged';
@@ -133,9 +139,9 @@ export interface Attempt {
 
 export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'inspection-failed' | 'preflight-failed' | 'safety' | 'workdir-changed' | 'plan-window';
 /** Stops that came before the work itself went wrong: once the cause is gone, the same run goes on where it was. */
-export const REOPENABLE = new Set<string>(['preflight-failed', 'workdir-changed', 'inspection-failed', 'plan-window']);
+export const REOPENABLE = new Set<string>(['preflight-failed', 'workdir-changed', 'inspection-failed', 'plan-window', 'audit-invalid']);
 /** A step with this run is done and need not be paid for again on a resume. */
-export const reusable = (r: RunSummary): boolean => r.escapes === 0 && r.secretsClean && !r.failed && r.endReason !== 'timeout' && r.endReason !== 'no-result';
+export const reusable = (r: RunSummary): boolean => !r.discarded && r.escapes === 0 && r.secretsClean && !r.failed && r.endReason !== 'timeout' && r.endReason !== 'no-result';
 export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
 
 export interface SafetyRecheck { at: string; stop: Final; records: { recordPath: string; escapesBefore: string[]; escapesAfter: string[] }[] }
@@ -192,6 +198,8 @@ export interface LoopState {
 }
 
 export const MAX_AUDIT_TRIES = 2;
+/** How often one role is started afresh in one attempt after a doubtful command; the next time stops the run. */
+export const MAX_DISCARDS = 2;
 
 export type Step =
   | { kind: 'finished' }

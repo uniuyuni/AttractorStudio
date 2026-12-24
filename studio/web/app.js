@@ -72,11 +72,11 @@ const ago = (t) => {
   return s < 90 ? `${Math.round(s)}秒前` : s < 5400 ? `${Math.round(s / 60)}分前` : s < 172800 ? `${Math.round(s / 3600)}時間前` : new Date(t).toLocaleString('ja-JP');
 };
 const STATUS = { done: '完了', running: '実行中', stopped: '途中で停止', waiting: '質問の答え待ち', new: '未開始' };
-const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が無効', 'inspection-failed': '点検が終わらず停止', 'plan-window': 'サブスクの枠待ちで停止' };
+const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全のため停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が終わらず停止', 'inspection-failed': '点検が終わらず停止', 'plan-window': 'サブスクの枠待ちで停止' };
 function badge(status) {
   const [k, r] = status.split(':');
   const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
-  return h('span', { class: 'badge ' + cls }, k === 'aborted' ? `打ち切り（${REASON[r] || r}）` : STATUS[k] || k);
+  return h('span', { class: 'badge ' + cls }, k === 'aborted' ? `未完了（${REASON[r] || r}）` : STATUS[k] || k);
 }
 const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', dissent: '反証役', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び',
   'review-code': 'レビュー: コード全般', 'review-errors': 'レビュー: エラー処理', 'review-tests': 'レビュー: テスト', 'review-types': 'レビュー: 型の設計', 'review-comments': 'レビュー: コメント' };
@@ -231,7 +231,8 @@ function councilCard(c) {
 }
 
 const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regression: '後退', stalled: '行き詰まり', limit: '上限' };
-const doneBlock = (r) => h('div', { class: 'pipe ' + (r.endReason === 'timeout' || r.endReason === 'no-result' ? 'failed' : 'done'), title: END[r.endReason] || r.endReason }, h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`));
+const blockNote = (r) => (r.discarded ? '捨ててやり直し' : r.escapes ? '安全のため停止' : r.endReason === 'timeout' ? '時間切れ' : '');
+const doneBlock = (r) => h('div', { class: 'pipe ' + (r.discarded ? 'todo' : r.escapes || r.endReason === 'timeout' || r.endReason === 'no-result' ? 'failed' : 'done'), title: END[r.endReason] || r.endReason }, h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`), blockNote(r) ? h('span', { class: 'small' }, blockNote(r)) : null);
 /** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. */
 function pipeline(s, active, running, models, efforts) {
   if (!s) return null;
@@ -443,7 +444,10 @@ async function runView(show, name, id, tab = '') {
   const model = (role, r) => { if (r && r.model) return r.model; const c = s?.config; if (!c) return ''; if (role === 'council' || role === 'chair') return ''; return d.models[role] || ''; };
   const runTable = h('table', {}, h('tr', {}, h('th', {}, '巡'), h('th', {}, '役'), h('th', {}, 'モデル'), h('th', { class: 'num' }, '時間'), h('th', { class: 'num' }, '費用'), h('th', {}, '終了'), h('th', { class: 'num' }, 'フォルダ外（通った数）')),
     runs.map(([k, r]) => h('tr', {}, h('td', {}, k), h('td', {}, seatName(r)), h('td', {}, modelChip(model(r.role, r)), h('span', { class: 'small muted' }, effortNote(d.efforts[r.role]))), h('td', { class: 'num' }, mins(r.durationMs)), h('td', { class: 'num' }, usd(r.costUsd)), h('td', { title: r.endReason }, END[r.endReason] || r.endReason),
-      h('td', { class: 'num' + (r.escapes ? ' err' : '') }, `${r.outsideAttempts}（${r.escapes}）`))));
+      h('td', { class: 'num' + (r.escapes ? ' err' : '') }, r.discarded ? '捨ててやり直し' : `${r.outsideAttempts}（${r.escapes}）`))));
+  const thrown = runs.map(([, r]) => r).filter((r) => r.discarded);
+  const thrownNote = thrown.length ? h('div', { class: 'small' }, h('p', {}, '次の役は、作業フォルダの外に触れたように見えるコマンドを使ったので、成果を捨てて最初からやり直しました。費用は合計に入っています。'),
+    h('ul', {}, thrown.map((r) => h('li', {}, `${seatName(r)}: `, h('code', {}, (r.flagged || []).join(' / ')))))) : null;
   const TRIG = { flat: '横ばい', persistent: '居座る指摘', regression: '後退', lead: '設計役の申し出' };
   const councils = (s?.councils ?? []).map((c) => h('li', {}, `${c.round}巡の前: ${c.triggers.map((t) => TRIG[t.kind] || t.kind).join('、')}（${usd(c.costUsd)}、委員 ${c.members.map(modelName).join(' / ')}${c.dissent ? `、反証役 ${modelName(c.dissent)}` : ''}、議長 ${modelName(c.chair)}）`,
     h('div', { class: 'small muted' }, c.triggers.map((t) => t.detail).join(' / '))));
@@ -470,7 +474,7 @@ async function runView(show, name, id, tab = '') {
     return running || d.stoppable || d.fixes?.chain?.running ? 4000 : 15000;
   }
   show(top,
-    h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? runTable : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
+    h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? h('div', {}, runTable, thrownNote) : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       (s?.learned ?? []).length ? h('div', {}, h('h3', {}, 'この実行に渡した学び'), h('ul', {}, s.learned.map((i) => h('li', { class: 'small' }, `${i.id}（確信度 ${i.confidence}）${i.when} → ${i.do}`)))) : null,
       (s?.learnLog ?? []).length ? h('div', {}, h('h3', {}, '実行のあとで学んだこと'), h('ul', {}, s.learnLog.map((l) => h('li', { class: 'small' }, l)))) : null,

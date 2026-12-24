@@ -79,6 +79,19 @@ export function keepBeforeRestore(dir: string, commit: string, name: string): st
   return ref;
 }
 
+/** The folder as it is now, new files included, as a commit on no branch: a point to go back to. */
+export function savePoint(dir: string): { head: string; tree: string } {
+  git(dir, ['add', '-A']);
+  const head = headOf(dir);
+  return { head, tree: text(dir, ['commit-tree', text(dir, ['write-tree']), '-p', head, '-m', 'studio: before a role']) };
+}
+
+/** Back to a save point: its files in the folder, the branch where it was. */
+export function restorePoint(dir: string, p: { head: string; tree: string }): void {
+  restoreTo(dir, p.tree);
+  git(dir, ['reset', '-q', '--soft', p.head]);
+}
+
 /** The branch HEAD is on, or null when it is on none (detached). */
 export function branchOf(dir: string): string | null {
   try { return text(dir, ['symbolic-ref', '-q', '--short', 'HEAD']) || null; } catch { return null; }

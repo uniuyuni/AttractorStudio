@@ -87,5 +87,5 @@ test('recheck of a copy with no folder in the record or the log keeps the stop',
   const f = stopped('ls', { role: 'inspect' });
   const r = recheckSafety(f.dir, f.adapter, 't2', f.home);
   assert.equal(r.cleared, false);
-  assert.match(r.message, /not recorded/);
+  assert.match(r.message, /記録に無い/);
 });

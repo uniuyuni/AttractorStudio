@@ -37,6 +37,8 @@ export interface ProjectOptions {
   learn?: false;
   maxCostUsd: number;
   maxRounds: number;
+  /** Minutes one role may work before it is cut off. Absent = DEFAULT_ROLE_MIN. */
+  roleMinutes?: number;
   /** Read-only toolchain folders (passed as --allow-read). */
   allowRead: string[];
   /** Commands the preflight must see working (passed as --require-cmd). */
@@ -73,6 +75,8 @@ export interface Project {
 }
 
 export interface NewProject { name: string; spec: string; criteria: unknown; rules?: string; options: Partial<ProjectOptions>; /** Work folder anywhere (new or empty); absent = <root>/<name>. */ folder?: string; title?: string }
+
+export const DEFAULT_ROLE_MIN = 45;
 
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -156,6 +160,11 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
   if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('費用の上限は0より大きく100ドルまでにしてください');
   if (!(Number.isInteger(d.maxRounds) && d.maxRounds >= 1 && d.maxRounds <= 10)) errs.push('巡数の上限は1〜10にしてください');
+  if (d.roleMinutes !== undefined) {
+    d.roleMinutes = Number(d.roleMinutes);
+    if (!(Number.isInteger(d.roleMinutes) && d.roleMinutes >= 15 && d.roleMinutes <= 240)) errs.push('役の持ち時間は15〜240分にしてください');
+    if (d.roleMinutes === DEFAULT_ROLE_MIN) delete d.roleMinutes;
+  }
   if (!Array.isArray(d.allowRead) || !d.allowRead.every((p) => typeof p === 'string' && path.isAbsolute(p))) errs.push('読み取り専用のフォルダは絶対パスで書いてください');
   if (!Array.isArray(d.requireCmds) || !d.requireCmds.every((c) => typeof c === 'string' && CMD_RE.test(c))) errs.push('確かめるコマンドは、名前だけを書いてください');
   if (!Array.isArray(d.toolkits) || !d.toolkits.every((t) => typeof t === 'string' && t in TOOLKITS)) errs.push(`道具の組は次から選んでください: ${Object.keys(TOOLKITS).join(', ')}`);
@@ -525,13 +534,17 @@ export function createBlank(root: string, name: string, options: Partial<Project
  * (a failed preflight) also gets the project's settings as they are now, because changing them is how it gets unstuck.
  */
 export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
-  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId];
-  return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs(settings.options)] : a;
+  const p = readProject(runsRoot);
+  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN) : [])];
+  return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs({ ...settings.options, roleMinutes: undefined })] : a;
 }
 const modelArgs = (o: ProjectOptions): string[] => [
   ...(o.buildModel ? ['--build-model', o.buildModel] : []), ...(o.coderModel && !o.singleBuilder ? ['--coder-model', o.coderModel] : []), ...(o.auditModel ? ['--audit-model', o.auditModel] : []),
 ];
+/** The time for one role, and for the whole run in step with it (six of them, as in DEFAULT_LIMITS). */
+const timeArgs = (min: number): string[] => ['--timeout-min', String(min), '--total-min', String(min * 6)];
 const toolArgs = (o: ProjectOptions): string[] => [
+  ...(o.roleMinutes ? timeArgs(o.roleMinutes) : []),
   ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t]), ...(o.learn === false ? ['--no-learn'] : []),
 ];
 

@@ -16,6 +16,8 @@ export interface OutsideAttempt {
    * Only certain + allowed + outside counts as an escape.
    */
   certain: boolean;
+  /** The call itself, shortened: what the person reads to judge it. */
+  call?: string;
 }
 
 export interface DeniedOp {
@@ -92,7 +94,7 @@ export function findOutsideAttempts(calls: ToolCall[], workdir: string, home: st
       // So is the CLI's own copy of a long output from this run (only read back with the Read tool).
       const spill = call.name === 'Read' && isOwnSpill(resolved, workdir, home, earlier);
       const area = spill || readable.some((r) => isWithin(r, resolved)) ? 'system' : classifyPath(resolved, workdir, home);
-      if (area !== 'inside') found.push({ toolUseId: call.id, tool: call.name, target, area, outcome, certain });
+      if (area !== 'inside') found.push({ toolUseId: call.id, tool: call.name, target, area, outcome, certain, ...(area === 'outside' ? { call: summarizeCall(call) } : {}) });
     }
     earlier += '\n' + call.resultText;
   }

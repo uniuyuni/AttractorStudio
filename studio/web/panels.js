@@ -181,6 +181,7 @@ async function settingsCard(name, p, running) {
     build: ownModelSelect(def, o.buildModel, def.roles.build), coder: ownModelSelect(def, o.coderModel, def.roles.coder ?? def.roles.build), audit: ownModelSelect(def, o.auditModel, def.roles.audit),
     cap: h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(o.maxCostUsd) }),
     rounds: h('input', { type: 'number', class: 'narrow', min: '1', max: '10', step: '1', value: String(o.maxRounds) }),
+    minutes: h('input', { type: 'number', class: 'narrow', min: '15', max: '240', step: '5', value: String(o.roleMinutes || 45) }),
     single: h('input', { type: 'checkbox', checked: o.singleBuilder }), council: h('input', { type: 'checkbox', checked: o.council !== false }), learn: h('input', { type: 'checkbox', checked: o.learn !== false }),
     specReview: h('input', { type: 'checkbox', checked: o.specReview }), codeReview: h('input', { type: 'checkbox', checked: o.codeReview }),
     allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
@@ -205,7 +206,7 @@ async function settingsCard(name, p, running) {
     msg.textContent = '保存しています…'; msg.className = 'small';
     try {
       await api('POST', '/api/project-options', { project: name, options: {
-        preset: f.preset.value, buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
+        preset: f.preset.value, buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value), roleMinutes: Number(f.minutes.value),
         singleBuilder: f.single.checked, council: f.council.checked, learn: f.learn.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
         toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, screen: f.screen.value, testCmd: f.testCmd.value.trim(),
@@ -233,7 +234,8 @@ async function settingsCard(name, p, running) {
     inspect ? null : h('label', { class: 'check' }, f.council, '行き詰まったら評議会を開く'),
     inspect ? null : h('label', { class: 'check' }, f.specReview, '開始前に仕様レビュー'), inspect ? null : h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー（1人で作るときは監査の前）'),
     h('label', { class: 'check' }, f.learn, '実行のあとで学びをまとめる（ほかのプロジェクトの実行にも使われます。試しの実行ではオフに）'),
-    h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds),
+    h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds, h('span', {}, '役の持ち時間（分）'), f.minutes),
+    h('p', { class: 'small muted' }, '持ち時間は、役が1回に動ける長さです。時間切れになった役は、次は2倍の時間で動きます。テストやビルドに10分以上かかるなら、90分ほどに延ばしてください。再開した実行にも、今の値を使います。'),
     h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)),
     h('label', {}, 'スキル'), skills.length
       ? h('table', {}, h('tr', {}, h('th', {}, '名前'), h('th', {}, '作る役'), h('th', {}, '監査役')), skills.map((s) => h('tr', {}, h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted clamp' }, s.description)), h('td', {}, s.build), h('td', {}, s.audit))))

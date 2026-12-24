@@ -360,6 +360,13 @@ async function main(): Promise<number> {
       Object.assign(cfg, staff(single, playbook(loadCatalog(), cfg.playbook ?? 'build').settings.builderModel), { allowRead: [...common.extraReadable, ...skills] });
       if (cfg.council?.off !== true && roles.council) cfg.council = roles.council;
     })) console.log('taken up again where it stopped');
+    // The time for a role is a matter of the machine, not of the work: a resumed run takes the project's setting of now.
+    const kept = v['timeout-min'] ? loadState(dir) : null;
+    if (kept && !kept.final) {
+      kept.config.roleTimeoutMs = Number(v['timeout-min']) * 60_000;
+      if (v['total-min']) kept.config.limits.maxTotalMs = Math.max(kept.config.limits.maxTotalMs, Number(v['total-min']) * 60_000);
+      saveState(dir, kept);
+    }
     if (!loadState(dir)) {
       const cat = loadCatalog();
       const pb = playbook(cat, v.playbook ?? 'build');

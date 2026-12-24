@@ -49,6 +49,8 @@ The first `serve` moves what older versions kept elsewhere (`src/moveHome.ts`): 
 - Spec and criteria (`trials/mdtoc/` is an example) are copied into `<run>/loop/`. Criteria format: `criteria.json` (`id`, `text`, `required`, `how` per item). The auditor writes `audit.json` (verdict + non-empty evidence for every id, findings, claim checks, mutation results); an unusable audit is redone once.
 - The facilitator (not the CLI) commits the workdir around each round and, for the auditor, exports the round's commit into the studio folder's `cache/snapshots/…/<id>/`. The auditor is confined to that snapshot and never sees the original folder or its history. A regression reverts the workdir to the last accepted commit and redoes the round once.
 - Judge rules (`src/judge.ts`, pure): regression > done > stalled > limit > progress/flat. Defaults: 3 rounds, $15, 45 min per run, 4.5 h total. Each run's budget flag = what is left of the $15.
+- A role that seems to have reached outside its folder: when that is only read out of its shell text, its work is thrown away (kept under `refs/studio/kept/`), the folder goes back to what it was before the role, and the role starts afresh behind a new preflight, at most twice per attempt. A file tool outside the folder, a leaked secret, or a third time stops the run (`safety`).
+- A role that ran out of time gets twice as long the next time in the same attempt. After `audit-invalid` the same `--id` takes the audit up again.
 - Crash-safe: `<run>/loop/state.json` is saved after every step; run `loop` again with the same `--id` and the next step is derived from it (`nextStep`).
 
 ## Layout (`src/`)

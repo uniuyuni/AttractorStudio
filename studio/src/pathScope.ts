@@ -83,13 +83,76 @@ function dropVmArgs(command: string): string {
   return out + command.slice(from);
 }
 
+interface Word { text: string; quoted: boolean; /** The target of a redirect. */ file: boolean }
+
+/** The words of each simple command, with the operator before and after it. Quotes keep a word together. */
+function simpleCommands(command: string): { before: string; words: Word[]; after: string }[] {
+  const out: { before: string; words: Word[]; after: string }[] = [];
+  let cur: { before: string; words: Word[]; after: string } = { before: '', words: [], after: '' };
+  let i = 0; let file = false;
+  while (i < command.length) {
+    const c = command[i]!;
+    if (c === '\\' && command[i + 1] === '\n') { i += 2; continue; }
+    if (c === ' ' || c === '\t') { i++; continue; }
+    if (c === '<' || c === '>') { file = true; i++; continue; }
+    if (/[;|&\n()]/.test(c)) {
+      const op = command[i - 1] === '$' && c === '(' ? '$(' : c;
+      cur.after = op; out.push(cur); cur = { before: op, words: [], after: '' }; file = false; i++; continue;
+    }
+    const from = i;
+    while (i < command.length && !/[\s;|&<>()]/.test(command[i]!)) {
+      const q = command[i]!;
+      if (q === '\\') { i += 2; continue; }
+      i++;
+      if (q !== '"' && q !== "'") continue;
+      while (i < command.length && command[i] !== q) i += q === '"' && command[i] === '\\' ? 2 : 1;
+      i++;
+    }
+    const text = command.slice(from, i);
+    cur.words.push({ text, quoted: /^['"]/.test(text), file }); file = false;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** Words that come before the command's own name. */
+const LEADS = /^([A-Za-z_]\w*=.*|[{!]|then|do|else|if|while|until|time|command|env)$/s;
+/** A sed or awk program that can open files or run commands itself. */
+const OPENS = /(^|[\s;}\/gp\d'"])[wrWR]\s+\S|[>|]|getline|system\s*\(/;
+
+/**
+ * Drop words that a command only prints or searches for: what `echo` and `printf` say, and the pattern or program given
+ * to grep, sed and awk (`sed -n '/private func a/,/func b/p' f`). They name a place without opening it. Kept: what is
+ * piped or substituted into another command, redirect targets, and anything with a substitution inside.
+ */
+function dropMentions(command: string): string {
+  return simpleCommands(command).map(({ before, words, after }) => {
+    let n = 0;
+    while (n < words.length && !words[n]!.file && LEADS.test(words[n]!.text)) n++;
+    const name = words[n]?.text ?? '';
+    const args = words.slice(n + 1);
+    const runs = (w: Word) => w.file || /\$\(|`|<\(/.test(w.text);
+    let drop: Word[] = [];
+    if ((name === 'echo' || name === 'printf') && after !== '|' && before !== '$(' && !words.some((w) => w.text.includes('`'))) drop = args.filter((w) => !runs(w));
+    else if (/^(sed|awk|gawk|grep|egrep|fgrep|rg)$/.test(name)) {
+      const given = args.flatMap((w, i) => (/^(-[a-zA-Z]*e|--expression|--regexp)$/.test(w.text) && args[i + 1] ? [args[i + 1]!] : []));
+      const first = args.find((w) => !w.file && !/^(-|\d+$)/.test(w.text));
+      const found = given.length ? given : args.some((w) => /^(-[a-zA-Z]*f|--file)/.test(w.text)) ? [] : first ? [first] : [];
+      const search = /grep|rg/.test(name);
+      drop = found.filter((w) => w.quoted && !runs(w) && (search || !OPENS.test(w.text)));
+    }
+    return words.filter((w) => !drop.includes(w)).map((w) => w.text).join(' ');
+  }).join('\n');
+}
+
 /**
  * Path-looking tokens in a shell command (absolute, ~, $HOME, or containing ..). Heuristic. Here-document bodies
- * and what the VM helper runs inside the VM are left out: neither is a path this Mac's shell opens.
+ * and what the VM helper runs inside the VM are left out: neither is a path this Mac's shell opens. So are words that
+ * are only printed or searched for (dropMentions).
  */
 export function pathTokens(command: string): string[] {
   const out: string[] = [];
-  for (const raw of dropVmArgs(dropHeredocBodies(command)).split(/[\s;|&<>()'"`=,]+/)) {
+  for (const raw of dropMentions(dropVmArgs(dropHeredocBodies(command))).split(/[\s;|&<>()'"`=,]+/)) {
     const t = raw.replace(/:+$/, '');
     if (!t) continue;
     if (/^(\/|~|\$HOME|\$\{HOME\}|\.\.(\/|$))/.test(t) || t.includes('/../')) out.push(t);

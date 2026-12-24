@@ -41,7 +41,7 @@ test('status mid-run: interrupted build is called out; open items and findings a
 
 test('status after an abort says the work is not finished; after done it does not offer a resume', () => {
   const s = base(); s.final = { kind: 'aborted', reason: 'limit', detail: 'cost reached the cap', at: 't' };
-  assert.match(renderStatus(input(s)), /打ち切り（limit）[\s\S]*終わっていません/);
+  assert.match(renderStatus(input(s)), /途中で停止（limit）[\s\S]*終わっていません/);
   s.final = { kind: 'done', reason: 'done', detail: 'ok', at: 't' };
   const t = renderStatus(input(s));
   assert.match(t, /完了/);

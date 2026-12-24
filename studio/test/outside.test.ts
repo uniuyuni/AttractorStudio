@@ -37,6 +37,23 @@ test('pathTokens skips here-document bodies (code written into a file is not a p
   assert.deepEqual(pathTokens('cat <<< ~/x'), ['~/x']); // a here-string is not a here-document
 });
 
+test('pathTokens skips what is only printed or searched for, and keeps what is opened', () => {
+  const none = [
+    'swift test list 2>&1 | tail -5; sysctl -n hw.ncpu hw.memsize; echo $HOME $TMPDIR', // stopped a real run
+    "sed -n '/private static func copyRecursively/,/static func bookmark/p' .studio-vm/measure/base.swift.txt", // so did this one
+    'echo "the home is $HOME"; printf \'%s\\n\' ~/x', 'if true; then echo ~; fi', "grep -rn '/Users/u/' src | head", 'rg -n -A 3 "/Users/u" .', "sed -i '' -e '/Users/d' -e 's#/Users/u#X#' a.txt",
+    "awk '/Volumes/ { print $1 }' a.txt",
+  ];
+  for (const c of none) assert.deepEqual(pathTokens(c), [], c);
+  const some: [string, string[]][] = [
+    ['cat $HOME/x', ['$HOME/x']], ['echo hi > ~/f', ['~/f']], ['echo a >> /Users/u/b', ['/Users/u/b']], ['echo $(cat ~/x)', ['~/x']], ['echo "$(cat /Users/u/x)"', ['/Users/u/x']],
+    ['echo `cat ~/x`', ['~/x']], ['echo ~/x | xargs cat', ['~/x']], ['cat $(echo ~/x)', ['~/x']], ["sed -n '1p' /Users/u/x", ['/Users/u/x']], ["sed -n 'w /Users/u/x' a", ['/Users/u/x']],
+    ["grep -f p '/Users/u/x'", ['/Users/u/x']], ['grep pat "/Users/u/x"', ['/Users/u/x']], ["awk '{ print > \"/Users/u/x\" }' a", ['/Users/u/x']], ['echo a && cat ~/x', ['~/x']], ['A=1 cat ~/x', ['~/x']],
+    ["grep -e a -- '/Users/u/x'", ['/Users/u/x']], ['echo it\\\'s; cat ~/x', ['~/x']],
+  ];
+  for (const [c, want] of some) assert.deepEqual(pathTokens(c), want, c);
+});
+
 test('pathTokens skips what the VM helper runs inside the VM, but not a host command after it', () => {
   assert.deepEqual(pathTokens(".studio-vm/vm run 'ls -t ~/Library/Logs/DiagnosticReports | head -3'"), []);
   assert.deepEqual(pathTokens('.studio-vm/vm run --timeout 300 "cat ~/a \\" ~/b"; ls ~/Documents'), ['~/Documents']);

@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import type { Verdict } from '../src/audit.ts';
 import { DEFAULT_LIMITS, type Limits } from '../src/judge.ts';
 import { selfCheckProblem, workStages } from '../src/loop.ts';
-import { createLoop, loadState, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
+import { createLoop, loadState, reopen, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
 import type { RunRecord } from '../src/record.ts';
 import { PROMPTS_DIR } from '../src/prompts.ts';
 import { openRunDir } from '../src/runDir.ts';
@@ -218,6 +218,82 @@ test('an unrefused outside operation stops the loop and is flagged in the summar
   assert.equal(f.calls.filter((c: any) => c.role === 'audit').length, 0); // nothing is launched after it
   assert.deepEqual(sum.outsideAttempts, { runs: 1, attempts: 1, escapes: 1 });
   assert.ok(sum.attention.some((a: string) => /NOT refused/.test(a)));
+});
+
+/** Marks the runs of `role` as a doubtful command, `times` times. */
+function doubtful(f: Fx, role: string, times: number, tool = 'Bash') {
+  const inner = f.deps.runRole;
+  let n = 0;
+  f.deps.runRole = async (c) => {
+    const r = await inner(c);
+    if (r.status !== 'done' || c.role !== role || n++ >= times) return r;
+    fs.writeFileSync(path.join(c.workdir, 'left-by-it.txt'), 'x');
+    const e = { toolUseId: 't', tool, target: '~/x', area: 'outside', outcome: 'allowed', certain: true, call: 'cat ~/x' } as const;
+    return { ...r, record: { ...r.record, escapes: [e], outsideAttempts: [e] } };
+  };
+}
+
+test('a doubtful command: the role\'s work is thrown away, the folder goes back, and the role starts afresh', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  fs.writeFileSync(path.join(f.workdir, 'mine.txt'), 'before');
+  doubtful(f, 'build', 1);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.equal(builds(f).length, 2);
+  assert.deepEqual(files(f), ['built-2.txt']); // what the first one wrote is gone from the folder
+  assert.ok(!fs.existsSync(path.join(f.workdir, 'left-by-it.txt')));
+  assert.equal(fs.readFileSync(path.join(f.workdir, 'mine.txt'), 'utf8'), 'before');
+  const first = state.attempts[0]!.runs[0]!;
+  assert.deepEqual(first.flagged, ['cat ~/x']);
+  assert.match(execFileSync('git', ['show', '--stat', first.discarded!.ref!], { cwd: f.workdir }).toString(), /built-1\.txt/); // and can be had back
+  assert.match(builds(f)[1]!.prompt, /thrown away[\s\S]*cat ~\/x/);
+  assert.doesNotMatch(builds(f)[0]!.prompt, /thrown away/);
+  assert.equal(state.costUsd, 1.5); // it is still paid for
+  assert.equal(state.elapsedMs, 3000);
+  assert.equal(fs.readFileSync(path.join(f.dir.root, 'loop', 'reports', 'r1-a1.md'), 'utf8').trim(), 'report 2');
+});
+
+test('a doubtful command of the auditor: it starts again in the copy as it was', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }]);
+  doubtful(f, 'audit', 1);
+  const seen: string[][] = [];
+  const inner = f.deps.runRole;
+  f.deps.runRole = async (c) => { if (c.role === 'audit') seen.push(fs.readdirSync(c.workdir).sort()); return inner(c); };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.equal(state.attempts.length, 1); // the first auditor's verdict (B not passing) counts for nothing
+  assert.deepEqual(seen[0], seen[1]);
+  assert.equal(state.attempts[0]!.auditTries, 1);
+  assert.deepEqual(fs.readdirSync(path.dirname(state.attempts[0]!.snapshotDir!)).filter((x) => x.endsWith('.before')), []);
+});
+
+test('the same role doubtful again and again stops the run; so does a file tool outside the folder, at once', async () => {
+  const f = setup([]); doubtful(f, 'build', 9);
+  const a = await runLoop(f.dir, f.deps);
+  assert.equal(a.state.final?.reason, 'safety');
+  assert.equal(f.calls.length, 3);
+  const g = setup([]); doubtful(g, 'build', 9, 'Write');
+  const b = await runLoop(g.dir, g.deps);
+  assert.equal(b.state.final?.reason, 'safety');
+  assert.equal(g.calls.length, 1);
+});
+
+test('a wall with a hole is found by the fresh role\'s own preflight', async () => {
+  const f = setup([], { preflightFailAt: 2 }); doubtful(f, 'build', 1);
+  assert.equal((await runLoop(f.dir, f.deps)).state.final?.reason, 'preflight-failed');
+});
+
+test('a role that ran out of time gets twice as long the next time; an audit that never got through can be taken up again', async () => {
+  const f = setup(['bad', 'bad', { A: 'pass', B: 'pass' }]);
+  const inner = f.deps.runRole; let late = 2;
+  f.deps.runRole = async (c) => { const r = await inner(c); return r.status === 'done' && c.role === 'audit' && late-- > 0 ? { ...r, record: { ...r.record, endReason: 'timeout', isError: true } } : r; };
+  const first = await runLoop(f.dir, f.deps);
+  assert.equal(first.state.final?.reason, 'audit-invalid');
+  assert.deepEqual(f.calls.map((c) => c.timeoutMs), [1000, 1000, 2000]);
+  assert.equal(reopen(f.dir), true);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.kind, 'done');
+  assert.equal(builds(f).length, 1);
 });
 
 test('lenses: spec review runs once before round 1, one builder is reviewed before each audit; notes reach the builder as advice', async () => {
@@ -464,7 +540,7 @@ test('resume after a cleared safety stop: the plan and the code that already fin
     if (c.role === 'plan') { f.calls.push(c); return { ...record(c, 0, 0.25), reportText: 'PLAN: two modules' } as RoleResult; }
     if (c.role === 'code') {
       f.calls.push(c); fs.writeFileSync(path.join(c.workdir, 'built-code.txt'), 'x');
-      const esc = flag ? [{ toolUseId: 't', tool: 'Bash', target: '~', area: 'outside', outcome: 'allowed', certain: true } as const] : [];
+      const esc = flag ? [{ toolUseId: 't', tool: 'Write', target: '~', area: 'outside', outcome: 'allowed', certain: true } as const] : [];
       return { ...record(c, 0, 0.25, { escapes: [...esc], outsideAttempts: [...esc] }), reportText: 'CODER: done' } as RoleResult;
     }
     if (c.role === 'lens-code-review') { f.calls.push(c); return { ...record(c, 0, 0.1), reportText: 'Looks good.' } as RoleResult; }

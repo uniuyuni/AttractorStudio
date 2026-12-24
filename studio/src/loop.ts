@@ -8,7 +8,7 @@ import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, renderCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
-import { branchOf, changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, keepBeforeRestore, restoreTo, startBranch } from './gitOps.ts';
+import { branchOf, changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, keepBeforeRestore, restorePoint, restoreTo, savePoint, startBranch } from './gitOps.ts';
 import { renderStatus, STATUS_MARK } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
@@ -16,7 +16,7 @@ import { planLens, stageLens } from './lens.ts';
 import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, dissentPrompt, memberPrompt, questionFor, seatBudget, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { vendorOf, webCapable } from './models.ts';
-import { MAX_AUDIT_TRIES, nextStep, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunningSeat, type RunSummary } from './loopState.ts';
+import { MAX_AUDIT_TRIES, MAX_DISCARDS, nextStep, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunningSeat, type RunSummary } from './loopState.ts';
 import { changesSince, guardNote, guardViolations, isInspection } from './nextRun.ts';
 import { auditorPrompt, BASE_DIR, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
@@ -127,6 +127,7 @@ function summarize(role: RoleName, seat: string, a: { round: number; attempt: nu
     role, seat, ...(rec.models?.[0] ? { model: rec.models[0] } : {}), round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
     tokens: rec.tokens, costUsd: (rec.costUsd ?? 0) + preflightUsd, costBasis: rec.costBasis, endReason: rec.endReason, ...(rec.isError ? { failed: true } : {}),
     outsideAttempts: rec.outsideAttempts.length, escapes: rec.escapes.length, secretsClean: rec.secretScan.clean,
+    ...(rec.escapes.length ? { flagged: rec.escapes.map((e) => e.call ?? e.target), unsure: rec.secretScan.clean && rec.escapes.every((e) => e.tool === 'Bash') } : {}),
   };
 }
 
@@ -247,6 +248,8 @@ export function reopen(dir: RunDir, change?: (cfg: LoopConfig) => void): boolean
   const s = loadState(dir);
   if (!s?.final || !REOPENABLE.has(s.final.reason)) return false;
   (s.reopened ??= []).push(s.final);
+  const last = s.attempts[s.attempts.length - 1];
+  if (s.final.reason === 'audit-invalid' && last) { last.auditTries = 0; last.phase = 'committed'; } // a fresh copy, and its tries again
   s.final = null;
   delete s.waitedMs;
   change?.(s.config);
@@ -395,7 +398,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     }
     return ends.map((e) => (e.status === 'fulfilled' ? e.value : (undefined as T))); // undefined only when the run has ended
   };
-  type Launch = [c: Pick<RoleCall, 'role' | 'workdir' | 'prompt' | 'cfg' | 'budgetUsd'> & Partial<RoleCall>, at: { round: number; attempt: number }, runs: RunSummary[], o?: { store?: string; /** Like `store`, but only for a real answer. */ answer?: string; advisory?: boolean; seat?: string }];
+  type Launch = [c: Pick<RoleCall, 'role' | 'workdir' | 'prompt' | 'cfg' | 'budgetUsd'> & Partial<RoleCall>, at: { round: number; attempt: number }, runs: RunSummary[], o?: { store?: string; /** Like `store`, but only for a real answer. */ answer?: string; advisory?: boolean; seat?: string; /** Time its discarded runs took. */ spentMs?: number }];
   /**
    * The one way a role is started. Before: a stop request and the branch of the work folder. After: its cost, its report
    * (kept in `store`) and its safety. `stop` = the run has ended; an advisory role that fails its preflight is `skipped`.
@@ -410,15 +413,58 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     // Up to the first `await` below, so in the order given: the number and the money.
     const me: RunningSeat = { n: takeSeat(dir), role: c.role, seat: o.seat ?? c.role, model: c.cfg.model, startedAt: deps.now(), capUsd: Math.max(0, Math.min(c.budgetUsd, remaining())) };
     (s.running ??= []).push(me); save();
-    try { return await work(c, at, runs, o, me, g.stop.signal, g.elapsed); } finally { s.running = s.running!.filter((r) => r !== me); save(); }
+    let r: Started | { kind: 'again' };
+    const undo = undoFor(c.workdir);
+    try {
+      r = await work(c, at, runs, o, me, g.stop.signal, g.elapsed + (o.spentMs ?? 0));
+      if (r.kind === 'again') {
+        const gone = branchMoved();
+        if (gone && c.workdir === cfg.workdir) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: gone }); return { kind: 'stop' }; }
+        const ref = undo.back(c.role);
+        const run = lastOf(runs, me.seat);
+        run.discarded = { at: deps.now(), ...(ref ? { ref } : {}) };
+        deps.log(`  ${me.seat}: its work is thrown away and the role starts afresh (doubtful command: ${run.flagged?.[0]})`);
+      }
+    } finally { undo.drop(); s.running = s.running!.filter((x) => x !== me); save(); }
+    if (r.kind !== 'again') return r;
+    const over = outOfBudget();
+    if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return { kind: 'stop' }; }
+    // The new one passes its own preflight first, so a wall with a hole in it stops the run there.
+    return launch(c, at, runs, { ...o, spentMs: (o.spentMs ?? 0) + lastOf(runs, me.seat).durationMs });
   };
-  const work = async (c: Launch[0], at: Launch[1], runs: RunSummary[], o: NonNullable<Launch[3]>, me: RunningSeat, signal: AbortSignal, elapsed: number): Promise<Started> => {
+  const lastOf = (runs: RunSummary[], seat: string): RunSummary => runs.filter((r) => r.seat === seat).pop()!;
+  /** How to put a role's folder back to what it is now: git for the work folder, a second copy for a copy. */
+  const undoFor = (wd: string): { back: (role: RoleName) => string | null; drop: () => void } => {
+    if (wd === cfg.workdir) {
+      const p = savePoint(wd);
+      return {
+        back: (role) => {
+          const ref = keepBeforeRestore(wd, p.head, `${s.runId}-${deps.now().replace(/[:.]/g, '-')}-${role}`);
+          if (ref) (s.kept ??= []).push({ ref, at: deps.now(), why: `the discarded work of ${role}` });
+          restorePoint(wd, p);
+          return ref;
+        }, drop: () => undefined,
+      };
+    }
+    const spare = `${wd}.before`;
+    const copy = (from: string, to: string) => fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, filter: (f) => { const t = fs.lstatSync(f); return t.isFile() || t.isDirectory() || t.isSymbolicLink(); }, mode: fs.constants.COPYFILE_FICLONE });
+    const drop = () => fs.rmSync(spare, { recursive: true, force: true });
+    drop(); copy(wd, spare); // not async: roles beside each other start in the order given
+    return { back: () => { fs.rmSync(wd, { recursive: true, force: true }); copy(spare, wd); return null; }, drop };
+  };
+  const work = async (c: Launch[0], at: Launch[1], runs: RunSummary[], o: NonNullable<Launch[3]>, me: RunningSeat, signal: AbortSignal, elapsed: number): Promise<Started | { kind: 'again' }> => {
     const low = await deps.planLow?.(c.cfg);
     if (deps.stopping?.()) throw new StopRequested();
     if (signal.aborted) return { kind: 'stop' };
     if (low) throw new PlanWait(low);
     let res: RoleResult;
-    try { res = await deps.runRole({ timeoutMs: cfg.roleTimeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [], ...c, budgetUsd: me.capUsd, seat: me.n, signal }); } catch (e) {
+    const before = runs.filter((r) => r.role === c.role);
+    // One that ran out of time in this attempt gets twice as long the next time, not the same wall again.
+    const timeoutMs = cfg.roleTimeoutMs * (before.some((r) => r.endReason === 'timeout') ? 2 : 1);
+    const thrown = before.filter((r) => r.discarded && r.seat === me.seat);
+    const notes = `\n\n## Time\nThis session is cut off after ${Math.round(timeoutMs / 60_000)} minutes, whatever is still going. Write what you must hand over before that; run slow commands once, not again and again.`
+      + (thrown.length ? `\n\n## An earlier session of this step was thrown away\nThese commands looked like access outside the work folder:\n${thrown.flatMap((r) => r.flagged ?? []).map((x) => `- ${x.replace(/\s+/g, ' ')}`).join('\n')}\nThe folder is back to what it was before that session. Do the step from the start, and do not name places outside the work folder in commands.` : '');
+    try { res = await deps.runRole({ timeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [], ...c, prompt: c.prompt + notes, budgetUsd: me.capUsd, seat: me.n, signal }); } catch (e) {
       if (deps.stopping?.()) throw new StopRequested();
       if (signal.aborted) return { kind: 'stop' };
       throw e;
@@ -436,6 +482,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     const run = summarize(c.role, me.seat, at, res, dir);
     runs.push(run); s.costUsd += run.costUsd;
     s.elapsedMs = Math.max(s.elapsedMs, elapsed + run.durationMs); // side by side, the longest one counts
+    if (run.escapes && run.unsure && thrown.length < MAX_DISCARDS) { deps.log(`  ${me.seat}: ${run.endReason}, $${run.costUsd.toFixed(3)}`); return { kind: 'again' }; }
     const report = res.reportText.trim() || `(the ${c.role} run ended with "${run.endReason}" and left no report)`;
     if (o.store) writeAtomic(o.store, report + '\n');
     save();
@@ -1016,7 +1063,7 @@ export async function learn(dir: RunDir, s: LoopState, deps: LoopDeps, save: () 
     const runs = [...(s.lensRuns ?? []), ...s.attempts.flatMap((a) => a.runs)].map((r) => {
       let denied: unknown[] = [];
       try { denied = (JSON.parse(fs.readFileSync(path.join(dir.root, r.recordPath), 'utf8')) as RunRecord).deniedOps ?? []; } catch { /* no record */ }
-      return { role: r.role, round: r.round, attempt: r.attempt, model: r.model, minutes: +(r.durationMs / 60000).toFixed(1), turns: r.turns, costUsd: r.costUsd, endReason: r.endReason, refusedCommands: denied };
+      return { role: r.role, round: r.round, attempt: r.attempt, model: r.model, minutes: +(r.durationMs / 60000).toFixed(1), turns: r.turns, costUsd: r.costUsd, endReason: r.endReason, refusedCommands: denied, ...(r.discarded ? { discarded: true } : {}) };
     });
     fs.writeFileSync(path.join(wd, 'run.json'), JSON.stringify({ final: s.final, passHistory: s.passHistory, judgements: s.attempts.map((a) => ({ round: a.round, attempt: a.attempt, judgement: a.judgement })), runs }, null, 2) + '\n');
     fs.writeFileSync(path.join(wd, 'instincts.json'), JSON.stringify(all.filter((i) => i.status === 'active'), null, 2) + '\n');

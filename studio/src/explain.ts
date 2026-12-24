@@ -73,7 +73,33 @@ export function lastError(log: string | null): string | null {
   return lines.length ? lines[lines.length - 1]!.trim().slice(0, 300) : null;
 }
 
+/** The commands behind a safety stop. */
+const flagged = (s: LoopState): string[] =>
+  [...(s.lensRuns ?? []), ...(s.attempts ?? []).flatMap((a) => a.runs)].filter((r) => r.escapes && !r.discarded).flatMap((r) => r.flagged ?? []).slice(0, 3);
+
+/** Said at every stop: whether the work was judged, and where it is. */
+export function whereItStands(s: LoopState): string[] {
+  const a = s.attempts?.[s.attempts.length - 1]; // the oldest runs lack it
+  if (!a || !a.runs.some((r) => ['build', 'code', 'fix'].includes(r.role))) return [];
+  const before = s.attempts.some((x) => x !== a && x.auditFile);
+  const out = [a.auditFile ? '出来の判定: 最後の変更まで、監査が済んでいます。'
+    : before ? '出来の判定: 最後の変更は、まだ監査が判定していません。その前の版までは判定済みです。'
+      : '出来の判定: まだ済んでいません。直っているかどうかは、分かっていません。'];
+  const late = [...new Set(a.runs.filter((r) => r.endReason === 'timeout').map((r) => roleJa(r.role)))];
+  if (late.length) out.push(`時間切れになった役: ${late.join('、')}（1回 ${Math.round(s.config.roleTimeoutMs / 60_000)}分。再開すると2倍の時間で動きます。長さは「設定と取り込み」で変えられます）。`);
+  out.push(`変更の場所: 作業フォルダ${s.branch ? `のブランチ「${s.branch}」` : ''}に残っています${a.buildCommit ? `（コミット ${a.buildCommit.slice(0, 8)}）` : ''}。`);
+  return out;
+}
+
 export function explainRun(s: LoopState | null, status: string, log: string | null = null): Explanation | null {
+  const e = explain(s, status, log);
+  if (!e) return null;
+  const lines = e.lines.flatMap((l) => l.split('\n'));
+  const verdict = (l: string) => l.startsWith('出来の判定'); // what the person wants to know first
+  return { ...e, lines: [...lines.filter(verdict), ...lines.filter((l) => !verdict(l))] };
+}
+
+function explain(s: LoopState | null, status: string, log: string | null): Explanation | null {
   if (status === 'running') return null;
   if (!s) {
     if (status !== 'stopped') return null;
@@ -90,11 +116,12 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
         '停止ボタン、Mac の再起動や接続切れ、エラーのどれかで、進行役が終わる前に止まりました。',
         ...(err ? [`最後のエラー: ${err}`] : []),
         '「続きから再開」で、済んだ役はやり直さずに同じところから続けられます。',
+        ...whereItStands(s),
       ],
       actions: [{ kind: 'resume', label: '続きから再開' }],
     };
   }
-  const cost = `ここまでの費用は $${s.costUsd.toFixed(2)} です。`;
+  const cost = [...(f.reason === 'done' ? [] : whereItStands(s)), `ここまでの費用は $${s.costUsd.toFixed(2)} です。`].join('\n');
   switch (f.reason) {
     case 'done':
       return { tone: 'ok', title: '完了しました', lines: [cost], actions: [{ kind: 'next', label: '続きの候補を見る' }] };
@@ -137,7 +164,9 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
         lines: [
           m ? `${roleJa(m[1])}が作業フォルダの外に触れる操作をして、それが止められませんでした（${m[2]}件）。` : '作業フォルダの外への操作か、秘密の残りが見つかりました。',
           ...(m && m[3] === 'false' ? ['作業フォルダに秘密（API キーなど）らしい文字列が残っています。'] : []),
-          '検出の誤り（害のない読み戻しなど）のこともあります。「安全判定を調べ直す（費用なし）」で今の検出のしかたで読み直し、誤りなら止めた記録を外して再開できます。',
+          ...flagged(s).map((c) => `引っかかったコマンド: ${c.replace(/\s+/g, ' ')}`),
+          '疑わしいだけのときは、その役の成果を捨てて自動でやり直します。ここで止まるのは、やり直しても同じだったか、外に触れたことがはっきりしているときです。',
+          '検出の誤りのこともあります。「安全判定を調べ直す（費用なし）」で今の検出のしかたで読み直し、誤りなら止めた記録を外して再開できます。',
           cost,
         ],
         actions: [{ kind: 'recheck', label: '安全判定を調べ直す（費用なし）' }],
@@ -185,8 +214,8 @@ export function explainRun(s: LoopState | null, status: string, log: string | nu
     case 'audit-invalid':
       return {
         tone: 'stop', title: '監査の結果が使える形になりませんでした',
-        lines: ['監査役の結果（audit.json）が決まった形になっていないか、項目が欠けていて、2回とも使えませんでした。作ったものが悪いとは限りません。', `詳しく: ${f.detail.slice(0, 200)}`, cost],
-        actions: [{ kind: 'next', label: '続きの候補を見る' }],
+        lines: ['監査役が、時間切れなどで結果を最後まで書けなかったか、決まった形で書きませんでした（2回とも）。作ったものが悪いとは限りません。', '「続きから再開」を押すと、監査だけをもう一度行います。', `詳しく: ${f.detail.slice(0, 200)}`, cost],
+        actions: [{ kind: 'resume', label: '続きから再開' }],
       };
     default:
       return { tone: 'stop', title: `止まりました（${f.reason}）`, lines: [f.detail.slice(0, 300), cost], actions: [] };

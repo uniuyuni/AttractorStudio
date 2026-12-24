@@ -100,9 +100,13 @@ test('the chain stops at its cap, on a safety stop, on work no audit accepted, a
   assert.equal(await runChain(b.review, b.deps), false);
   assert.equal(readChain(b.review)!.stopped!.why, 'run');
   const c = await setup();
-  c.acts.push((id) => c.end(id, { kind: 'aborted', reason: 'audit-invalid', accept: false }));
+  c.acts.push((id) => c.end(id, { kind: 'aborted', reason: 'stalled', accept: false }));
   assert.equal(await runChain(c.review, c.deps), false);
   assert.equal(readChain(c.review)!.stopped!.why, 'unchecked');
+  const e = await setup(); // an audit that never got through is taken up again in the same run
+  e.acts.push((id) => e.end(id, { kind: 'aborted', reason: 'audit-invalid', accept: false }));
+  assert.equal(await runChain(e.review, e.deps), false);
+  assert.equal(readChain(e.review)!.stopped!.why, 'run');
   const d = await setup();
   d.acts.push((id) => { d.end(id); d.stop(); });
   assert.equal(await runChain(d.review, d.deps), false);

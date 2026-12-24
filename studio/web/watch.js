@@ -159,7 +159,7 @@ function sideMark(p) {
   if (ask) return ['?', 's-waiting', ask.kind === 'question' ? '質問の答え待ち' : ask.kind === 'draft' ? '草案の承認待ち' : '要約の承認待ち'];
   if (!r) return ['○', 's-new', '実行なし'];
   if (r.status === 'done') return ['✓', 's-done', '完了'];
-  if (r.status.startsWith('aborted:')) { const why = r.status.slice(8); return ['!', why === 'safety' ? 's-safety' : 's-aborted', REASON[why] || '打ち切り']; }
+  if (r.status.startsWith('aborted:')) { const why = r.status.slice(8); return ['!', why === 'safety' ? 's-safety' : 's-aborted', REASON[why] || '未完了']; }
   return ['○', 's-stopped', STATUS[r.status] || r.status];
 }
 let lastProjects = [];
