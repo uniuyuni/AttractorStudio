@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ProcessSpec } from '../src/exec.ts';
 import { aloneBecause, approveMany, approveSkill, importSkill, libraryDir, listSkills, removeSkill, scanLibrary, skillInfo, skillWarnings } from '../src/skillLibrary.ts';
-import { scanFile, scanSkill, strong, type SkillScan } from '../src/skillScan.ts';
+import { scanFile, scanSkill, seatbelt, strong, type SkillScan } from '../src/skillScan.ts';
 
 const tmp = (p: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 function skill(root: string, name: string, text = 'Do it.') {
@@ -37,6 +37,20 @@ test('the check runs without a model, a network or secrets; on macOS inside a sa
   assert.equal(t.seen[1]!.bin, '/usr/bin/sandbox-exec');
   assert.match(t.seen[1]!.args[1]!, /\(deny network\*\)[\s\S]*\(deny file-write\*\)[\s\S]*\(deny file-read-data \(subpath/);
   assert.ok(!fs.existsSync(t.seen[1]!.cwd), 'nothing is left behind');
+});
+
+test('the sandbox lets the folders on the way to the tool and the skill be opened, by name only', () => {
+  const p = seatbelt('/Users/u', '/private/var/x', ['/Users/u/.attractorstudio/tools/skillspector', '/Users/u/.attractorstudio/settings/skills/a', '/opt/py']);
+  const allowed = p.split('\n').pop()!;
+  assert.deepEqual([...allowed.matchAll(/\(literal "([^"]+)"\)/g)].map((m) => m[1]).sort(),
+    ['/Users/u', '/Users/u/.attractorstudio', '/Users/u/.attractorstudio/settings', '/Users/u/.attractorstudio/settings/skills', '/Users/u/.attractorstudio/tools']);
+  assert.ok(!allowed.includes('(subpath "/Users/u")'));
+});
+
+test('a tool that could not open the skill says nothing itself: the reason is given', async () => {
+  const t = tool(report([], { execution_successful: false }), 2);
+  const r = await scanSkill(tmp('s-'), 'h', { dir: t.dir, exec: async (s) => { const x = await t.exec(s); fs.writeFileSync(s.stderrPath, ''); return x; }, platform: 'linux' });
+  assert.match(r.error!, /開けませんでした/);
 });
 
 test('a check that fails is said so, never taken for "nothing found"', async () => {

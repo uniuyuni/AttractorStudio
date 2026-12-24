@@ -42,11 +42,16 @@ export function readScan(library: string, name: string, hash: string): SkillScan
 /** Findings strong enough that a person should look at the place before the skill is approved. */
 export const strong = (s: SkillScan): ScanFinding[] => s.findings.filter((f) => f.severity === 'CRITICAL' || (f.severity === 'HIGH' && f.confidence >= 0.8));
 
-/** macOS: no network, writing only to `out`, and of the home folder only what is named. */
+/**
+ * macOS: no network, writing only to `out`, and of the home folder only what is named. The tool opens a file one folder
+ * at a time from the root, so the folders on the way must open too: that shows it their list of names, not what is in them.
+ */
 export function seatbelt(home: string, out: string, readable: string[]): string {
   const q = (p: string) => JSON.stringify(p);
+  const way = new Set<string>();
+  for (const p of readable) for (let d = path.dirname(p); d === home || d.startsWith(home + path.sep); d = path.dirname(d)) way.add(d);
   return ['(version 1)', '(allow default)', '(deny network*)', '(deny file-write*)', `(allow file-write* (subpath ${q(out)}) (literal "/dev/null"))`,
-    `(deny file-read-data (subpath ${q(home)}))`, `(allow file-read-data ${[out, ...readable].map((p) => `(subpath ${q(p)})`).join(' ')})`].join('\n');
+    `(deny file-read-data (subpath ${q(home)}))`, `(allow file-read-data ${[...[...way].map((p) => `(literal ${q(p)})`), ...[out, ...readable].map((p) => `(subpath ${q(p)})`)].join(' ')})`].join('\n');
 }
 
 /** Reads SkillSpector's JSON report. Throws when it is not a finished report. */
@@ -82,7 +87,11 @@ export async function scanSkill(skillDir: string, hash: string, o: { dir?: strin
     if (r.timedOut) throw new Error('15分たっても検査が終わりませんでした');
     const report = path.join(out, 'report.json');
     // Exit code 1 only says that it would advise against the skill; 2 is a failure.
-    if ((r.exitCode !== 0 && r.exitCode !== 1) || !fs.existsSync(report)) throw new Error(`検査の道具が動きませんでした: ${fs.readFileSync(path.join(out, 'err.txt'), 'utf8').trim().split('\n').pop()?.slice(0, 300) || `終了コード ${r.exitCode}`}`);
+    if ((r.exitCode !== 0 && r.exitCode !== 1) || !fs.existsSync(report)) {
+      const said = fs.readFileSync(path.join(out, 'err.txt'), 'utf8').replace(/\s+/g, ' ').trim().slice(-300);
+      // Code 2 with a report and not a word: it could not open the files it was to read.
+      throw new Error(`検査の道具が動きませんでした（終了コード ${r.exitCode}）: ${said || (fs.existsSync(report) ? 'スキルのファイルを開けませんでした' : '理由は出ていません')}`);
+    }
     return { ...base, error: null, ...parseReport(fs.readFileSync(report, 'utf8')) };
   } catch (e) {
     return { ...base, tool: 'SkillSpector', error: (e as Error).message, partial: true, findings: [] };
