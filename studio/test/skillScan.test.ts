@@ -58,6 +58,20 @@ test('a tool that could not open the skill says nothing itself: the reason is gi
   assert.ok(s.error && !s.findings.length);
 });
 
+test('a file it could not read to the end is no finding, but is approved by itself; a finding comes with its line', async () => {
+  const root = tmp('lib-'); const s = skill(root, 'big', 'a table row about the keychain of a car');
+  const at = path.join(libraryDir(root), 'big');
+  const cut = { id: 'AE1', category: 'analysis-evasion', severity: 'HIGH', confidence: 1, location: { file: 'SKILL.md', start_line: 2 }, finding: 'data/big.csv (partial)' };
+  const hit = { id: 'PE3', category: 'Privilege Escalation', severity: 'HIGH', confidence: 0.9, location: { file: 'SKILL.md', start_line: 5 }, finding: 'keychain' };
+  const outside = { ...hit, severity: 'LOW', location: { file: '../../x', start_line: 1 } };
+  const hidden = { ...cut, id: 'AE4', severity: 'LOW', finding: null };
+  const t = tool(report([cut, hit, outside, hidden]));
+  const r = await scanSkill(at, s.meta.hash, { dir: t.dir, exec: t.exec, platform: 'linux' });
+  assert.deepEqual([r.unread, r.partial, strong(r).length], [['data/big.csv'], true, 1]);
+  assert.deepEqual(r.findings.map((f) => f.around), ['a table row about the keychain of a car', 'name: big', undefined], 'only a file of the skill is read');
+  assert.match(aloneBecause({ ...skillInfo(root, 'big')!, scan: { ...r, findings: [] } }, true)!, /最後まで読めなかった/);
+});
+
 test('a check that fails is said so, never taken for "nothing found"', async () => {
   for (const t of [tool(null, 2), tool('not json'), tool(report([], { execution_successful: false }))]) {
     const r = await scanSkill(tmp('s-'), 'h', { dir: t.dir, exec: t.exec, platform: 'linux' });

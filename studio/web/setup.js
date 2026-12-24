@@ -250,7 +250,7 @@ function skillCard(s, scanner) {
     h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, s.name), state), h('p', { class: 'small' }, s.description),
     h('p', { class: 'small muted' }, '取り込み元: ', remote ? link(s.meta.source) : s.meta.source, ` ・ ${dateOf(s.meta.importedAt)} ・ ファイル ${s.files.length}件${s.usedBy.length ? ` ・ 使っているプロジェクト: ${s.usedBy.join('、')}` : ''}`),
     s.approved ? null : lookNote(s, open),
-    scanNote(s, scanner),
+    scanNote(s, scanner, open),
     h('div', { class: 'row' }, h('button', { class: s.approved || r ? '' : 'primary', onclick: () => (r ? (delete reading[s.name], render()) : open('SKILL.md')) }, r ? '閉じる' : '中身を読む'),
       remote ? h('button', { onclick: () => { skillForm.url = s.meta.source; fetchFrom(s.meta.source, msg); } }, '更新を確かめる') : null,
       twoPress('外す', s.usedBy.length ? '使っているプロジェクトがありますが、外す' : 'スキル置き場から消す', async () => { await api('POST', '/api/skill-remove', { name: s.name }); render(); }, 'danger'), msg),
@@ -301,15 +301,18 @@ const SCAN_JA = { 'Prompt Injection': '指示の乗っ取り', 'Anti-Refusal': '
   'System Prompt Leakage': '指示の聞き出し', 'Memory Poisoning': '記憶の書き換え', 'Tool Misuse': '道具の悪用', 'Rogue Agent': '勝手な動き', 'Trigger Abuse': '呼ばれ方の細工', 'Behavioral AST': '危ない命令', 'Data Flow': '秘密の流れ', 'Taint Tracking': '秘密の流れ', 'MCP Least Privilege': '使う道具の未申告', 'MCP Tool Poisoning': '道具の説明の細工', 'MCP Rug Pull': '後から変わりうる部品' };
 const SCAN_SEV = { CRITICAL: '重大', HIGH: '強い', MEDIUM: '中', LOW: '弱い' };
 /** What the automatic check says about one skill, with the places to look at folded away. */
-function scanNote(s, scanner) {
+function scanNote(s, scanner, open = null) {
   const c = s.scan;
   if (!c) return scanner.ready ? h('div', { class: 'muted small' }, scanner.scanning ? '自動検査中…' : '自動検査はまだです') : null;
   if (c.error) return h('div', { class: 'warn small' }, `自動検査ができませんでした: ${c.error}`);
   const head = c.strong ? `自動検査: 強い疑い ${c.strong} 件${c.findings.length > c.strong ? `、ほか ${c.findings.length - c.strong} 件` : ''}` : c.findings.length ? `自動検査: 強い疑いなし（弱いもの ${c.findings.length} 件）` : '自動検査: 何も見つかりませんでした';
-  const partial = c.partial ? h('div', { class: 'muted small' }, '読み切れなかった部分があります') : null;
+  const place = (file, line) => { const t = `${file}${line ? ` の ${line} 行目` : ''}`; return open && s.files.some((f) => f.path === file) ? h('button', { class: 'quiet', onclick: () => open(file, line) }, t) : t; };
+  const partial = c.unread && c.unread.length ? h('details', { 'data-key': `unread|${s.name}` }, h('summary', { class: 'muted' }, `大きすぎるなどで、最後まで検査できなかったファイル: ${c.unread.length} 件`),
+    h('p', { class: 'muted' }, '危ないという意味ではありません。心配なら、中身を見てください。'), h('ul', {}, c.unread.map((f) => h('li', {}, place(f, null))))) : c.partial ? h('div', { class: 'muted small' }, '読み切れなかった部分があります') : null;
   if (!c.findings.length) return h('div', { class: 'small' }, h('div', { class: 'muted' }, head), partial);
   return h('div', { class: 'small' }, h('details', { 'data-key': `scan|${s.name}` }, h('summary', { class: c.strong ? 'err' : 'muted' }, head),
-    h('ul', {}, c.findings.slice(0, 30).map((f) => h('li', {}, `${SCAN_SEV[f.severity] || f.severity}・${SCAN_JA[f.category] || f.category}: ${f.file}${f.line ? ` の ${f.line} 行目` : ''}`, f.text ? h('div', {}, h('code', {}, f.text)) : null))), c.findings.length > 30 ? h('p', {}, `ほか ${c.findings.length - 30} 件`) : null), partial);
+    h('p', { class: 'muted' }, '言葉や形だけで探すので、表や説明の中の言葉にも反応します。下の行が命令でなく、例や説明の文なら、心配は小さいです。'),
+    h('ul', {}, c.findings.slice(0, 30).map((f) => h('li', {}, `${SCAN_SEV[f.severity] || f.severity}・${SCAN_JA[f.category] || f.category}: `, place(f.file, f.line), f.around || f.text ? h('div', {}, h('code', {}, f.around || f.text)) : null))), c.findings.length > 30 ? h('p', {}, `ほか ${c.findings.length - 30} 件`) : null), partial);
 }
 
 /** The tool behind the automatic check: install it once; after that it runs by itself. */

@@ -241,6 +241,7 @@ const each = (name: string, f: () => void): Each => { try { f(); return { name, 
 export function aloneBecause(s: SkillInfo, checked: boolean): string | null {
   if (s.serious) return '隠れた指示の疑いがあります。中身を読んでから、1つずつ承認してください';
   if (s.scan && strong(s.scan).length) return '自動検査で強い疑いが出ました。その場所を読んでから、1つずつ承認してください';
+  if (s.scan?.unread?.length) return '自動検査が最後まで読めなかったファイルがあります。そのファイルを見てから、1つずつ承認してください';
   if (checked && !s.scan) return '自動検査がまだ終わっていません';
   if (checked && s.scan?.error) return '自動検査ができませんでした。中身を読んでから、1つずつ承認してください';
   return null;
@@ -254,7 +255,7 @@ export async function scanLibrary(root: string, log: (l: string) => void, scan =
     if (!s) return;
     tried.add(`${s.name} ${s.meta.hash}`);
     const r = await scan(dirOf(root, s.name), s.meta.hash);
-    if (readMeta(root, s.name)) fs.writeFileSync(scanFile(libraryDir(root), s.name), JSON.stringify(r, null, 2) + '\n');
+    if (readMeta(root, s.name)) fs.writeFileSync(scanFile(libraryDir(root), s.name), JSON.stringify({ unread: [], ...r }, null, 2) + '\n');
     log(`${s.name}: ${r.error ?? `${strong(r).length} strong, ${r.findings.length} in all${r.partial ? ' (partly read)' : ''}`}`);
   }
 }
