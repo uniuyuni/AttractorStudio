@@ -878,6 +878,9 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         const store = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-review.md`);
         const review = await runLens('lens-code-review', wd, planLens('code-review', { person: ctx.person }).prompt, LENS_BUDGET_USD.code, a, store, a.runs);
         if (review === 'stop') return null;
+        // Cut off because the run's money is gone: that is no review. The run ends here, and with a higher cap it is made again.
+        const spent = a.runs[a.runs.length - 1]?.failed ? outOfBudget() : null;
+        if (spent) { finish({ kind: 'aborted', reason: 'limit', detail: spent }); return null; }
         if (review === null) return written;
         if (!reviewAsksForFixes(review)) { if (!cfg.coder) a.codeReviewFile = rel(dir, store); return written; } // small notes go to the next round, if there is one
         const hidden = '(not shown to you in this setup)';

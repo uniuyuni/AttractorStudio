@@ -194,6 +194,23 @@ test('a run that ended at its cost goes on with a higher cap, from where it stop
   assert.equal(raiseLimit(r.dir, 90, 't'), false);
 });
 
+test('a code review cut off by the cap does not count as one: it is made again when the cap is raised', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }], { limits: { maxCostUsd: 5 }, cost: 4.5 });
+  const st = loadState(f.dir)!; st.config.lenses = { codeReview: true };
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'state.json'), JSON.stringify(st));
+  const inner = f.deps.runRole; let reviews = 0;
+  f.deps.runRole = async (c) => {
+    if (c.role !== 'lens-code-review') return inner(c);
+    f.calls.push(c); reviews++;
+    const r = record(c, 0, 0.6) as any;
+    return reviews === 1 ? { ...r, record: { ...r.record, isError: true, endReason: 'budget_exhausted' }, reportText: '' } : { ...r, reportText: 'fine' };
+  };
+  assert.equal((await runLoop(f.dir, f.deps)).state.final?.reason, 'limit');
+  raiseLimit(f.dir, 30, 't');
+  assert.equal((await runLoop(f.dir, f.deps)).state.final?.reason, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['build', 'lens-code-review', 'lens-code-review', 'audit']);
+});
+
 test('the auditor is given the request, which the specification of a small change only points to', async () => {
   const f = setup([{ A: 'pass', B: 'pass' }]);
   fs.writeFileSync(path.join(f.dir.root, 'loop', 'request.md'), 'Make the button blue.');
