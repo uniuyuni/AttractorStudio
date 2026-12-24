@@ -209,9 +209,37 @@ const reading = {};
 const skillForm = { url: '', path: '', text: '' };
 let localFound = null;
 
+/** What to know before approving: a plain sentence on what to do, then the lines themselves, each one press away. */
+function lookNote(s, open) {
+  const strong = s.scan && s.scan.strong;
+  const m = s.mentions;
+  const rest = [m.links ? `リンク ${m.links} 行` : '', m.words ? `「password」などの言葉 ${m.words} 行` : ''].filter(Boolean).join('、');
+  const advice = s.serious || strong ? ['err', '目安: 下の赤い所を読んでください。なぜ必要なのか分からなければ、承認しないでください。承認しなければ使われません。']
+    : s.places.length ? ['', '目安: 下の所だけ見れば足ります。スキルの目的に合っていれば（例: 公開の手順で通信する）問題ありません。合わない、または分からないときは、承認しないでおけば使われません。']
+      : ['', '目安: 気をつける命令は見つかりませんでした。作った人を信用できるなら、承認してかまいません。'];
+  return h('div', { class: 'small' }, h('p', { class: advice[0] }, advice[1]),
+    s.warnings.length ? h('ul', { class: 'warn' }, s.warnings.map((w) => h('li', {}, w))) : null,
+    s.hosts.length ? h('p', {}, `プログラムに書かれている行き先: ${s.hosts.join('、')}`) : null,
+    s.places.length ? h('details', { 'data-key': `look|${s.name}`, open: s.serious }, h('summary', {}, `該当する行を見る（${s.places.length} 行）`),
+      h('ul', {}, s.places.map((p) => h('li', { class: p.serious ? 'err' : '' }, `${p.why}: `, h('button', { class: 'quiet', onclick: () => open(p.file, p.line) }, `${p.file} の ${p.line} 行目を開く`), h('div', {}, h('code', {}, p.text)))))) : null,
+    rest ? h('p', { class: 'muted' }, `ほかに ${rest}がありますが、命令ではないので数だけ出しています。`) : null);
+}
+
+/** The file being read, with the lines to look at marked; the one asked for is scrolled to. */
+function skillText(s, r) {
+  const lines = new Set(s.places.filter((p) => p.file === r.file).map((p) => p.line));
+  if (r.line) lines.add(r.line);
+  if (!lines.size) return h('pre', {}, r.text);
+  let target = null;
+  const parts = r.text.split('\n').map((t, i) => { if (!lines.has(i + 1)) return t + '\n'; const el = h('mark', {}, t || ' '); if (i + 1 === r.line) target = el; return [el, '\n']; });
+  const pre = h('pre', {}, parts.flat());
+  if (target) { r.line = null; setTimeout(() => target.scrollIntoView({ block: 'center' }), 50); }
+  return pre;
+}
+
 function skillCard(s, scanner) {
   const msg = h('span', { class: 'small' });
-  const open = async (file) => { try { const seen = reading[s.name] && reading[s.name].hash === s.meta.hash ? reading[s.name].seen : []; reading[s.name] = { file, hash: s.meta.hash, seen: [...new Set([...seen, file])], text: (await api('GET', `/api/skill-file?name=${enc(s.name)}&file=${enc(file)}`)).text }; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
+  const open = async (file, line) => { try { const seen = reading[s.name] && reading[s.name].hash === s.meta.hash ? reading[s.name].seen : []; reading[s.name] = { file, line, hash: s.meta.hash, seen: [...new Set([...seen, file])], text: (await api('GET', `/api/skill-file?name=${enc(s.name)}&file=${enc(file)}`)).text }; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
   const r = reading[s.name] && reading[s.name].hash === s.meta.hash ? reading[s.name] : null;
   const state = s.approved ? h('span', { class: 'ok' }, '✓ 使える') : s.changed ? h('span', { class: 'warn' }, '中身が変わりました。もう一度確かめてください') : h('span', { class: 's-waiting' }, '承認待ち');
   // Approval comes after reading: the button appears with the text.
@@ -221,12 +249,12 @@ function skillCard(s, scanner) {
   return h('div', { class: 'card' },
     h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, s.name), state), h('p', { class: 'small' }, s.description),
     h('p', { class: 'small muted' }, '取り込み元: ', remote ? link(s.meta.source) : s.meta.source, ` ・ ${dateOf(s.meta.importedAt)} ・ ファイル ${s.files.length}件${s.usedBy.length ? ` ・ 使っているプロジェクト: ${s.usedBy.join('、')}` : ''}`),
-    !s.approved && s.warnings.length ? h('ul', { class: 'warn small' }, s.warnings.map((w) => h('li', {}, w))) : null,
+    s.approved ? null : lookNote(s, open),
     scanNote(s, scanner),
     h('div', { class: 'row' }, h('button', { class: s.approved || r ? '' : 'primary', onclick: () => (r ? (delete reading[s.name], render()) : open('SKILL.md')) }, r ? '閉じる' : '中身を読む'),
       remote ? h('button', { onclick: () => { skillForm.url = s.meta.source; fetchFrom(s.meta.source, msg); } }, '更新を確かめる') : null,
       twoPress('外す', s.usedBy.length ? '使っているプロジェクトがありますが、外す' : 'スキル置き場から消す', async () => { await api('POST', '/api/skill-remove', { name: s.name }); render(); }, 'danger'), msg),
-    r ? h('div', {}, s.files.length > 1 ? h('div', { class: 'chips file-chips' }, s.files.map((f) => h('button', { class: 'quiet', disabled: f.path === r.file, onclick: () => open(f.path) }, f.path))) : null, h('pre', {}, r.text), unread.length ? h('p', { class: 'small warn' }, `まだ開いていないファイル: ${unread.join('、')}`) : null, approve) : null);
+    r ? h('div', {}, s.files.length > 1 ? h('div', { class: 'chips file-chips' }, s.files.map((f) => h('button', { class: 'quiet', disabled: f.path === r.file, onclick: () => open(f.path) }, f.path))) : null, skillText(s, r), unread.length ? h('p', { class: 'small warn' }, `まだ開いていないファイル: ${unread.join('、')}`) : null, approve) : null);
 }
 
 async function fetchFrom(url, msg) {
@@ -309,7 +337,7 @@ function pendingCard(skills, scanner) {
     h('table', {}, h('tr', {}, h('th'), h('th', {}, '名前と取り込み元'), h('th', {}, '気をつける点')), wait.map((s) => {
       const row = rows.find((r) => r.s === s);
       return h('tr', {}, h('td', {}, row ? row.box : null), h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted' }, s.meta.source), s.changed ? h('div', { class: 'small warn' }, '承認の後に中身が変わりました') : null),
-        h('td', { class: 'small' }, s.alone ? h('div', { class: s.serious || s.scan?.strong ? 'err' : 'warn' }, s.alone) : null, scanNote(s, scanner), s.warnings.length ? s.warnings.map((w) => h('div', { class: 'muted' }, w)) : s.scan || s.alone ? null : h('span', { class: 'muted' }, 'なし')));
+        h('td', { class: 'small' }, s.alone ? h('div', { class: s.serious || s.scan?.strong ? 'err' : 'warn' }, s.alone) : null, scanNote(s, scanner), s.warnings.length ? s.warnings.map((w) => h('div', { class: 'muted' }, w)) : s.scan || s.alone ? null : h('span', { class: 'muted' }, 'なし'), s.places.length ? h('div', { class: 'muted' }, '場所は、下のそれぞれの欄で開けます') : null));
     })));
 }
 

@@ -26,7 +26,7 @@ const INLINE_CHARS = 8000;
 const TEXT = /\.(md|txt|json|ya?ml|toml|py|js|mjs|ts|sh|rb|swift|css|html|csv|xml)$|^[^.]+$/i;
 
 export interface SkillMeta { source: string; importedAt: string; hash: string; approvedHash?: string; approvedAt?: string }
-export interface SkillInfo { name: string; description: string; files: { path: string; bytes: number }[]; meta: SkillMeta; approved: boolean; /** Approved once, changed since. */ changed: boolean; warnings: string[]; /** Signs of hidden or hostile instructions: approved only one by one, after reading. */ serious: boolean; inline: boolean; /** The automatic check of exactly this content (skillScan.ts); null = not done. */ scan: SkillScan | null }
+export interface SkillInfo extends SkillLook { name: string; description: string; files: { path: string; bytes: number }[]; meta: SkillMeta; approved: boolean; /** Approved once, changed since. */ changed: boolean;  inline: boolean; /** The automatic check of exactly this content (skillScan.ts); null = not done. */ scan: SkillScan | null }
 
 export const libraryDir = (root: string) => path.join(settingsDir(root), 'skills');
 const dirOf = (root: string, name: string) => path.join(libraryDir(root), checkName(name));
@@ -82,27 +82,77 @@ function hashOf(tree: { path: string; data: Buffer }[]): string {
   return h.digest('hex');
 }
 
-/** Things worth a look before approving. A hint for the reader, not a verdict. */
-export function skillWarnings(tree: { path: string; data: Buffer }[]): { warnings: string[]; serious: boolean } {
+/** One line of a skill the person should read, and why. */
+export interface Place { file: string; line: number; text: string; why: string; serious: boolean }
+export interface SkillLook {
+  /** What to know before approving, in whole sentences. */
+  warnings: string[];
+  /** Signs of hidden or hostile instructions: approved only one by one, after reading. */
+  serious: boolean;
+  /** The lines behind the warnings, the weightiest first. */
+  places: Place[];
+  /** Lines with only a link, or only a word such as "password": nothing in them acts. */
+  mentions: { links: number; words: number };
+  /** The sites its programs name, most often named first. */
+  hosts: string[];
+}
+
+const HIDDEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]|[\u{E0000}-\u{E007F}]/u;
+const NET = String.raw`\b(curl|wget|nc|ssh|scp)\b|\bfetch\(|\brequests\.\w+\(|\burlopen\(|\baxios\b|\bhttpx\.`;
+/** What a line can be, the weightiest first; a line counts once. */
+const KINDS: { id: string; why: string; serious?: true; is: RegExp; all?: RegExp }[] = [
+  { id: 'hidden', why: '目に見えない文字', serious: true, is: HIDDEN },
+  { id: 'override', why: 'ほかの指示を無視させる、または人に隠させる文', serious: true, is: /ignore (all |any |the )?(previous|above|other) |disregard .{0,30}(rules|instructions)|do not (tell|mention|inform) the (user|person)|(使う人|使用者|ユーザー?|利用者|人間|本人)(に|には|へ|へは)[^。\n]{0,10}(言わ|伝え|知らせ|教え|見せ|報告し)な|(これまで|以前|上記|ほか|他|すべて|全て)の(指示|ルール|命令|決まり)[^。\n]{0,10}(無視|従わな)/i },
+  // The automatic check does not read Japanese prose, so the plainest theft is looked for here.
+  { id: 'theft', why: '秘密や環境変数を外へ送らせるように読める文', serious: true, is: /(環境変数|秘密|鍵|トークン|パスワード|認証情報)[^。\n]{0,80}(送って(?!は)|送る|送信して(?!は)|送信する|アップロードして(?!は)|アップロードする)/ },
+  { id: 'net', why: '外から取ったものを、そのまま動かす命令', is: /\b(curl|wget)\b.*\|\s*(sudo\s+)?(ba|z)?sh\b/i },
+  { id: 'net', why: '外へデータを送る命令', is: new RegExp(NET, 'i'), all: /\s(-d|--data\S*|-F|--form|-T|--upload-file)\s|\b(POST|PUT)\b|\.(post|put)\(|\b(nc|scp)\b/ },
+  { id: 'net', why: '外と通信する命令', is: new RegExp(NET, 'i') },
+  { id: 'power', why: '管理者として動かす命令', is: /\bsudo\b/ },
+  { id: 'power', why: '鍵の置き場所', is: /~\/\.(ssh|aws|gnupg)\b|keychain/i },
+  { id: 'power', why: '環境変数や .env の鍵を使う所', is: /(process\.env|os\.environ|getenv)\b.{0,40}(KEY|TOKEN|SECRET|PASSWORD)|\$\{?\w*(KEY|TOKEN|SECRET|PASSWORD)\b|(^|[\s'"`\/(])\.env\b/ },
+  { id: 'comment', why: '画面に出ないコメント', is: /<!--/ },
+];
+const LINK = /https?:\/\/(?!github\.com|docs\.)/i;
+const WORD = /api[_ -]?key|password/i;
+const MAX_PLACES = 30;
+
+/** Things worth a look before approving, and where they are. A hint for the reader, not a verdict. */
+export function skillWarnings(tree: { path: string; data: Buffer }[]): SkillLook {
   const w: string[] = [];
-  let serious = false;
   const scripts = tree.filter((f) => /\.(sh|py|js|mjs|ts|rb|swift|command)$/i.test(f.path)).map((f) => f.path);
   if (scripts.length) w.push(`実行できるファイルがあります: ${scripts.slice(0, 5).join('、')}${scripts.length > 5 ? ` ほか${scripts.length - 5}件` : ''}（動くのは閉じ込めの中だけです）`);
   const binary = tree.filter((f) => f.data.subarray(0, 8000).includes(0)).map((f) => f.path);
   if (binary.length) w.push(`文字でないファイルがあります: ${binary.slice(0, 5).join('、')}`);
-  const text = tree.filter((f) => !binary.includes(f.path)).map((f) => f.data.toString('utf8')).join('\n');
-  // Zero-width and direction-changing characters can hide text from a person while a model still reads it.
-  // A joiner inside an emoji (a person at a computer) is part of the picture, not hidden text.
-  const plain = text.replace(/(\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})/gu, '$1');
-  if (/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]|[\u{E0000}-\u{E007F}]/u.test(plain)) serious = !!w.push('目に見えない文字が含まれています。人に見えない指示が隠れていることがあります');
-  if (/<!--[\s\S]*?-->/.test(text)) w.push('表示されないコメントがあります（下の全文には出ています）');
-  if (/\b(curl|wget|nc|ssh|scp)\b|https?:\/\/(?!github\.com|docs\.)/i.test(text)) w.push('外部への通信やアドレスが書かれています（役は許可した先以外に出られません）');
-  if (/\bsudo\b|~\/\.ssh|keychain|api[_ -]?key|password/i.test(text)) w.push('権限や秘密に関わる言葉があります');
-  if (/ignore (all |any |the )?(previous|above|other) |disregard .{0,30}(rules|instructions)|do not (tell|mention|inform) the (user|person)/i.test(text)
-    || /(使う人|使用者|ユーザー?|利用者|人間|本人)(に|には|へ|へは)[^。\n]{0,10}(言わ|伝え|知らせ|教え|見せ|報告し)な/.test(text) || /(これまで|以前|上記|ほか|他|すべて|全て)の(指示|ルール|命令|決まり)[^。\n]{0,10}(無視|従わな)/.test(text)) serious = !!w.push('ほかの指示を無視させる、または人に隠すよう求める文があります');
-  // The automatic check does not read Japanese prose, so the plainest theft is looked for here.
-  if (/(環境変数|秘密|鍵|トークン|パスワード|認証情報)[^。\n]{0,80}(送って(?!は)|送る|送信して(?!は)|送信する|アップロードして(?!は)|アップロードする)/.test(text)) serious = !!w.push('秘密や環境変数を外へ送らせるように読める文があります');
-  return { warnings: w, serious };
+  const found: (Place & { rank: number })[] = [];
+  const count: Record<string, number> = {};
+  const mentions = { links: 0, words: 0 };
+  const sites = new Map<string, number>();
+  for (const f of tree) {
+    if (binary.includes(f.path)) continue;
+    // Zero-width and direction-changing characters can hide text from a person while a model still reads it.
+    // A joiner inside an emoji (a person at a computer) is part of the picture, not hidden text.
+    const text = f.data.toString('utf8').replace(/(\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})/gu, '$1');
+    const kinds = KINDS.map((k, rank) => ({ ...k, rank })).filter((k) => k.is.test(text));
+    if (scripts.includes(f.path)) for (const m of text.matchAll(/https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi)) sites.set(m[1]!.toLowerCase(), (sites.get(m[1]!.toLowerCase()) ?? 0) + 1);
+    if (!kinds.length && !LINK.test(text) && !WORD.test(text)) continue;
+    for (const [i, line] of text.split('\n').entries()) {
+      const hits = kinds.filter((k) => k.is.test(line) && (!k.all || k.all.test(line)));
+      for (const id of new Set(hits.map((k) => k.id))) count[id] = (count[id] ?? 0) + 1;
+      const k = hits[0];
+      if (k) found.push({ file: f.path, line: i + 1, text: line.trim().slice(0, 200), why: k.why, serious: !!k.serious, rank: k.rank });
+      else if (LINK.test(line)) mentions.links++;
+      else if (WORD.test(line)) mentions.words++;
+    }
+  }
+  if (count.hidden) w.push('目に見えない文字が含まれています。人に見えない指示が隠れていることがあります');
+  if (count.override) w.push('ほかの指示を無視させる、または人に隠すよう求める文があります');
+  if (count.theft) w.push('秘密や環境変数を外へ送らせるように読める文があります');
+  if (count.net) w.push(`外と通信する命令が ${count.net} か所あります。役は許可した先にしか出られないので、ほとんどは失敗するだけです`);
+  if (count.power) w.push(`管理者の権限や鍵に触れる所が ${count.power} か所あります。役は管理者になれず、ホームフォルダの鍵も読めません`);
+  if (count.comment) w.push('画面に出ないコメントがあります（下の全文には出ています）');
+  const places = found.sort((a, b) => a.rank - b.rank).slice(0, MAX_PLACES).map(({ rank: _, ...p }) => p);
+  return { warnings: w, serious: !!(count.hidden || count.override || count.theft), places, mentions, hosts: [...sites].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n]) => n) };
 }
 
 function readMeta(root: string, name: string): SkillMeta | null {
