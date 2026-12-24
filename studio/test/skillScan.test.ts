@@ -48,9 +48,14 @@ test('the sandbox lets the folders on the way to the tool and the skill be opene
 });
 
 test('a tool that could not open the skill says nothing itself: the reason is given', async () => {
-  const t = tool(report([], { execution_successful: false }), 2);
+  const lost = { execution_successful: false, analysis_completeness: { is_complete: false, ledger_exceptions: [{ phase: 'cache', error_class: 'PermissionError', path: 'SKILL.md' }] } };
+  const t = tool(report([], lost), 2);
   const r = await scanSkill(tmp('s-'), 'h', { dir: t.dir, exec: async (s) => { const x = await t.exec(s); fs.writeFileSync(s.stderrPath, ''); return x; }, platform: 'linux' });
-  assert.match(r.error!, /開けませんでした/);
+  assert.match(r.error!, /読めませんでした（SKILL.md、cache、PermissionError）/);
+  // Its own rules unreadable: it ends well and warns of things that are not there.
+  const y = tool(report([issue('HIGH', 1)], { analysis_completeness: { is_complete: false, ledger_exceptions: [{ phase: 'static', reason_code: 'read_error', path: 'SKILL.md' }] } }));
+  const s = await scanSkill(tmp('s-'), 'h', { dir: y.dir, exec: y.exec, platform: 'linux' });
+  assert.ok(s.error && !s.findings.length);
 });
 
 test('a check that fails is said so, never taken for "nothing found"', async () => {

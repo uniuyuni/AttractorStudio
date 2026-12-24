@@ -54,9 +54,18 @@ export function seatbelt(home: string, out: string, readable: string[]): string 
     `(deny file-read-data (subpath ${q(home)}))`, `(allow file-read-data ${[...[...way].map((p) => `(literal ${q(p)})`), ...[out, ...readable].map((p) => `(subpath ${q(p)})`)].join(' ')})`].join('\n');
 }
 
+/** What the tool notes about files it could not deal with. A file or rule it could not read makes its findings worthless: it then warns of "evasion". */
+interface Unread { reason_code?: string; phase?: string; path?: string; error_class?: string }
+const unread = (r: { analysis_completeness?: { ledger_exceptions?: Unread[] } }): string | null => {
+  const e = r.analysis_completeness?.ledger_exceptions?.find((x) => x.reason_code === 'read_error' || x.error_class === 'PermissionError');
+  return e ? `検査の道具がファイルを読めませんでした（${[e.path, e.phase, e.error_class].filter(Boolean).join('、')}）` : null;
+};
+
 /** Reads SkillSpector's JSON report. Throws when it is not a finished report. */
 export function parseReport(text: string): { tool: string; partial: boolean; findings: ScanFinding[] } {
-  const r = JSON.parse(text) as { execution_successful?: boolean; analysis_completeness?: { is_complete?: boolean }; metadata?: { skillspector_version?: string }; issues?: Record<string, any>[] };
+  const r = JSON.parse(text) as { execution_successful?: boolean; analysis_completeness?: { is_complete?: boolean; ledger_exceptions?: Unread[] }; metadata?: { skillspector_version?: string }; issues?: Record<string, any>[] };
+  const blind = unread(r);
+  if (blind) throw new Error(blind);
   if (r.execution_successful !== true || !Array.isArray(r.issues)) throw new Error('検査が最後まで終わりませんでした');
   const rank = (s: string) => ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].indexOf(s);
   const findings = r.issues.map((i) => ({
@@ -89,8 +98,9 @@ export async function scanSkill(skillDir: string, hash: string, o: { dir?: strin
     // Exit code 1 only says that it would advise against the skill; 2 is a failure.
     if ((r.exitCode !== 0 && r.exitCode !== 1) || !fs.existsSync(report)) {
       const said = fs.readFileSync(path.join(out, 'err.txt'), 'utf8').replace(/\s+/g, ' ').trim().slice(-300);
-      // Code 2 with a report and not a word: it could not open the files it was to read.
-      throw new Error(`検査の道具が動きませんでした（終了コード ${r.exitCode}）: ${said || (fs.existsSync(report) ? 'スキルのファイルを開けませんでした' : '理由は出ていません')}`);
+      // Code 2 without a word: the reason, if any, is in the report.
+      if (!said && fs.existsSync(report)) parseReport(fs.readFileSync(report, 'utf8'));
+      throw new Error(`検査の道具が動きませんでした（終了コード ${r.exitCode}）: ${said || '理由は出ていません'}`);
     }
     return { ...base, error: null, ...parseReport(fs.readFileSync(report, 'utf8')) };
   } catch (e) {
