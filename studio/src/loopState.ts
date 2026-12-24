@@ -140,6 +140,15 @@ export interface Attempt {
 export type AbortReason = Exclude<JudgeState, 'done' | 'progress' | 'flat'> | 'audit-invalid' | 'inspection-failed' | 'preflight-failed' | 'safety' | 'workdir-changed' | 'plan-window';
 /** Stops that came before the work itself went wrong: once the cause is gone, the same run goes on where it was. */
 export const REOPENABLE = new Set<string>(['preflight-failed', 'workdir-changed', 'inspection-failed', 'plan-window', 'audit-invalid']);
+/** Ended for want of money or time, not of rounds: with a higher cap the same run can go on. */
+export function raisable(s: LoopState): boolean {
+  if (s.final?.reason !== 'limit') return false;
+  const { limits } = s.config;
+  if (!(s.costUsd >= limits.maxCostUsd || s.elapsedMs >= limits.maxTotalMs)) return false;
+  const a = s.attempts?.[s.attempts.length - 1];
+  if (a?.phase !== 'judged') return true;
+  return a.judgement?.dropped.length ? a.attempt === 1 : a.round < limits.maxRounds;
+}
 /** A step with this run is done and need not be paid for again on a resume. */
 export const reusable = (r: RunSummary): boolean => !r.discarded && r.escapes === 0 && r.secretsClean && !r.failed && r.endReason !== 'timeout' && r.endReason !== 'no-result';
 export interface Final { kind: 'done' | 'aborted'; reason: 'done' | AbortReason; detail: string; at: string }
@@ -174,6 +183,8 @@ export interface LoopState {
   skipped?: { role: RoleName; model: string; round: number; attempt: number; note: string; at: string }[];
   /** Stops the person took up again with the same run (REOPENABLE). */
   reopened?: Final[];
+  /** Higher caps the person gave it after it had ended at its limit. */
+  raises?: { at: string; fromUsd: number; toUsd: number }[];
   /** The roles at work now, in the order they were started. Written by the loop, so the GUI need not guess. */
   running?: RunningSeat[];
   /** The run waits for a subscription window (planGate.ts); `until` is when it looks again. */

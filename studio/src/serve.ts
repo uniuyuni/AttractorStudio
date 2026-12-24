@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
-  readGui, readState, resumeArgs, roleEfforts, roleModels, runBrief, runFiles, runningPid, tail, type GuiRun, type NewProject, type ProjectBrief,
+  readGui, readState, resumeArgs, roleEfforts, roleModels, laterRun, runBrief, runFiles, runningPid, tail, type GuiRun, type NewProject, type ProjectBrief,
 } from './projects.ts';
 import { readLook, saveLook } from './look.ts';
 import { attentionOf, payInfo } from './overview.ts';
@@ -36,7 +36,7 @@ import { chainAlive, chainGui, chainLog, chainOf, chainView, folderProblem, grou
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck, leaveOwnBranch, ownBranchState } from './gitOps.ts';
 import { explainRun, probeJa } from './explain.ts';
-import { REOPENABLE } from './loopState.ts';
+import { raisable, REOPENABLE } from './loopState.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
 import { playbook } from './catalog.ts';
 import { REVIEWERS } from './review.ts';
@@ -344,10 +344,18 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
       if (!s) throw new HttpError(400, '保存された状態がないため、再開できません');
-      if (s.final && !REOPENABLE.has(s.final.reason)) throw new HttpError(409, 'この実行は終わっています。新しい実行を始めてください');
+      const raise = b?.maxCostUsd === undefined ? null : Number(b.maxCostUsd);
+      if (raise !== null) {
+        if (!raisable(s)) throw new HttpError(409, 'この実行は、上限を上げて続けることができません。新しい実行を始めてください');
+        if (!(raise >= s.costUsd + 0.5 && raise <= 100)) throw new HttpError(400, `上限は、使った分（$${s.costUsd.toFixed(2)}）より0.5ドル以上大きく、100ドルまでにしてください`);
+        const later = laterRun(runRoot, s.final!.at);
+        if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
+      } else if (s.final && !REOPENABLE.has(s.final.reason)) throw new HttpError(409, 'この実行は終わっています。新しい実行を始めてください');
       if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
       const runsRoot = path.dirname(path.dirname(runRoot));
       gitGate(runsRoot);
+      // The chain of fixes counts this run as over: with a higher cap it goes on by itself, the groups after it from the review.
+      if (raise !== null) return launch(runRoot, [...resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot)), '--max-cost', String(raise)], 'resume');
       return goOn(runRoot, resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot), s.final?.reason === 'preflight-failed' ? readProject(runsRoot) : null));
     },
     'POST /api/answer': (_q, b) => {

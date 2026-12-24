@@ -57,11 +57,18 @@ async function afterRunCard(name, id, d, actions) {
   const steps = d.state && d.state.final ? (await api('GET', `/api/next-steps?project=${enc(name)}&id=${enc(id)}`).catch(() => ({ steps: [] }))).steps : [];
   if (!ex && !steps.length) return null;
   const btn = { recheck: actions.recheck, resume: actions.resume, preflight: actions.preflight, settings: () => { location.hash = `#/p/${enc(name)}/settings`; } };
+  // More money for a run that ended at its cap: the two presses with the amount are the go-ahead, like any start.
+  const more = ex && ex.actions.some((a) => a.kind === 'raise') ? (() => {
+    const spent = d.state.costUsd;
+    const cap = h('input', { type: 'number', class: 'narrow', min: String(Math.ceil(spent + 0.5)), max: '100', step: '0.5', value: String(Math.ceil(spent + 8)), 'aria-label': '新しい上限（ドル）' });
+    return h('div', { class: 'row' }, h('span', {}, `新しい上限 $（使った $${spent.toFixed(2)} を含む）`), cap,
+      twoPress('上限を上げて続ける', () => payAsk(d.pay.run, (Number(cap.value) - spent).toFixed(2), '続ける'), async () => { await api('POST', '/api/resume', { project: name, id, maxCostUsd: Number(cap.value) }); render(); }));
+  })() : null;
   const buttons = ex ? ex.actions.filter((a) => btn[a.kind]).map((a) => h('button', { onclick: btn[a.kind] }, a.label)) : [];
   return h('div', { class: 'card explain t-' + (ex ? ex.tone : 'ok') },
     ex ? h('h2', {}, ex.title) : h('h2', {}, '続きの候補'),
     ex ? h('ul', {}, ex.lines.map((l) => h('li', {}, l))) : null,
-    buttons.length ? h('div', { class: 'row' }, buttons, actions.msg) : null,
+    more, buttons.length ? h('div', { class: 'row' }, buttons, actions.msg) : null,
     d.state && d.state.final ? h('p', { class: 'small muted' }, `記録の文: ${d.state.final.reason}: ${d.state.final.detail}`) : null,
     steps.length ? h('div', {}, h('h3', {}, '続きの候補'), h('p', { class: 'small muted' }, 'どれも新しい実行です。依頼と上限を直してから、2度押しで始めます。始めない候補はそのままで構いません。'),
       steps.map((n, i) => proposalCard(name, n, `${id}|${i}`, d.pay))) : null);

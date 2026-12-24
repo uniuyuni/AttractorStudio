@@ -533,6 +533,16 @@ export function createBlank(root: string, name: string, options: Partial<Project
  * Resuming needs only where the run is: everything else was saved when it started. A run that stopped before the work
  * (a failed preflight) also gets the project's settings as they are now, because changing them is how it gets unstuck.
  */
+/** Another run of the project that has changed the work folder since `at`: an older run must not go on over it. */
+export function laterRun(runRoot: string, at: string): string | null {
+  const dir = path.dirname(runRoot);
+  for (const e of fs.readdirSync(dir)) {
+    if (e === path.basename(runRoot)) continue;
+    const s = readState(path.join(dir, e));
+    if (s && s.createdAt > at && s.attempts?.some((a) => a.runs.length)) return e;
+  }
+  return null;
+}
 export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
   const p = readProject(runsRoot);
   const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN) : [])];

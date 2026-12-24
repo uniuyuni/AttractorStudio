@@ -91,7 +91,7 @@ function seatName(a) {
 const teamName = (list) => `${list[0].role.startsWith('review-') ? 'レビュー' : roleName(list[0].role)} ${list.length}役`;
 const isInspect = (s) => ['inspect', 'review', 'diagnose'].includes(s && s.config && s.config.playbook);
 /** How a role's process ended, for the table of roles. */
-const END = { completed: '終了', end_turn: '終了', success: '終了', timeout: '時間切れ', 'no-result': '途中で切れた', budget_exceeded: '費用の上限', error_max_budget_usd: '費用の上限', error_max_turns: '手数の上限', max_turns: '手数の上限' };
+const END = { completed: '終了', end_turn: '終了', success: '終了', timeout: '時間切れ', 'no-result': '途中で切れた', budget_exceeded: '費用の上限', budget_exhausted: '費用の上限', error_max_budget_usd: '費用の上限', error_max_turns: '手数の上限', max_turns: '手数の上限' };
 
 function costBar(cost, cap) {
   const bar = h('div', { class: 'bar' }, h('span'));
@@ -231,8 +231,8 @@ function councilCard(c) {
 }
 
 const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regression: '後退', stalled: '行き詰まり', limit: '上限' };
-const blockNote = (r) => (r.discarded ? '捨ててやり直し' : r.escapes ? '安全のため停止' : r.endReason === 'timeout' ? '時間切れ' : '');
-const doneBlock = (r) => h('div', { class: 'pipe ' + (r.discarded ? 'todo' : r.escapes || r.endReason === 'timeout' || r.endReason === 'no-result' ? 'failed' : 'done'), title: END[r.endReason] || r.endReason }, h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`), blockNote(r) ? h('span', { class: 'small' }, blockNote(r)) : null);
+const blockNote = (r) => (r.discarded ? '捨ててやり直し' : r.escapes ? '安全のため停止' : r.endReason === 'timeout' ? '時間切れ' : /budget/.test(r.endReason) ? '費用切れで途中まで' : '');
+const doneBlock = (r) => h('div', { class: 'pipe ' + (r.discarded ? 'todo' : r.escapes || r.failed || r.endReason === 'timeout' || r.endReason === 'no-result' || /budget/.test(r.endReason) ? 'failed' : 'done'), title: END[r.endReason] || r.endReason }, h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`), blockNote(r) ? h('span', { class: 'small' }, blockNote(r)) : null);
 /** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. */
 function pipeline(s, active, running, models, efforts) {
   if (!s) return null;

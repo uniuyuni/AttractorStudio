@@ -151,6 +151,16 @@ test('a finished inspection starts a quick fix of the chosen findings, only on t
     fs.writeFileSync(path.join(fix, 'loop', 'state.json'), JSON.stringify(state));
     assert.equal((await call('POST', '/api/resume', { project: 'qa', id: 'qa-1-fix' })).code, 200);
     assert.deepEqual(calls[1]!.args, ['fix-chain', '--run', run]);
+    // Ended at its cap: only more money takes it up again, and then it goes on by itself.
+    fs.writeFileSync(path.join(fix, 'loop', 'state.json'), JSON.stringify({ ...state, costUsd: 6.1, createdAt: '2026-01-01', final: { kind: 'aborted', reason: 'limit', detail: 'cost', at: '2026-01-02' } }));
+    const more = (usd?: number) => call('POST', '/api/resume', { project: 'qa', id: 'qa-1-fix', ...(usd ? { maxCostUsd: usd } : {}) });
+    assert.deepEqual([(await more()).code, (await more(6.2)).code, (await more(12)).code], [409, 400, 200]);
+    assert.deepEqual([calls.at(-1)!.args[0], ...calls.at(-1)!.args.slice(-2)], ['loop', '--max-cost', '12']);
+    const next = path.join(p.runsRoot, 'runs', 'qa-later', 'loop'); fs.mkdirSync(next, { recursive: true });
+    fs.writeFileSync(path.join(next, 'state.json'), JSON.stringify({ ...state, createdAt: '2026-01-03', attempts: [{ runs: [{}] }] }));
+    assert.match((await more(12)).data.error, /qa-later/);
+    fs.rmSync(path.dirname(next), { recursive: true });
+    calls.length = 2; fs.writeFileSync(path.join(fix, 'loop', 'state.json'), JSON.stringify(state));
     // Asked again, the cap is for what is left; once all groups are over there is nothing to go on with.
     assert.equal((await call('POST', '/api/fix', { project: 'qa', id: 'qa-1', maxCostUsd: 5 })).code, 200);
     assert.equal(chain().capUsd, 9);

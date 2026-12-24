@@ -16,7 +16,7 @@ import { planLens, stageLens } from './lens.ts';
 import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.ts';
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, dissentPrompt, memberPrompt, questionFor, seatBudget, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { vendorOf, webCapable } from './models.ts';
-import { MAX_AUDIT_TRIES, MAX_DISCARDS, nextStep, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunningSeat, type RunSummary } from './loopState.ts';
+import { MAX_AUDIT_TRIES, MAX_DISCARDS, nextStep, raisable, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunningSeat, type RunSummary } from './loopState.ts';
 import { changesSince, guardNote, guardViolations, isInspection } from './nextRun.ts';
 import { auditorPrompt, BASE_DIR, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
@@ -257,6 +257,26 @@ export function reopen(dir: RunDir, change?: (cfg: LoopConfig) => void): boolean
   return true;
 }
 
+/**
+ * The person gives a run that ended at its cost or time limit more to spend: it goes on from there, with the reviews
+ * and audits still owed. False = it did not end so, or the new cap leaves nothing to spend.
+ */
+export function raiseLimit(dir: RunDir, maxCostUsd: number, now: string): boolean {
+  const s = loadState(dir);
+  if (!s || !raisable(s) || !(maxCostUsd > s.costUsd)) return false;
+  (s.reopened ??= []).push(s.final!);
+  (s.raises ??= []).push({ at: now, fromUsd: s.config.limits.maxCostUsd, toUsd: maxCostUsd });
+  s.config.limits.maxCostUsd = maxCostUsd;
+  s.config.limits.maxTotalMs = Math.max(s.config.limits.maxTotalMs, s.elapsedMs + 6 * s.config.roleTimeoutMs);
+  const last = s.attempts[s.attempts.length - 1];
+  // The judgement stands; only what follows from it was missing the money.
+  if (last?.phase === 'judged' && last.judgement) last.judgement.action = last.judgement.dropped.length ? 'redo' : 'continue';
+  s.final = null;
+  delete s.waitedMs;
+  saveState(dir, s);
+  return true;
+}
+
 /** Run (or resume) until the loop is done or aborted, waits for the person, or is asked to stop. */
 export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> {
   for (;;) {
@@ -314,6 +334,8 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
   const ctx = loadContext(dir);
   const ctx_ = ctx;
   const request = fs.existsSync(requestPath(dir)) ? requestSection(fs.readFileSync(requestPath(dir), 'utf8')) : '';
+  /** For whoever judges the work and is not given the builder's task: the specification of a small change only points to the request. */
+  const specFor = () => spec + (request ? '\n\n## The request for this run\nWhat the person asked to have changed this time. Judge the work against it.\n\n' + clip(fs.readFileSync(requestPath(dir), 'utf8').trim()) : '');
   // The learned patterns given to this run are fixed at its start (a resume uses the same ones; the learner judges them).
   if (deps.instincts && !s.learned) {
     const all = [...loadInstincts(deps.instincts.project).instincts, ...loadInstincts(deps.instincts.common).instincts];
@@ -719,7 +741,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       let councilNote = '';
       const taskFor = (step: Step): string => {
         const whole = step === 'build' || step === 'plan' || sees(vis, step, 'task');
-        let t = whole ? roundTask : specAndCriteria(spec, criteria);
+        let t = whole ? roundTask : specAndCriteria(specFor(), criteria);
         if (specNotes && sees(vis, step, 'specReview')) t += specNotes;
         if (codeNotes && sees(vis, step, 'codeReview')) t += codeNotes;
         if (councilNote && sees(vis, step, 'councilDecision')) t += councilNote;
@@ -740,7 +762,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
         const reports = [acc?.reportFile, acc ? `loop/reports/r${acc.round}-a${acc.attempt}-plan.md` : undefined]
           .filter((f): f is string => !!f && fs.existsSync(path.join(dir.root, f))).map((f) => `### ${path.basename(f)}\n${fs.readFileSync(path.join(dir.root, f), 'utf8')}`).join('\n\n');
-        const ctx: CouncilContext = { triggers, question: questionFor(triggers), spec, criteria, audit: prevAudit, reports: sees(vis, 'council', 'reports') ? reports : '' };
+        const ctx: CouncilContext = { triggers, question: questionFor(triggers), spec: specFor(), criteria, audit: prevAudit, reports: sees(vis, 'council', 'reports') ? reports : '' };
         const chairCtx: CouncilContext = { ...ctx, audit: sees(vis, 'chair', 'prevAudit') ? prevAudit : null, reports: sees(vis, 'chair', 'reports') ? reports : '' };
         const base = path.join(cfg.snapshotsRoot, dir.id, `r${a.round}-a${a.attempt}-council`);
         const again = s.councilNow?.round === a.round && s.councilNow.attempt === a.attempt ? s.councilNow : null; // the run was stopped while it met
@@ -852,7 +874,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         fs.rmSync(wd, { recursive: true, force: true });
         exportSnapshot(cfg.workdir, at, wd);
         if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
-        fs.writeFileSync(path.join(wd, 'spec.md'), spec);
+        fs.writeFileSync(path.join(wd, 'spec.md'), specFor());
         const store = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}-review.md`);
         const review = await runLens('lens-code-review', wd, planLens('code-review', { person: ctx.person }).prompt, LENS_BUDGET_USD.code, a, store, a.runs);
         if (review === 'stop') return null;
@@ -968,7 +990,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       const report = !sees(vis, 'audit', 'builderReport') ? WITHHELD_REPORT : a.reportFile ? fs.readFileSync(path.join(dir.root, a.reportFile), 'utf8') : '';
       const since = s.accepted?.commit ?? cfg.baseline;
       const changedFiles = since && sees(vis, 'audit', 'changedFiles') ? changedSince(cfg.workdir, since) : undefined;
-      const prompt = auditorPrompt({ spec, criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles, hasBase: !!cfg.baseline,
+      const prompt = auditorPrompt({ spec: specFor(), criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles, hasBase: !!cfg.baseline,
         ...(cfg.guard && cfg.baseline ? { guardNote: guardNote(cfg.guard, guardViolations(cfg.guard, changesSince(cfg.workdir, cfg.baseline))) } : {}) });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
@@ -995,7 +1017,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         fs.rmSync(wd, { recursive: true, force: true });
         exportSnapshot(cfg.workdir, a.buildCommit!, wd);
         if (s.accepted && sees(vis, 'review', 'prevVersion')) exportSnapshot(cfg.workdir, s.accepted.commit, path.join(wd, PREV_DIR));
-        fs.writeFileSync(path.join(wd, 'spec.md'), spec);
+        fs.writeFileSync(path.join(wd, 'spec.md'), specFor());
         const store = path.join(loopDir(dir), 'code-reviews', `r${a.round}-a${a.attempt}.md`);
         const review = await runLens('lens-code-review', wd, planLens('code-review', { person: ctx.person }).prompt, LENS_BUDGET_USD.code, a, store, a.runs);
         if (review === 'stop') break;

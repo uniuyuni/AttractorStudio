@@ -20,7 +20,7 @@ import { checkScreen, SCREEN_DIR, ScreenBroker } from './screen.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
-import { createLoop, learn, loadState, reopen, runLoop, saveState } from './loop.ts';
+import { createLoop, learn, loadState, raiseLimit, reopen, runLoop, saveState } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
 import { ledgerFile, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
 import { clisOf, loadRoles, type RoleDefault } from './roles.ts';
@@ -351,6 +351,11 @@ async function main(): Promise<number> {
       ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
       requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
     });
+    const ended = v['max-cost'] ? loadState(dir) : null;
+    if (ended?.final?.reason === 'limit') {
+      if (!raiseLimit(dir, Number(v['max-cost']), new Date().toISOString())) throw new Error(`this run cannot go on with a cap of $${v['max-cost']} (spent: $${ended.costUsd.toFixed(2)})`);
+      console.log(`taken up again with a cap of $${v['max-cost']}`);
+    }
     if (reopen(dir, (cfg) => {
       // The person may have changed the settings that stopped it (a model, a tool set): the run takes the new ones.
       if (!v['new-settings']) return;

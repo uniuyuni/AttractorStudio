@@ -3,9 +3,9 @@
  * console log; the English detail stays in the records for whoever digs deeper.
  */
 import { REVIEWERS } from './review.ts';
-import type { LoopState } from './loopState.ts';
+import { raisable, type LoopState } from './loopState.ts';
 
-export type ActionKind = 'recheck' | 'resume' | 'preflight' | 'settings' | 'next' | 'answer' | 'vm';
+export type ActionKind = 'recheck' | 'resume' | 'preflight' | 'settings' | 'next' | 'answer' | 'vm' | 'raise';
 export interface Explanation {
   /** One line: what happened. */
   title: string;
@@ -76,6 +76,13 @@ export function lastError(log: string | null): string | null {
 /** The commands behind a safety stop. */
 const flagged = (s: LoopState): string[] =>
   [...(s.lensRuns ?? []), ...(s.attempts ?? []).flatMap((a) => a.runs)].filter((r) => r.escapes && !r.discarded).flatMap((r) => r.flagged ?? []).slice(0, 3);
+
+/** What a run that ended at its limit had made and not yet had checked. */
+function unchecked(s: LoopState): string[] {
+  const a = s.attempts?.[s.attempts.length - 1];
+  if (!a || a.auditFile || !a.runs.some((r) => ['build', 'code', 'fix'].includes(r.role) && !r.failed && !r.discarded)) return [];
+  return [`${a.round}巡目の変更は作り終えていますが、レビューか監査の前に止まりました。確かめるまで、この変更は使わないでください。`];
+}
 
 /** Said at every stop: whether the work was judged, and where it is. */
 export function whereItStands(s: LoopState): string[] {
@@ -177,11 +184,11 @@ function explain(s: LoopState | null, status: string, log: string | null): Expla
         tone: 'stop', title: '決めた上限に達したので止めました',
         lines: [
           /cost/.test(f.detail) ? `費用の上限（$${s.config.limits.maxCostUsd}）に達しました。` : /round/.test(f.detail) ? `巡回の上限（${s.config.limits.maxRounds}巡）に達しました。` : '時間の上限に達しました。',
-          '最後に監査で受け入れた版は作業フォルダに残っています。',
-          '残りを直すなら「続きの候補」から、上限を決めて新しい実行を始めてください。',
+          ...unchecked(s),
+          raisable(s) ? '上限を上げると、同じ実行が止まった所から続きます。済んだ役はやり直しません。' : '残りを直すなら「続きの候補」から、上限を決めて新しい実行を始めてください。',
           cost,
         ],
-        actions: [{ kind: 'next', label: '続きの候補を見る' }],
+        actions: [...(raisable(s) ? [{ kind: 'raise' as const, label: '上限を上げて続ける' }] : []), { kind: 'next', label: '続きの候補を見る' }],
       };
     case 'stalled':
       return {

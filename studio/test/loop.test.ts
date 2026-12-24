@@ -7,7 +7,8 @@ import { execFileSync } from 'node:child_process';
 import type { Verdict } from '../src/audit.ts';
 import { DEFAULT_LIMITS, type Limits } from '../src/judge.ts';
 import { selfCheckProblem, workStages } from '../src/loop.ts';
-import { createLoop, loadState, reopen, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
+import { createLoop, loadState, raiseLimit, reopen, runLoop, type LoopDeps, type RoleCall, type RoleResult } from '../src/loop.ts';
+import { explainRun } from '../src/explain.ts';
 import type { RunRecord } from '../src/record.ts';
 import { PROMPTS_DIR } from '../src/prompts.ts';
 import { openRunDir } from '../src/runDir.ts';
@@ -167,6 +168,38 @@ test('limit: round cap, and cost cap checked before a role starts', async () => 
   assert.equal(cr.state.final?.reason, 'limit');
   assert.equal(c.calls.length, 2);
   assert.deepEqual(c.calls.map((x) => x.budgetUsd), [10, 4]); // never more than what is left
+});
+
+test('a run that ended at its cost goes on with a higher cap, from where it stopped; one out of rounds does not', async () => {
+  const f = setup([{ A: 'pass' }, { A: 'pass', B: 'pass' }], { limits: { maxCostUsd: 10 }, cost: 6 });
+  assert.equal((await runLoop(f.dir, f.deps)).state.final?.reason, 'limit'); // after the first audit
+  assert.equal(raiseLimit(f.dir, 11, 't'), false, 'less than what is spent');
+  assert.equal(raiseLimit(f.dir, 40, 't'), true);
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.reason, 'done');
+  assert.deepEqual(f.calls.map((c) => c.role), ['build', 'audit', 'build', 'audit'], 'nothing is done twice');
+  assert.deepEqual(state.passHistory, [1, 2]);
+  assert.deepEqual(state.raises, [{ at: 't', fromUsd: 10, toUsd: 40 }]);
+  // Stopped between the build and its audit: the audit is what is left.
+  const g = setup([{ A: 'pass', B: 'pass' }], { limits: { maxCostUsd: 5 }, cost: 6 });
+  const cut = (await runLoop(g.dir, g.deps)).state;
+  assert.equal(cut.final?.reason, 'limit');
+  const said = explainRun(cut, 'aborted:limit')!;
+  assert.match(said.lines.join('\n'), /1巡目の変更は作り終えています/); assert.equal(said.actions[0]!.kind, 'raise');
+  raiseLimit(g.dir, 20, 't');
+  assert.equal((await runLoop(g.dir, g.deps)).state.final?.reason, 'done');
+  assert.deepEqual(g.calls.map((c) => c.role), ['build', 'audit']);
+  const r = setup([{ A: 'pass' }], { limits: { maxRounds: 1 } });
+  await runLoop(r.dir, r.deps);
+  assert.equal(raiseLimit(r.dir, 90, 't'), false);
+});
+
+test('the auditor is given the request, which the specification of a small change only points to', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  fs.writeFileSync(path.join(f.dir.root, 'loop', 'request.md'), 'Make the button blue.');
+  await runLoop(f.dir, f.deps);
+  assert.match(f.calls.find((c) => c.role === 'audit')!.prompt, /## The request for this run[\s\S]*Make the button blue\./);
+  assert.equal(builds(f)[0]!.prompt.split('Make the button blue.').length, 2, 'the builder has it once');
 });
 
 test('unusable audit is redone once; two unusable audits abort', async () => {
