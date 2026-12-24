@@ -248,7 +248,8 @@ function skillCard(s, scanner) {
   const remote = /^https:/.test(s.meta.source);
   return h('div', { class: 'card' },
     h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, s.name), state), h('p', { class: 'small' }, s.description),
-    h('p', { class: 'small muted' }, '取り込み元: ', remote ? link(s.meta.source) : s.meta.source, ` ・ ${dateOf(s.meta.importedAt)} ・ ファイル ${s.files.length}件${s.usedBy.length ? ` ・ 使っているプロジェクト: ${s.usedBy.join('、')}` : ''}`),
+    h('p', { class: 'small muted' }, '取り込み元: ', remote ? link(s.meta.source) : s.meta.source, ` ・ ${dateOf(s.meta.importedAt)} ・ ファイル ${s.files.length}件${s.usedBy.length ? ` ・ 渡しているプロジェクト: ${s.usedBy.join('、')}` : ''}`),
+    s.approved && !s.usedBy.length ? h('p', { class: 'small warn' }, '承認済みですが、まだどのプロジェクトの役にも渡していません。プロジェクトの「設定と取り込み」の「スキル」で、渡す役を選ぶと使われます。') : null,
     s.approved ? null : lookNote(s, open),
     scanNote(s, scanner, open),
     h('div', { class: 'row' }, h('button', { class: s.approved || r ? '' : 'primary', onclick: () => (r ? (delete reading[s.name], render()) : open('SKILL.md')) }, r ? '閉じる' : '中身を読む'),

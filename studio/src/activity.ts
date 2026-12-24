@@ -105,7 +105,11 @@ export function commandKind(cmd: string): { group: Group; label: string } {
 
 function describeTool(name: string, input: Record<string, any>, workdir: string | null): ActivityItem {
   switch (name) {
-    case 'Read': return { kind: 'read', text: `読む ${rel(input.file_path, workdir)}`, group: 'look', target: base(rel(input.file_path, workdir)) };
+    case 'Read': {
+      const skill = /\/runs\/[^/]+\/skills\/([a-z0-9-]+)\/(.+)$/.exec(String(input.file_path ?? ''));
+      if (skill) return { kind: 'read', text: `スキルを読む ${skill[1]}（${skill[2]}）`, group: 'look', target: `スキル ${skill[1]}` };
+      return { kind: 'read', text: `読む ${rel(input.file_path, workdir)}`, group: 'look', target: base(rel(input.file_path, workdir)) };
+    }
     case 'Write': return { kind: 'write', text: `書く ${rel(input.file_path, workdir)}`, group: 'edit', target: rel(input.file_path, workdir) };
     case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { kind: 'write', text: `直す ${rel(input.file_path ?? input.notebook_path, workdir)}`, group: 'edit', target: rel(input.file_path ?? input.notebook_path, workdir) };
     case 'Glob': return { kind: 'search', text: `探す ${input.pattern ?? ''}`, group: 'look', target: String(input.pattern ?? '') };

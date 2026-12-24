@@ -147,7 +147,7 @@ function mixBar(mix) {
   return h('div', {}, bar, legend);
 }
 
-function activityCard(name, id, act, seat, several) {
+function activityCard(name, id, act, seat, several, skills) {
   if (!act.log) return null; // the head says what is going on
   const now = Date.now();
   const sm = act.summary || { steps: [], todos: [], mix: {}, files: [] };
@@ -205,7 +205,7 @@ function activityCard(name, id, act, seat, several) {
   const details = h('details', { class: 'raw', 'data-key': several ? `raw|${id}|${act.log}` : `raw|${id}` }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件。行をクリックで全文）`), list);
   const shotUrl = act.shot ? `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` : null;
   const shot = shotUrl ? h('div', {}, h('h3', {}, 'アプリの最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'アプリの最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
-  const main = h('div', {}, nowLine, said, slow, flow, mixBar(sm.mix), files);
+  const main = h('div', {}, skills ? skillLine(skills) : null, nowLine, said, slow, flow, mixBar(sm.mix), files);
   return h('div', { class: 'card' }, h('h2', {}, live ? 'いましていること' : '最後に動いた役'), head,
     todos || shot ? h('div', { class: 'two' }, main, h('div', {}, todos, shot)) : main, details);
 }
@@ -454,8 +454,8 @@ async function runView(show, name, id, tab = '') {
     /** Who a log belongs to: a role at work, else the one that ended last. */
     const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
     show(top, chainNote(name, d.chainOf), d.report && !d.stoppable ? reportCard(d.report, b.status) : null, d.work && !d.stoppable ? branchCard(name, id, d.work) : null,
-      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
-      isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1)));
+      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
+      isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))));
     return running || d.stoppable || d.fixes?.chain?.running ? 4000 : 15000;
   }
   show(top,

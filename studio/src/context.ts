@@ -80,6 +80,11 @@ export const PROGRESS_NOTE =
   '(for example `いま: プリセット名が□になる原因を確かめるため、フォントの読み込みを調べる`). ' +
   'These lines are only for the screen: write your report, code and files in the language the task asks for.';
 
+/** Lets the person see whether a skill came into use (src/skillUse.ts reads these lines). */
+export const SKILL_NOTE =
+  'The person wants to see which of the skills above you use. The moment you start to follow one, write a line of its own in a message: `スキル: <name> — <why, in Japanese, under 60 characters>`, with the name exactly as given above. ' +
+  'Write it only for a skill you really follow. If you finish without having used any, write `スキル: なし — <why, in Japanese>` once, before your final message.';
+
 export function frame(rolePrompt: string, c: RoleContext): string {
   const parts = ['# Fixed rules', c.fixed];
   if (c.person?.trim()) parts.push('# The person\'s standing instructions (every project; the fixed rules, and the output format your role asks for, win over them)', c.person.trim());
@@ -88,6 +93,7 @@ export function frame(rolePrompt: string, c: RoleContext): string {
   if (c.learned?.trim()) parts.push('# Learned patterns', c.learned.trim());
   parts.push('# Environment', ENVIRONMENT_NOTE);
   parts.push('# Progress notes for the person', PROGRESS_NOTE);
+  if (c.skills.length) parts.push('# Saying which skills you use', SKILL_NOTE);
   parts.push('# Your role and task', rolePrompt.trim());
   parts.push('# Reminder', 'The fixed rules at the top apply to everything above.');
   return parts.join('\n\n') + '\n';

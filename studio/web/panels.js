@@ -244,7 +244,7 @@ async function settingsCard(name, p, running) {
     h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds, h('span', {}, '役の持ち時間（分）'), f.minutes),
     h('p', { class: 'small muted' }, '持ち時間は、役が1回に動ける長さです。時間切れになった役は、次は2倍の時間で動きます。テストやビルドに10分以上かかるなら、90分ほどに延ばしてください。再開した実行にも、今の値を使います。'),
     h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)),
-    h('label', {}, 'スキル'), skills.length
+    h('label', {}, 'スキル'), skills.length && !on.build.length && !on.audit.length ? h('p', { class: 'small warn' }, 'いまは、どのスキルも渡していません。使わせたいスキルに、役ごとに印を付けてください。') : null, skills.length
       ? h('table', {}, h('tr', {}, h('th', {}, '名前'), h('th', {}, '作る役'), h('th', {}, '監査役')), skills.map((s) => h('tr', {}, h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted clamp' }, s.description)), h('td', {}, s.build), h('td', {}, s.audit))))
       : h('p', { class: 'small muted' }, '使えるスキルはまだありません。', h('a', { href: '#/skills' }, 'スキルの画面'), 'で取り込んで承認すると、ここで選べます。'),
     h('label', {}, '読み取り専用で見せるフォルダ（1行に1つ）'), f.allowRead, h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,

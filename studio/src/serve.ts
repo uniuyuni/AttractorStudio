@@ -48,6 +48,7 @@ import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, s
 import { describeSource, importFolder } from './importFolder.ts';
 import { setupApi } from './setupApi.ts';
 import { listSkills } from './skillLibrary.ts';
+import { skillUse } from './skillUse.ts';
 import type { CliStatus } from './accounts.ts';
 import type { Asker } from './usage.ts';
 import { deleteLeftover, listVms, prepareCommand, RECIPES, vmLogFile } from './vmAdmin.ts';
@@ -278,7 +279,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
-        work: workOf(runRoot), report: runReport(runRoot, readState(runRoot)),
+        work: workOf(runRoot), report: runReport(runRoot, readState(runRoot)), skills: skillUse(runRoot),
         fixes: fixesOf(runRoot),
         chainOf: (() => { const c = chainOf(runRoot); return c ? { review: path.basename(c.reviewRoot), n: c.n, total: c.total } : null; })(),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
@@ -722,7 +723,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project|usage|archive|result)\.js$|^\/style\.css$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project|usage|archive|result|skilluse)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];
