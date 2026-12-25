@@ -39,7 +39,7 @@ async function projectNow(name, p, running) {
   const table = h('table', {},
     h('tr', {}, h('th', {}, '実行'), h('th', {}, '状態'), h('th', {}, '合格数の推移'), h('th', { class: 'num' }, '費用'), h('th', {}, '最終更新')),
     p.runs.map((r) => h('tr', {},
-      h('td', {}, h('a', { href: `#/r/${enc(name)}/${enc(r.id)}` }, r.id)), h('td', {}, badge(r.status)),
+      h('td', {}, h('a', { href: `#/r/${enc(name)}/${enc(r.id)}` }, r.id)), h('td', {}, badge(r.left ? 'check' : r.status)),
       h('td', {}, r.passHistory.join(' → ') + (r.criteria ? ` / ${r.criteria}` : '')), h('td', { class: 'num' }, `${usd(r.costUsd)} / ${usd(r.maxCostUsd)}`), h('td', {}, ago(r.lastActivity)))));
   return [
     waiting.length ? h('div', { class: 'card list' }, waiting.map((a) => attentionRow(p, a, false))) : null,

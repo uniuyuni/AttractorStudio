@@ -49,6 +49,8 @@ export interface LoopConfig {
   askPerson?: boolean;
   /** The playbook's rule on which files may change, checked before every audit (needs baseline). */
   guard?: 'tests-only' | 'tests-unchanged';
+  /** Builds what the person can open, after the run (product.ts). */
+  buildCmd?: string;
   /** Files the roles may not change (protect.ts): put back before every commit. */
   protect?: string[];
   /** The project's test command: with a baseline and a VM (or hostTests), the studio runs it once on the starting version. */
@@ -184,6 +186,8 @@ export interface LoopState {
   fromBranch?: string;
   /** What was in the folder before each restore, kept under refs/studio/kept/*. */
   kept?: { ref: string; at: string; why: string }[];
+  /** Only the audit of the last version is made again (auditAgain in loop.ts): nothing is built after it. */
+  auditOnly?: true;
   /** Changes to protected files that were put back (protect.ts). */
   held?: Held[];
   /** Advisory roles (reviews, research, council seats) that were left out because their preflight failed. */

@@ -58,6 +58,8 @@ export interface ProjectOptions {
   testCmd?: string;
   /** The studio runs testCmd for the roles on this Mac, in a confinement of its own (hostTests.ts). */
   hostTests?: true;
+  /** The project's own command that builds what the person can open (product.ts), e.g. scripts/build_app.sh. */
+  buildCmd?: string;
   /** Files the roles may not change (protect.ts). Absent = none, or the studio's own guards in a copy of the studio. */
   protect?: string[];
   /** Each run that changes files works on a branch of its own. Absent = on the current branch. */
@@ -180,6 +182,8 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('VM の説明は1000文字までにしてください');
   if (d.testCmd !== undefined && (typeof d.testCmd !== 'string' || d.testCmd.length > 300 || /[\n\r]/.test(d.testCmd))) errs.push('テストのコマンドは1行で300文字までにしてください');
   if (d.testCmd === '') delete d.testCmd;
+  if (d.buildCmd !== undefined && (typeof d.buildCmd !== 'string' || d.buildCmd.length > 300 || /[\n\r]/.test(d.buildCmd))) errs.push('アプリを作るコマンドは1行で300文字までにしてください');
+  if (!d.buildCmd) delete d.buildCmd;
   if (d.hostTests !== true) delete d.hostTests; else if (!d.testCmd) errs.push('studio にテストを流させるには、テストのコマンドも書いてください（例: swift test）');
   if (d.protect !== undefined) try { d.protect = checkProtect(d.protect); } catch (e) { errs.push((e as Error).message); }
   const skillList = (l: unknown) => Array.isArray(l) && l.length <= 10 && l.every((n) => typeof n === 'string' && SKILL_NAME.test(n));
@@ -445,7 +449,7 @@ export function skillArgs(p: Project): string[] {
 export function ruleArgs(p: Project): string[] {
   const free = freeRulesFile(p.runsRoot);
   return ['--rules-shared', sharedRulesDir(homeOf(p.runsRoot)), '--rules-own', ownRulesDir(p.runsRoot),
-    ...Object.entries(p.options.rules ?? {}).flatMap(([n, c]) => ['--rule-choice', `${n}=${c}`]), ...(fs.existsSync(free) ? ['--rules', free] : []), ...protectArgs(p)];
+    ...Object.entries(p.options.rules ?? {}).flatMap(([n, c]) => ['--rule-choice', `${n}=${c}`]), ...(fs.existsSync(free) ? ['--rules', free] : []), ...protectArgs(p), ...buildArgs(p)];
 }
 
 /** An inspection: the request and the answer key live in the records folder, where no role can read them. */
@@ -553,9 +557,11 @@ export function laterRun(runRoot: string, at: string): string | null {
 }
 export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
   const p = readProject(runsRoot);
-  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options), ...protectArgs(p)] : [])];
+  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options), ...protectArgs(p), ...buildArgs(p)] : [])];
   return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs({ ...settings.options, roleMinutes: undefined })] : a;
 }
+/** `=`: a command may begin with a dash. */
+const buildArgs = (p: Project): string[] => (p.options.buildCmd ? [`--build-cmd=${p.options.buildCmd}`] : []);
 /** One empty entry = none: a resumed run takes the list as it is now, also when it was emptied. */
 const protectArgs = (p: Project): string[] => { const l = protectedFiles(p); return (l.length ? l : ['']).map((e) => `--protect=${e}`); };
 /** Also for a run that is resumed: the person may have switched it on because the run got stuck without it. */

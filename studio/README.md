@@ -125,6 +125,10 @@ Samples the person changed or added are in `settings/rule-library/`; the reposit
 
 **A branch of its own** (`--own-branch`, off by default; the GUI has it under 「次を始める」 for a folder used in place): a run that changes files makes `studio/<run id>` from the current branch before its first commit and leaves the folder there. The studio never deletes a branch, and no role ever merges or pushes.
 
+**Work done, something not checked** (`leftToCheck` in `src/report.ts`): a run that stopped at a limit with nothing wrong, only required items the auditor could not look at (a locked screen, for one), says so instead of "not finished". One button audits the same version again, only for those items, with its own cap (`auditAgain`, `--audit-again USD`); no role builds.
+
+**The app itself** (`src/product.ts`; project setting "アプリを作るコマンド", `--build-cmd CMD`): after a run the studio runs the project's own build command on a fresh copy of the accepted version, in the confinement of the host tests, and the run's page shows where the app is and its version. The page has a button for runs that ended before. Nothing goes to /Applications. macOS only.
+
 **Protected files** (`src/protect.ts`; project setting "守るファイル", `--protect PATH`): files the roles may not change. Before every commit of a run the studio puts them back to how they were when the run began and keeps the role's change as a patch in `loop/protected/`; the run's page lists it, so a needed change becomes a proposal. A resumed run takes the list of now. Files git ignores are not covered. A copy of the studio itself starts with the files that confine and judge the roles (`STUDIO_GUARDS`). The folder of the running studio cannot be a work folder.
 
 **The result of a run** (`src/report.ts`, `web/result.js`): a finished run shows a report made from its records: how it ended, each item's verdict in one sentence, what was fixed, what is left, what nobody could check, and steps that were cut short. The Japanese sentences are the auditor's own (`forPerson` in `audit.json`); older audits show their English evidence.

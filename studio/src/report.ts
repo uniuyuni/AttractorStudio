@@ -45,6 +45,8 @@ export interface RunReport {
   change: (ChangeSize & { commit: string }) | null;
   costUsd: number; rounds: number; minutes: number;
   auditFile: string;
+  /** Serious findings inside the request. */
+  blocking: number;
 }
 
 const SEV_JA = { critical: '重大', major: '重要', minor: '軽微' };
@@ -55,6 +57,19 @@ function gapsOf(s: LoopState): string[] {
     const why = r.discarded ? null : cutShort(r);
     return why && !a.runs.slice(i + 1).some((x) => x.role === r.role && !x.discarded && !cutShort(x)) ? [`${a.round}巡目の${roleJa(r.role)}（${why}）`] : [];
   }));
+}
+
+/**
+ * A run that did not end as done although nothing was found wrong: what is left are required items the auditor could not
+ * check. Null when anything else is open, too.
+ */
+export function leftToCheck(runRoot: string, s: LoopState | null): { text: string; why: string }[] | null {
+  const last = s?.attempts?.[s.attempts.length - 1];
+  if (!s?.final || !['limit', 'stalled'].includes(s.final.reason) || !s.accepted || !last?.auditFile || last.buildCommit !== s.accepted.commit || last.auditFile !== s.accepted.auditFile) return null;
+  const r = runReport(runRoot, s);
+  if (!r || r.blocking) return null;
+  const open = r.items.filter((i) => i.required && i.verdict !== 'pass');
+  return open.length && open.every((i) => i.verdict === 'unverifiable') ? open.map((i) => ({ text: i.text, why: i.note ?? i.evidence })) : null;
 }
 
 /** Null while there is nothing to report: no audit yet, or a run that only looks (its findings are its report). */
@@ -79,6 +94,7 @@ export function runReport(runRoot: string, s: LoopState | null): RunReport | nul
       left: p?.left ?? audit.findings.map((f) => `［${SEV_JA[f.severity]}］${f.text}`),
       unchecked: p?.unchecked ?? items.filter((i) => i.verdict === 'unverifiable').map((i) => i.text),
       gaps: gapsOf(s), plain: !!p, change, costUsd: s.costUsd, rounds: s.accepted.round, minutes: Math.round(s.elapsedMs / 60_000), auditFile: s.accepted.auditFile,
+      blocking: audit.findings.filter((f) => f.severity !== 'minor' && !f.beyondSpec).length,
     };
   } catch { return null; }
 }

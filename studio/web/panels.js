@@ -57,6 +57,12 @@ async function afterRunCard(name, id, d, actions) {
   const steps = d.state && d.state.final ? (await api('GET', `/api/next-steps?project=${enc(name)}&id=${enc(id)}`).catch(() => ({ steps: [] }))).steps : [];
   if (!ex && !steps.length) return null;
   const btn = { recheck: actions.recheck, resume: actions.resume, preflight: actions.preflight, settings: () => { location.hash = `#/p/${enc(name)}/settings`; } };
+  // Everything is made, something could not be looked at: only the audit again.
+  const again = ex && ex.actions.some((a) => a.kind === 'audit-again') ? (() => {
+    const cap = h('input', { type: 'number', class: 'narrow', min: '1', max: '30', step: '0.5', value: '4', 'aria-label': '確認の上限（ドル）', 'data-keep': `again|${name}|${id}` });
+    return h('div', { class: 'row' }, h('span', {}, '確認に使う上限 $'), cap,
+      twoPress('確認だけやり直す', () => payAsk(d.pay.run, cap.value, 'やり直す'), async () => { await api('POST', '/api/audit-again', { project: name, id, usd: Number(cap.value) }); render(); }));
+  })() : null;
   // More money for a run that ended at its cap: the two presses with the amount are the go-ahead, like any start.
   const more = ex && ex.actions.some((a) => a.kind === 'raise') ? (() => {
     const spent = d.state.costUsd;
@@ -68,9 +74,9 @@ async function afterRunCard(name, id, d, actions) {
   return h('div', { class: 'card explain t-' + (ex ? ex.tone : 'ok') },
     ex ? h('h2', {}, ex.title) : h('h2', {}, '続きの候補'),
     ex ? h('ul', {}, ex.lines.map((l) => h('li', {}, l))) : null,
-    more, buttons.length ? h('div', { class: 'row' }, buttons, actions.msg) : null,
+    again, more, buttons.length ? h('div', { class: 'row' }, buttons, actions.msg) : null,
     d.state && d.state.final ? h('p', { class: 'small muted' }, `記録の文: ${d.state.final.reason}: ${d.state.final.detail}`) : null,
-    steps.length ? h('div', {}, h('h3', {}, '続きの候補'), h('p', { class: 'small muted' }, 'どれも新しい実行です。依頼と上限を直してから、2度押しで始めます。始めない候補はそのままで構いません。'),
+    steps.length && !again ? h('div', {}, h('h3', {}, '続きの候補'), h('p', { class: 'small muted' }, 'どれも新しい実行です。依頼と上限を直してから、2度押しで始めます。始めない候補はそのままで構いません。'),
       steps.map((n, i) => proposalCard(name, n, `${id}|${i}`, d.pay))) : null);
 }
 
@@ -196,6 +202,7 @@ async function settingsCard(name, p, running) {
     allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
     vm: h('input', { type: 'text', value: o.vm, placeholder: '例: studio-dev（空なら VM なし）' }), vmNote: h('textarea', { class: 'short', placeholder: 'VM に入っているもの（役に伝えます）' }),
     screen: h('select', {}, h('option', { value: '', selected: !o.screen }, 'VM の中（VM の名前を書いたとき。無人でも動く）'), h('option', { value: 'agent-screen', selected: o.screen === 'agent-screen' }, 'Agent Screen（軽い。Swift など標準部品のアプリ向け）')),
+    buildCmd: h('input', { type: 'text', value: o.buildCmd || '', placeholder: '例: scripts/build_app.sh' }),
     testCmd: h('input', { type: 'text', value: o.testCmd || '', placeholder: '例: swift test --no-parallel（元の版で1回だけ回して全役に渡します）' }),
     hostTests: h('input', { type: 'checkbox', checked: !!o.hostTests }),
   };
@@ -223,7 +230,7 @@ async function settingsCard(name, p, running) {
         preset: f.preset.value, buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value), roleMinutes: Number(f.minutes.value),
         singleBuilder: f.single.checked, council: f.council.checked, learn: f.learn.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
-        toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, screen: f.screen.value, testCmd: f.testCmd.value.trim(), hostTests: f.hostTests.checked,
+        toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, screen: f.screen.value, buildCmd: f.buildCmd.value.trim(), testCmd: f.testCmd.value.trim(), hostTests: f.hostTests.checked,
         ...(f.protect.value === guardList ? {} : { protect: f.protect.value.split('\n') }),
         skills: { build: skills.filter((s) => s.build.checked).map((s) => s.name), audit: skills.filter((s) => s.audit.checked).map((s) => s.name) },
       } });
@@ -263,6 +270,8 @@ async function settingsCard(name, p, running) {
     h('label', {}, '読み取り専用で見せるフォルダ（1行に1つ）'), f.allowRead, h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
     h('div', { class: 'two' }, h('div', {}, h('label', {}, 'VM（画面とテストの確認用、「VM」の画面で作れます）'), f.vm), h('div', {}, h('label', {}, 'テストのコマンド'), f.testCmd)),
     h('label', { class: 'check' }, f.hostTests, 'studio がこの Mac でテストを流し、結果を役に渡す（役の閉じ込めの中では動かないテストがあるとき。ネットと、あなたのファイルは閉じたまま、空のホームで動きます）'),
+    h('label', {}, 'アプリを作るコマンド'), f.buildCmd,
+    h('p', { class: 'small muted' }, '書いておくと、実行が終わったあと、採用した版の写しで studio がこのコマンドを動かし、できたアプリの場所を実行の画面に出します。ネットと、あなたのファイルは閉じたままです。/Applications には入れません。'),
     h('label', {}, 'VM の説明'), f.vmNote,
     h('label', {}, 'アプリの画面を確かめる場所'), f.screen,
     h('p', { class: 'small muted' }, 'Agent Screen は、この Mac の仮想の画面にアプリを出します。マウスは取りません。画面がロックされている間は使えません。Kivy やゲームなど、自前で描くアプリは VM を選んでください。'),

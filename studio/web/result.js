@@ -3,10 +3,10 @@
 const VERDICT_JA = { pass: '合格', partial: '一部だけ', fail: '不合格', unverifiable: '確かめられず' };
 const sizeText = (c) => `${c.files} ファイル、追加 ${c.added} 行、削除 ${c.removed} 行`;
 
-function reportCard(r, status) {
+function reportCard(r, status, explain) {
   const list = (title, rows, cls = '') => (rows.length ? h('div', {}, h('h3', {}, title), h('ul', { class: cls }, rows.map((x) => h('li', {}, x)))) : null);
   const whole = r.passed === r.total;
-  const head = status === 'done' ? `完了しました。必須の ${r.total} 項目がすべて合格です。` : `まだ完了していません。必須の ${r.total} 項目のうち、合格は ${r.passed} 項目です。`;
+  const head = explain ? explain.title + '。' : status === 'done' ? `完了しました。必須の ${r.total} 項目がすべて合格です。` : `まだ完了していません。必須の ${r.total} 項目のうち、合格は ${r.passed} 項目です。`;
   return h('div', { class: 'card report' }, h('h2', {}, '結果レポート'),
     h('p', {}, h('b', { class: status === 'done' ? 'ok' : 'warn' }, status === 'done' || !whole ? head : `必須の ${r.total} 項目は合格していますが、まだ完了していません。`)),
     r.upToDate ? null : h('p', { class: 'warn' }, 'このレポートは、最後に監査した版のものです。そのあとの変更は、まだ誰も確かめていません。'),
@@ -30,10 +30,26 @@ function heldCard(held) {
     h('p', { class: 'small muted' }, `変えようとした内容は、下の「報告と監査」の ${held.map((x) => x.patch).join('、')} で読めます（git apply で取り込める形です）。必要な変更かどうかを読んで決めてください。`));
 }
 
+/** What the person can open, built from the accepted version. */
+function productCard(name, id, p) {
+  if (!p) return null;
+  const b = p.built; const msg = h('span', { class: 'err', role: 'status' });
+  const act = (f) => async () => { msg.textContent = ''; try { await f(); render(); } catch (e) { msg.textContent = e.message; } };
+  const go = (label) => h('button', { onclick: act(async () => { await api('POST', '/api/product', { project: name, id }); }) }, label);
+  return h('div', { class: 'card' }, h('h2', {}, 'アプリ'),
+    !p.command && !b ? h('p', { class: 'small' }, 'この実行は、コードを直してテストするところまでです。アプリも作るには、', h('a', { href: `#/p/${enc(name)}/settings` }, 'プロジェクトの設定'), 'の「アプリを作るコマンド」に、いつものコマンドを書いてください。') : null,
+    p.building ? h('p', { role: 'status' }, 'アプリを作っています…（数分かかることがあります）')
+      : b?.ok ? h('div', {}, h('p', { class: 'ok' }, `✓ ${b.isApp ? 'アプリができています' : 'コマンドは成功しましたが、.app は見つかりませんでした。作業した場所です'}${b.version ? `: ${b.version}` : ''}`),
+        h('p', { class: 'small' }, h('code', {}, b.path)), h('p', { class: 'small muted' }, `コミット ${b.commit.slice(0, 8)} から作りました。/Applications には入れていません。`),
+        h('div', { class: 'row' }, h('button', { class: 'primary', onclick: act(() => api('POST', '/api/product-show', { project: name, id })) }, 'Finder で表示'), p.command ? go('作り直す') : null))
+        : b ? h('div', {}, h('p', { class: 'warn' }, 'アプリを作れませんでした。コードの直しとは別の、組み立ての失敗のこともあります。'), h('details', { 'data-key': `product|${name}|${id}` }, h('summary', { class: 'small' }, 'コマンドの出力'), h('pre', {}, b.log)), p.command ? go('もう一度作る') : null)
+          : p.command ? go('アプリを作る') : null, msg);
+}
+
 /** What git answered to a push, until the page is left. */
 const pushSaid = {};
 
-function branchCard(name, id, w) {
+function branchCard(name, id, w, toCheck = false) {
   const t = w.taken;
   const open = w.from && w.commits && !t;
   if (!open && !t && !w.pushes.length && w.current === (w.from || w.name)) return null;
@@ -50,7 +66,7 @@ function branchCard(name, id, w) {
     open ? h('div', {}, h('h3', {}, `「${w.from}」に取り込む`),
       h('p', { class: 'small' }, `「${w.from}」にまだ無い変更: コミット ${w.commits} 件（${sizeText(w.size)}）`),
       w.behind ? h('p', { class: 'small warn' }, `「${w.from}」も ${w.behind} 件進んでいます。両方の変更を合わせるので、取り込んだ後に一度テストしてください。ぶつかるときは、取り込まずに元へ戻します。`) : null,
-      w.checked ? null : h('p', { class: 'small warn' }, 'この実行は完了していません。まだ確かめていない変更も入ります。'),
+      w.checked ? null : h('p', { class: 'small warn' }, toCheck ? '確かめられなかった項目が残っています。アプリを触って確かめてからが安心です。' : 'この実行は完了していません。まだ確かめていない変更も入ります。'),
       w.clean ? h('div', {}, h('label', { class: 'check' }, squash, '1つのコミットにまとめる（途中の細かいコミットを残さない）'),
         h('div', { class: 'row' }, twoPress(`「${w.from}」に取り込む`, () => `${w.checked ? '' : '確かめていない変更ごと、'}「${w.from}」を書き換える（もう一度押すと取り込みます）`, () => act({ action: 'merge', head: w.head, fromHead: w.fromHead, squash: squash.checked, ...(w.checked ? {} : { unchecked: true }) })(), w.checked ? 'primary' : 'danger'), back))
         : h('p', { class: 'small warn' }, '作業フォルダに未コミットの変更があるので、取り込めません。先にコミットするか、元に戻してください。')) : back && w.clean ? h('div', { class: 'row' }, back) : null,

@@ -271,12 +271,32 @@ export function raiseLimit(dir: RunDir, maxCostUsd: number, now: string): boolea
   s.config.limits.maxTotalMs = Math.max(s.config.limits.maxTotalMs, s.elapsedMs + 6 * s.config.roleTimeoutMs);
   const last = s.attempts[s.attempts.length - 1];
   // The judgement stands; only what follows from it was missing the money.
+  if (last?.phase === 'judged' && last.judgement) delete s.auditOnly;
   if (last?.phase === 'judged' && last.judgement) last.judgement.action = last.judgement.dropped.length ? 'redo' : 'continue';
   s.final = null;
   delete s.waitedMs;
   saveState(dir, s);
   return true;
 }
+
+/**
+ * The work is done but the auditor could not look at something (e.g. the Mac's screen was locked): the same version is
+ * audited once more, with `usd` more to spend. The caller has checked that this is all that is left (report.ts, leftToCheck).
+ */
+export function auditAgain(dir: RunDir, usd: number): boolean {
+  const s = loadState(dir);
+  const last = s?.attempts[s.attempts.length - 1];
+  if (!s?.final || !last?.buildCommit || s.accepted?.commit !== last.buildCommit || !(usd > 0)) return false;
+  (s.reopened ??= []).push(s.final);
+  s.config.limits.maxCostUsd = s.costUsd + usd;
+  s.config.limits.maxTotalMs = Math.max(s.config.limits.maxTotalMs, s.elapsedMs + 2 * s.config.roleTimeoutMs);
+  last.phase = 'committed'; last.auditTries = 0; last.judgement = null;
+  s.auditOnly = true; s.final = null; delete s.waitedMs;
+  saveState(dir, s);
+  return true;
+}
+const AUDIT_ONLY = `\n\n## This is a second look at the same version
+The previous audit judged exactly this commit; nothing has changed since. Only what it could not check is open: every item it called "unverifiable". Check those now, properly. For the other items keep the verdict, and write as evidence what the previous audit showed, unless something you see now speaks against it. Do not run again what is already shown. The form of audit.json stays the same, with the fewest new mutations it allows.`;
 
 /** Run (or resume) until the loop is done or aborted, waits for the person, or is asked to stop. */
 export async function runLoop(dir: RunDir, deps: LoopDeps): Promise<LoopResult> {
@@ -1008,7 +1028,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         ...(cfg.guard && cfg.baseline ? { guardNote: guardNote(cfg.guard, guardViolations(cfg.guard, changesSince(cfg.workdir, cfg.baseline))) } : {}) });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
-      const r = await start({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt + protectAuditNote(cfg.protect ?? [], s.held ?? [])), cfg: cfg.audit, budgetUsd: cfg.audit.budgetUsd ?? remaining() }, a, a.runs);
+      const r = await start({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt + (s.auditOnly ? AUDIT_ONLY : '') + protectAuditNote(cfg.protect ?? [], s.held ?? [])), cfg: cfg.audit, budgetUsd: cfg.audit.budgetUsd ?? remaining() }, a, a.runs);
       if (r.kind !== 'ran') break;
       a.auditTries++; // an audit that was stopped does not use up the one retry
       const chk = readAndCheck(path.join(a.snapshotDir!, 'audit.json'), criteria, s.knownMutations);
@@ -1026,7 +1046,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         a.phase = 'committed'; save(); // snapshot again (fresh files) and re-run the auditor
       }
     } else if (step.kind === 'judge') {
-      if (cfg.coder && cfg.lenses?.codeReview && !a.codeReviewFile && !outOfBudget()) { // a second pair of eyes on the audited commit, in its own fresh copy; one builder alone had it before the audit
+      if (cfg.coder && cfg.lenses?.codeReview && !a.codeReviewFile && !s.auditOnly && !outOfBudget() && remaining() > LENS_BUDGET_USD.code) { // a second pair of eyes on the audited commit, in its own fresh copy; one builder alone had it before the audit
         const wd = `${a.snapshotDir!}-code-review`;
         fs.rmSync(wd, { recursive: true, force: true });
         exportSnapshot(cfg.workdir, a.buildCommit!, wd);
@@ -1038,13 +1058,13 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         if (review !== null) a.codeReviewFile = rel(dir, store);
       }
       const curr = readAudit(a.auditFile!);
-      const prev = s.accepted ? readAudit(s.accepted.auditFile) : null;
-      const j: Judgement = judge({ criteria, curr, prev, round: a.round, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits, passHistory: s.passHistory, redoUsed: a.attempt > 1 });
+      const prev = s.accepted && !s.auditOnly ? readAudit(s.accepted.auditFile) : null;
+      const j: Judgement = judge({ criteria, curr, prev, round: s.auditOnly ? cfg.limits.maxRounds : a.round, costUsd: s.costUsd, elapsedMs: s.elapsedMs, limits: cfg.limits, passHistory: s.auditOnly ? [] : s.passHistory, redoUsed: a.attempt > 1 });
       a.judgement = j; a.phase = 'judged';
       deps.log(`  judged: ${j.state} -> ${j.action} (${j.reason})`);
       // A playbook that outgrows itself (a quick fix that touches many files, or stops making progress) moves on.
       const esc = cfg.escalateTo;
-      if (esc && j.action !== 'finish' && j.state !== 'regression') {
+      if (esc && !s.auditOnly && j.action !== 'finish' && j.state !== 'regression') {
         const first = s.attempts[0]?.baseCommit;
         const changed = first && fs.existsSync(path.join(cfg.workdir, '.git')) ? changedSince(cfg.workdir, first).length : 0;
         const why = changed > esc.changedFilesOver ? `${changed} files changed (limit ${esc.changedFilesOver})` : j.state === 'flat' || j.state === 'stalled' ? `no progress (${j.state})` : null;
@@ -1060,7 +1080,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       }
       if (j.dropped.length === 0) { // no regression: the round's work is kept even when the loop stops here
         s.accepted = { round: a.round, attempt: a.attempt, commit: a.buildCommit!, auditFile: a.auditFile! };
-        s.passHistory.push(j.passCount);
+        if (s.auditOnly) s.passHistory[s.passHistory.length - 1] = j.passCount; else s.passHistory.push(j.passCount);
       } else if (a.baseCommit) {
         const moved = branchMoved();
         if (moved) { finish({ kind: 'aborted', reason: 'workdir-changed', detail: moved }); break; }

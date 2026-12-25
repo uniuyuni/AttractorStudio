@@ -5,7 +5,7 @@
 import { REVIEWERS } from './review.ts';
 import { raisable, type LoopState } from './loopState.ts';
 
-export type ActionKind = 'recheck' | 'resume' | 'preflight' | 'settings' | 'next' | 'answer' | 'vm' | 'raise';
+export type ActionKind = 'audit-again' | 'recheck' | 'resume' | 'preflight' | 'settings' | 'next' | 'answer' | 'vm' | 'raise';
 export interface Explanation {
   /** One line: what happened. */
   title: string;
@@ -98,12 +98,28 @@ export function whereItStands(s: LoopState): string[] {
   return out;
 }
 
-export function explainRun(s: LoopState | null, status: string, log: string | null = null): Explanation | null {
-  const e = explain(s, status, log);
+export function explainRun(s: LoopState | null, status: string, log: string | null = null, left: { text: string; why: string }[] | null = null): Explanation | null {
+  const e = left && status !== 'running' && s ? workDone(s, left) : explain(s, status, log);
   if (!e) return null;
   const lines = e.lines.flatMap((l) => l.split('\n'));
   const verdict = (l: string) => l.startsWith('出来の判定'); // what the person wants to know first
   return { ...e, lines: [...lines.filter(verdict), ...lines.filter((l) => !verdict(l))] };
+}
+
+/** Everything asked for is made and nothing was found wrong; the auditor could not look at the rest. */
+function workDone(s: LoopState, left: { text: string; why: string }[]): Explanation {
+  const locked = left.some((l) => /screen is locked|画面がロック|画面.{0,12}ロック/.test(l.why));
+  return {
+    tone: 'wait', title: `直しは終わっています。確かめられなかった項目が ${left.length} つ残っています`,
+    lines: [
+      '重い不具合は見つかっていません。',
+      `監査役が確かめられなかったのは、${left.map((l) => `「${l.text}」`).join('、')}です。`,
+      locked ? 'Mac の画面がロックされていたため、アプリの画面を見られませんでした。ロックを解除したまま、下のボタンで確認だけをやり直せます。' : '確かめられるようになっていれば、下のボタンで確認だけをやり直せます。作る役は動きません。',
+      '自分でアプリを触って確かめ、よければそのまま取り込んでも構いません。',
+      `ここまでの費用は $${s.costUsd.toFixed(2)} です。`,
+    ],
+    actions: [{ kind: 'audit-again', label: '確認だけやり直す' }],
+  };
 }
 
 function explain(s: LoopState | null, status: string, log: string | null): Explanation | null {

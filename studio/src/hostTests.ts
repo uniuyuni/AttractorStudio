@@ -32,6 +32,12 @@ export function testCommand(cmd: string, workdir: string): string {
   return cmd.replace(/\bswift (test|build|run)\b/g, (m) => `${m} --disable-sandbox --cache-path ${q(`${s}/cache`)} --config-path ${q(`${s}/config`)} --security-path ${q(`${s}/security`)}`);
 }
 
+/** The same for a script that calls swift itself: a stand-in for it, first in PATH. */
+export function swiftStandIn(workdir: string): string {
+  const s = path.join(workdir, SCRATCH_DIR, 'swiftpm');
+  return `#!/bin/bash\ncase "$1" in\n  build|test|run|package) v="$1"; shift\n    case " $* " in *" --disable-sandbox "*) exec /usr/bin/swift "$v" "$@";; esac\n    exec /usr/bin/swift "$v" --disable-sandbox --cache-path ${q(`${s}/cache`)} --config-path ${q(`${s}/config`)} --security-path ${q(`${s}/security`)} "$@";;\nesac\nexec /usr/bin/swift "$@"\n`;
+}
+
 /** Lines of a test log that name a failure, for a log whose end shows only the count. */
 export function failureLines(log: string, max = 60): string[] {
   const hit = log.split('\n').filter((l) => /(✘|✖|\bnot ok\b|\bFAILED\b|\bFAIL:|error:|: failed\b| failed after )/.test(l) && !/couldn't create cache file/.test(l)).map((l) => l.trim().slice(0, 300));
@@ -107,7 +113,8 @@ export class HostTestBroker extends Broker {
       makePrivateDirs(kit.privateDirs);
       const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
       const profile = appProfile({ app: workdir, home, workdir, systemDirs: kit.writable.map(real), readable: (this.o.readable ?? []).map(real) });
-      const env = { PATH: pathWithNode(), LANG: 'en_US.UTF-8', USER: os.userInfo().username, LOGNAME: os.userInfo().username, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: path.join(home, 'tmp'), ...kit.env };
+      const bin = path.join(home, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'swift'), swiftStandIn(workdir), { mode: 0o755 });
+      const env = { PATH: `${bin}:${pathWithNode()}`, LANG: 'en_US.UTF-8', USER: os.userInfo().username, LOGNAME: os.userInfo().username, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: path.join(home, 'tmp'), ...kit.env };
       const run = async (script: string, args: string[], name: string, ms: number) => {
         const out = path.join(logs, name);
         const r = await this.exec({

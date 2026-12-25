@@ -71,11 +71,11 @@ const ago = (t) => {
   const s = (Date.now() - t) / 1000;
   return s < 90 ? `${Math.round(s)}秒前` : s < 5400 ? `${Math.round(s / 60)}分前` : s < 172800 ? `${Math.round(s / 3600)}時間前` : new Date(t).toLocaleString('ja-JP');
 };
-const STATUS = { done: '完了', running: '実行中', stopped: '途中で停止', waiting: '質問の答え待ち', new: '未開始' };
+const STATUS = { check: '直しは終わり、確認待ち', done: '完了', running: '実行中', stopped: '途中で停止', waiting: '質問の答え待ち', new: '未開始' };
 const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全のため停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が終わらず停止', 'inspection-failed': '点検が終わらず停止', 'plan-window': 'サブスクの枠待ちで停止' };
 function badge(status) {
   const [k, r] = status.split(':');
-  const cls = k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
+  const cls = k === 'check' ? 's-waiting' : k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
   return h('span', { class: 'badge ' + cls }, k === 'aborted' ? `未完了（${REASON[r] || r}）` : STATUS[k] || k);
 }
 const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', dissent: '反証役', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び',
@@ -406,8 +406,9 @@ async function runView(show, name, id, tab = '') {
   // The buttons of a stopped run are in the card that says why it stopped; here only "stop", and the run's own state.
   const looks = { name, look: d.look, project: d.project };
   const paid = s && s.config.build.auth === 'subscription';
+  const toCheck = !!d.explain?.actions.some((a) => a.kind === 'audit-again'); // done, but for something nobody could look at
   const head = h('div', { class: 'card' },
-    h('div', { class: 'row' }, tile(looks, 'big'), h('div', { class: 'grow' }, h('a', { href: `#/p/${enc(name)}` }, titleOf(looks)), h('h1', {}, id)), badge(b.status),
+    h('div', { class: 'row' }, tile(looks, 'big'), h('div', { class: 'grow' }, h('a', { href: `#/p/${enc(name)}` }, titleOf(looks)), h('h1', {}, id)), badge(toCheck ? 'check' : b.status),
       d.stoppable ? stopping.has(`${name}|${id}`) ? h('button', { class: 'danger', disabled: true }, '止めています…') : h('button', { class: wrapping ? 'quiet' : 'danger', onclick: stop }, wrapping ? '後片付けを止める' : '停止') : null),
     stopping.has(`${name}|${id}`) ? h('p', { class: 'small', role: 'status' }, '停止を伝えました。動いている役を終わらせ、ここまでの結果を保存しています（長いと1分半ほどかかります）。') : null,
     wrapping ? h('p', { class: 'small', role: 'status' }, '結果は決まりました。いま、この実行の学びをまとめています（1〜2分）。終わると、次の操作がここに出ます。') : null,
@@ -453,8 +454,8 @@ async function runView(show, name, id, tab = '') {
     const lastRun = runs.length ? runs[runs.length - 1][1] : null;
     /** Who a log belongs to: a role at work, else the one that ended last. */
     const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
-    show(top, chainNote(name, d.chainOf), heldCard(s?.held), d.report && !d.stoppable ? reportCard(d.report, b.status) : null, d.work && !d.stoppable ? branchCard(name, id, d.work) : null,
-      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
+    show(top, chainNote(name, d.chainOf), heldCard(s?.held), d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, toCheck ? after : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable ? branchCard(name, id, d.work, toCheck) : null,
+      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, toCheck ? null : after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
       isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))));
     return running || d.stoppable || d.fixes?.chain?.running ? 4000 : 15000;
   }

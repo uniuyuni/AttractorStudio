@@ -38,9 +38,10 @@ import { gitCheck } from './gitOps.ts';
 import { branchWork, goBack, mainBranch, push, takeIn, type Taken } from './branchWork.ts';
 import { explainRun, probeJa } from './explain.ts';
 import { protectedFiles, unmatched } from './protect.ts';
-import { runReport } from './report.ts';
+import { buildable, readProduct } from './product.ts';
+import { leftToCheck, runReport } from './report.ts';
 import { raisable, REOPENABLE } from './loopState.ts';
-import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
+import { checkNextRun, isInspection, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
 import { playbook } from './catalog.ts';
 import { REVIEWERS } from './review.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
@@ -192,6 +193,13 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     try { ack = JSON.parse(fs.readFileSync(gitAckFile(runsRoot), 'utf8')); } catch { /* none */ }
     if (ack?.fingerprint !== c.fingerprint) throw new HttpError(409, '作業フォルダの git の状態を確かめてください（プロジェクトの画面の「作業フォルダの git」で「この状態で始めてよい」を押すと始められます）');
   };
+  const productGui = (runRoot: string) => path.join(runRoot, 'product.gui.json');
+  /** What can be opened from a finished run. `command` null = the project does not say how to build it. */
+  const productView = (runRoot: string) => {
+    const s = readState(runRoot);
+    if (!buildable(s) || isInspection(s!.config.playbook)) return null;
+    return { command: readProject(path.dirname(path.dirname(runRoot)))?.options.buildCmd ?? null, building: alive(productGui(runRoot)), built: readProduct(runRoot) };
+  };
   const historyGui = (runsRoot: string) => path.join(historyDir(runsRoot), 'gui.json');
   const preflightGui = (runsRoot: string) => path.join(runsRoot, 'preflight', 'gui.json');
   /** Something of this project is at work: a run, or one of its helper roles. */
@@ -256,7 +264,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         projects: listProjects(root).map((p) => {
           const look = readLook(p.runsRoot);
           return {
-            ...p, look, attention: attentionOf(p, look), pay: payOf(p.project), now: nowOf(p),
+            ...p, runs: p.runs.map((r) => { const root = path.join(p.runsRoot, 'runs', r.id); return /^aborted:(limit|stalled)$/.test(r.status) && leftToCheck(root, readState(root)) ? { ...r, left: true } : r; }), look, attention: attentionOf(p, look), pay: payOf(p.project), now: nowOf(p),
             define: alive(defineGui(p.runsRoot)) ? 'running' : fs.existsSync(path.join(defineDraft(p.runsRoot), 'spec.md')) ? 'ready' : null,
           };
         }),
@@ -284,7 +292,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         fixes: fixesOf(runRoot),
         chainOf: (() => { const c = chainOf(runRoot); return c ? { review: path.basename(c.reviewRoot), n: c.n, total: c.total } : null; })(),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
-        explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null),
+        explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null, leftToCheck(runRoot, readState(runRoot))),
+        product: productView(runRoot),
       };
     },
     'GET /api/activity': (q) => {
@@ -380,6 +389,34 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       // The chain of fixes counts this run as over: with a higher cap it goes on by itself, the groups after it from the review.
       if (raise !== null) return launch(runRoot, [...resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot)), '--max-cost', String(raise)], 'resume');
       return goOn(runRoot, resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot), s.final?.reason === 'preflight-failed' ? readProject(runsRoot) : null));
+    },
+    /** Only the audit of the last version, once more: what it could not check. The two presses with the amount are the go-ahead. */
+    'POST /api/audit-again': (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      const s = readState(runRoot);
+      if (!leftToCheck(runRoot, s)) throw new HttpError(409, 'この実行には、確認だけやり直せる項目がありません');
+      const usd = Number(b?.usd);
+      if (!(usd >= 1 && usd <= 30)) throw new HttpError(400, '上限は1〜30ドルにしてください');
+      const runsRoot = path.dirname(path.dirname(runRoot));
+      if (busy(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
+      const later = laterRun(runRoot, s!.final!.at);
+      if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
+      return launch(runRoot, [...resumeArgs(s!.config.workdir, runsRoot, path.basename(runRoot)), '--audit-again', String(usd)], 'resume');
+    },
+    'POST /api/product': (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      const v = productView(runRoot);
+      if (!v?.command) throw new HttpError(409, 'プロジェクトの設定に「アプリを作るコマンド」を書いてください');
+      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わってから、もう一度試してください');
+      return spawnTracked(productGui(runRoot), ['product', '--run', runRoot, `--build-cmd=${v.command}`], path.join(runRoot, 'product.log'), true);
+    },
+    /** Shows the built app in the Finder. Only ever the recorded one. */
+    'POST /api/product-show': (_q, b) => {
+      const p = readProduct(runRootOf(b?.project, b?.id));
+      if (!p?.path) throw new HttpError(404, 'アプリはまだ作られていません');
+      if (process.platform !== 'darwin') throw new HttpError(409, 'Finder は Mac でだけ使えます');
+      execFileSync('/usr/bin/open', ['-R', p.path], { timeout: 10_000 });
+      return { ok: true };
     },
     'POST /api/answer': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);

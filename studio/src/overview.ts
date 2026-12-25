@@ -2,6 +2,7 @@
  * What a person watching several projects needs in one place: which projects ask something of them, and how each kind
  * of work is paid. Read from the records; for the GUI only, nothing here decides anything.
  */
+import { leftToCheck } from './report.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { defineDraft } from './drafts.ts';
@@ -37,7 +38,7 @@ export function attentionOf(p: ProjectBrief, look: Look, now = Date.now()): Atte
   if (last && look.seen !== last.id && last.status !== 'running' && last.status !== 'waiting' && last.status !== 'new') {
     const age = now - last.lastActivity;
     if (last.status === 'done') { if (age < DONE_DAYS * DAY) out.push({ kind: 'done', title: '完了しました', run: last.id, dismissable: true }); }
-    else if (age < STOPPED_DAYS * DAY) out.push({ kind: 'stopped', title: explainRun(readState(path.join(p.runsRoot, 'runs', last.id)), last.status)?.title ?? '止まっています', run: last.id, dismissable: true });
+    else if (age < STOPPED_DAYS * DAY) out.push({ kind: 'stopped', title: explainRun(readState(path.join(p.runsRoot, 'runs', last.id)), last.status, null, leftToCheck(path.join(p.runsRoot, 'runs', last.id), readState(path.join(p.runsRoot, 'runs', last.id))))?.title ?? '止まっています', run: last.id, dismissable: true });
   }
   return out;
 }

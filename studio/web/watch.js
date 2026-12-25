@@ -91,7 +91,7 @@ function projectCard(p) {
   const r = p.runs[0];
   return h('div', { class: 'card project-card' },
     h('div', { class: 'row' }, tile(p), h('a', { class: 'grow', href: `#/p/${enc(p.name)}` }, h('strong', {}, titleOf(p))), pinButton(p, true)),
-    h('div', { class: 'row small muted' }, r ? badge(r.status) : null, h('span', {}, p.managed ? '' : 'コマンドで実行した記録 ・ ', `実行 ${p.runs.length} 回`, r ? ` ・ 最終更新 ${ago(r.lastActivity)}` : '')),
+    h('div', { class: 'row small muted' }, r ? badge(r.left ? 'check' : r.status) : null, h('span', {}, p.managed ? '' : 'コマンドで実行した記録 ・ ', `実行 ${p.runs.length} 回`, r ? ` ・ 最終更新 ${ago(r.lastActivity)}` : '')),
     r ? passes(r.passHistory, r.criteria) : null, r ? costBar(r.costUsd, r.maxCostUsd) : null);
 }
 
@@ -159,6 +159,7 @@ function sideMark(p) {
   if (ask) return ['?', 's-waiting', ask.kind === 'question' ? '質問の答え待ち' : ask.kind === 'draft' ? '草案の承認待ち' : '要約の承認待ち'];
   if (!r) return ['○', 's-new', '実行なし'];
   if (r.status === 'done') return ['✓', 's-done', '完了'];
+  if (r.left) return ['…', 's-waiting', STATUS.check];
   if (r.status.startsWith('aborted:')) { const why = r.status.slice(8); return ['!', why === 'safety' ? 's-safety' : 's-aborted', REASON[why] || '未完了']; }
   return ['○', 's-stopped', STATUS[r.status] || r.status];
 }

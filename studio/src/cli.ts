@@ -1,3 +1,4 @@
+import type { LoopState } from './loopState.ts';
 import net from 'node:net';
 import { tidyArchives } from './archive.ts';
 import { moveIfNeeded, moveNeeded, oldPlaces } from './moveHome.ts';
@@ -17,12 +18,14 @@ import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, t
 import { commonInstinctsFile, projectInstinctsFile } from './instincts.ts';
 import { runProcess, signalChildren } from './exec.ts';
 import { HostTestBroker } from './hostTests.ts';
+import { buildable, buildProduct } from './product.ts';
+import { leftToCheck } from './report.ts';
 import { checkProtect, isRunningStudio, RUNNING_STUDIO } from './protect.ts';
 import { checkScreen, SCREEN_DIR, ScreenBroker } from './screen.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
 import { realDeps } from './loopDeps.ts';
-import { createLoop, learn, loadState, raiseLimit, reopen, runLoop, saveState } from './loop.ts';
+import { auditAgain, createLoop, learn, loadState, raiseLimit, reopen, runLoop, saveState } from './loop.ts';
 import { DEFAULT_LIMITS } from './judge.ts';
 import { ledgerFile, ledgerFromRunDir, promptsSha, upsertLedger } from './ledger.ts';
 import { clisOf, loadRoles, type RoleDefault } from './roles.ts';
@@ -154,7 +157,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, protect: { type: 'string', multiple: true }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, protect: { type: 'string', multiple: true }, 'build-cmd': { type: 'string' }, 'audit-again': { type: 'string' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   vendor: { type: 'string' }, 'skills-root': { type: 'string' }, 'skill-build': { type: 'string', multiple: true }, 'skill-audit': { type: 'string', multiple: true },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
@@ -346,6 +349,13 @@ async function main(): Promise<number> {
     console.log(`${ok ? 'すべて通りました' : '落ちたテストがあります'}。記録: ${logFile}`);
     return ok ? 0 : 1;
   }
+  if (cmd === 'product') {
+    const runRoot = fs.realpathSync(path.resolve(need(v.run?.[0], 'run')));
+    const s = JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'state.json'), 'utf8')) as LoopState;
+    const p = await buildProduct(runRoot, s, { command: need(v['build-cmd'], 'build-cmd'), now: new Date().toISOString(), log: (l) => console.log(l), toolkits: s.config.toolkits ?? [], readable: s.config.allowRead ?? [] });
+    if (!p.ok) console.log(p.log);
+    return p.ok ? 0 : 1;
+  }
   if (cmd === 'loop') {
     const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
     const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
@@ -365,6 +375,10 @@ async function main(): Promise<number> {
       ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
       requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
     });
+    if (v['audit-again']) {
+      if (!leftToCheck(dir.root, loadState(dir)) || !auditAgain(dir, Number(v['audit-again']))) throw new Error('this run has nothing that only a second look could settle');
+      console.log(`only the audit is made again, for up to $${v['audit-again']}`);
+    }
     const ended = v['max-cost'] ? loadState(dir) : null;
     if (ended?.final?.reason === 'limit') {
       if (!raiseLimit(dir, Number(v['max-cost']), new Date().toISOString())) throw new Error(`this run cannot go on with a cap of $${v['max-cost']} (spent: $${ended.costUsd.toFixed(2)})`);
@@ -392,7 +406,7 @@ async function main(): Promise<number> {
     // And the files the roles may not change: the person's list of now.
     const guarded = v.protect ? checkProtect(v.protect) : null;
     const going = guarded ? loadState(dir) : null;
-    if (going && !going.final) { going.config.protect = guarded!; saveState(dir, going); }
+    if (going && !going.final) { going.config.protect = guarded!; if (v['build-cmd']) going.config.buildCmd = v['build-cmd']; else delete going.config.buildCmd; saveState(dir, going); }
     if (!isInspection(loadState(dir)?.config.playbook ?? v.playbook) && isRunningStudio(workdir)) throw new Error(RUNNING_STUDIO);
     if (!loadState(dir)) {
       const cat = loadCatalog();
@@ -441,7 +455,7 @@ async function main(): Promise<number> {
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           ...(pb.id === 'review' ? { reviewers: reviewersOf(v.reviewer).map((r) => r.id) } : {}),
           playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
-          ...(v['own-branch'] ? { ownBranch: true } : {}), ...(guarded?.length ? { protect: guarded } : {}),
+          ...(v['own-branch'] ? { ownBranch: true } : {}), ...(guarded?.length ? { protect: guarded } : {}), ...(v['build-cmd'] ? { buildCmd: v['build-cmd'] } : {}),
           ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}), ...(v['host-tests'] && v['test-cmd'] ? { hostTests: true } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {
@@ -472,6 +486,11 @@ async function main(): Promise<number> {
     for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
     const instincts = { project: projectInstinctsFile(runsRoot), common: commonInstinctsFile(runsRoot) };
     const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? ledgerFile(homeOf(runsRoot))), instincts, ...(vm ? { vm } : {}), ...(screen ? { screen: true } : {}), ...(hostTests && testCmd ? { hostTests: { command: testCmd, readable: allowRead } } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    // What the person can open, when the project says how to build it. A failure here changes nothing about the run.
+    const { buildCmd } = res.state.config;
+    if (buildCmd && process.platform === 'darwin' && buildable(res.state) && !isInspection(res.state.config.playbook)) {
+      try { await buildProduct(dir.root, res.state, { command: buildCmd, now: new Date().toISOString(), log: (l) => console.log(l), toolkits, readable: allowRead }); } catch (e) { console.log(`the app could not be built: ${(e as Error).message}`); }
+    }
     letGo();
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);
