@@ -137,6 +137,7 @@ td.verdict { font-weight: 600; white-space: nowrap; } td.v-confirmed { color: va
 
 /* ---- part 2: after a run, chat, proposals, banner ---- */
 .banner { background: color-mix(in srgb, var(--warn) 15%, var(--card)); border-bottom: 1px solid var(--warn); padding: 8px 16px; font-size: 14px; }
+.press { border-left: 4px solid var(--warn); }
 .explain.t-stop { border-left: 4px solid var(--bad); }
 .explain.t-wait { border-left: 4px solid var(--warn); }
 .explain.t-ok { border-left: 4px solid var(--ok); }

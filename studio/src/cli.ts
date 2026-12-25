@@ -356,6 +356,8 @@ async function main(): Promise<number> {
     if (!p.ok) console.log(p.log);
     return p.ok ? 0 : 1;
   }
+  // These two write a log that is read later: every line says when.
+  if (cmd === 'loop' || cmd === 'fix-chain') { const say = console.log; console.log = (...a: unknown[]) => say(new Date().toLocaleString('sv-SE').slice(5), ...a); }
   if (cmd === 'loop') {
     const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
     const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));

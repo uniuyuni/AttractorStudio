@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { webCapable, type Effort } from './models.ts';
-import { isAlive, LOCK_NAME, lockState } from './runLock.ts';
+import { atWork, isAlive, LOCK_NAME } from './runLock.ts';
 import { PRESET_ID, presetPath, rolesArgs } from './roles.ts';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
@@ -268,13 +268,9 @@ export { isAlive };
 export function readGui(file: string): GuiRun | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) as GuiRun; } catch { return null; }
 }
-/** The process working on a run, or null. The loop's own note decides; the GUI's covers the moments before there is one. */
-export function runningPid(runRoot: string): number | null {
-  const lock = lockState(runRoot);
-  if (lock?.live) return lock.pid;
-  const gui = readGui(guiFile(runRoot));
-  return gui && isAlive(gui.pid) && (!lock || Date.parse(gui.startedAt) > lock.at) ? gui.pid : null;
-}
+/** The process working on a run and when it began, or null. */
+export const workingOn = (runRoot: string) => atWork(runRoot, readGui(guiFile(runRoot)));
+export const runningPid = (runRoot: string): number | null => workingOn(runRoot)?.pid ?? null;
 
 export interface RunBrief {
   id: string;
@@ -376,10 +372,13 @@ export function readState(runRoot: string): LoopState | null {
 
 export function runBrief(runRoot: string): RunBrief {
   const s = readState(runRoot);
-  const running = runningPid(runRoot) !== null;
+  const work = workingOn(runRoot);
+  const running = work !== null;
+  // A process that began after the run had ended is taking it up again; one from before is only finishing off.
+  const over = s?.final && !(work && Date.parse(work.startedAt) > Date.parse(s.final.at)) ? s.final : null;
   let criteria: number | null = null;
   try { criteria = (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'criteria.json'), 'utf8')) as Criteria).items.length; } catch { /* not started */ }
-  const status = s?.final ? (s.final.kind === 'done' ? 'done' : `aborted:${s.final.reason}`) : running ? 'running' : s?.waiting ? 'waiting' : s || readGui(guiFile(runRoot)) ? 'stopped' : 'new'; // started from the GUI and gone without a state: it never got going
+  const status = over ? (over.kind === 'done' ? 'done' : `aborted:${over.reason}`) : running ? 'running' : s?.waiting ? 'waiting' : s || readGui(guiFile(runRoot)) ? 'stopped' : 'new'; // started from the GUI and gone without a state: it never got going
   const active = s?.final ? [] : activeRoles(runRoot, s);
   return {
     id: path.basename(runRoot), status, costUsd: s?.costUsd ?? 0, maxCostUsd: s?.config.limits.maxCostUsd ?? null,

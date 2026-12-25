@@ -15,7 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, listProjects, loopArgs, nextRunId, readProject, readRunFile,
+  checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, workingOn, listProjects, loopArgs, nextRunId, readProject, readRunFile,
   readGui, readState, resumeArgs, roleEfforts, roleModels, laterRun, runBrief, runFiles, runningPid, tail, type GuiRun, type NewProject, type ProjectBrief,
 } from './projects.ts';
 import { readLook, saveLook } from './look.ts';
@@ -32,7 +32,8 @@ import { answersPath, type LoopContext } from './loop.ts';
 import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
 import { archiveProject, deleteArchive, deleteProject, listArchives, projectParts, restoreProject } from './archive.ts';
-import { chainAlive, chainGui, chainLog, chainOf, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, saveChain } from './fixChain.ts';
+import { pressView, savePress } from './press.ts';
+import { chainAlive, chainGui, chainLog, chainOf, chainPid, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, saveChain } from './fixChain.ts';
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
 import { branchWork, goBack, mainBranch, push, takeIn, type Taken } from './branchWork.ts';
@@ -98,6 +99,10 @@ export function studioHead(): string | null {
 const startedHead = studioHead();
 
 class HttpError extends Error { code: number; constructor(code: number, msg: string) { super(msg); this.code = code; } }
+class BusyError extends HttpError {
+  runId: string;
+  constructor(runId: string) { super(409, `「${runId}」が動いています。終わるか止めるかしてから、もう一度試してください`); this.runId = runId; }
+}
 
 /** A toolchain folder worth offering as read-only: the environment the server itself runs from (e.g. a pixi env). */
 export function suggestedAllowRead(execPath = process.execPath, home = os.homedir()): string[] {
@@ -143,9 +148,15 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     if (!fs.existsSync(r)) throw new HttpError(404, 'その実行はありません');
     return r;
   };
-  const busy = (runsRoot: string) => {
+  /** The run that is being worked on in this project, or the inspection whose fixes are; null when nothing is. */
+  const busy = (runsRoot: string): string | null => {
     const dir = path.join(runsRoot, 'runs');
-    return fs.existsSync(dir) && fs.readdirSync(dir).some((id) => runBrief(path.join(dir, id)).status === 'running' || chainAlive(path.join(dir, id)));
+    const ids = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+    return ids.find((id) => runBrief(path.join(dir, id)).status === 'running') ?? ids.find((id) => chainAlive(path.join(dir, id))) ?? null;
+  };
+  const freeOrThrow = (runsRoot: string) => {
+    const id = busy(runsRoot);
+    if (id) throw new BusyError(id);
   };
   const dispatchGui = (runsRoot: string) => path.join(runsRoot, 'dispatch', 'gui.json');
   const dispatching = (runsRoot: string): GuiRun | null => {
@@ -219,7 +230,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const historyGui = (runsRoot: string) => path.join(historyDir(runsRoot), 'gui.json');
   const preflightGui = (runsRoot: string) => path.join(runsRoot, 'preflight', 'gui.json');
   /** Something of this project is at work: a run, or one of its helper roles. */
-  const going = (runsRoot: string) => busy(runsRoot) || [chatGui, defineGui, dispatchGui, historyGui, preflightGui].some((g) => alive(g(runsRoot)));
+  const going = (runsRoot: string) => busy(runsRoot) !== null || [chatGui, defineGui, dispatchGui, historyGui, preflightGui].some((g) => alive(g(runsRoot)));
   const leave = async <T>(name: unknown, act: (name: string) => T | Promise<T>): Promise<T> => {
     const runsRoot = runsRootOf(name);
     if (going(runsRoot)) throw new HttpError(409, 'このプロジェクトでは、いま実行か役が動いています。終わるか止めるかしてから、もう一度試してください');
@@ -251,6 +262,26 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const goOn = (runRoot: string, args: string[]) => {
     const c = chainOf(runRoot);
     return c ? spawnTracked(chainGui(c.reviewRoot), ['fix-chain', '--run', c.reviewRoot], chainLog(c.reviewRoot)) : launch(runRoot, args, 'resume');
+  };
+  /** Is this very run already going, or about to (its chain has just been started)? */
+  const goingOn = (runRoot: string): boolean => {
+    if (runBrief(runRoot).status === 'running') return true;
+    const c = chainOf(runRoot);
+    return !!c && chainAlive(c.reviewRoot) && busy(path.dirname(path.dirname(runRoot))) === path.basename(c.reviewRoot);
+  };
+  /** Does what the person pressed for on this run and keeps what came of it for the run's page (press.ts). */
+  const pressed = <T>(runRoot: string, go: () => T): T => {
+    const at = new Date().toISOString();
+    try {
+      if (workingOn(runRoot)) throw new HttpError(409, 'この実行は、いま後片付け（学びのまとめ）をしています。1〜2分で終わるので、そのあとでもう一度押してください');
+      const out = go(); savePress(runRoot, { at }); return out;
+    } catch (e) {
+      if (e instanceof HttpError && e.code === 409) {
+        savePress(runRoot, { at, refused: e.message, ...(e instanceof BusyError ? { other: e.runId } : {}) });
+        console.log(`${new Date().toLocaleString('sv-SE')} refused: ${path.basename(runRoot)}: ${e.message}`);
+      }
+      throw e;
+    }
   };
   /** The fixes of a finished inspection: the groups they would go in, or how far they are. */
   const fixesOf = (runRoot: string) => {
@@ -309,7 +340,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         chainOf: (() => { const c = chainOf(runRoot); return c ? { review: path.basename(c.reviewRoot), n: c.n, total: c.total } : null; })(),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
         explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null, leftToCheck(runRoot, readState(runRoot))),
-        product: productView(runRoot),
+        product: productView(runRoot), press: pressView(runRoot),
       };
     },
     'GET /api/activity': (q) => {
@@ -392,32 +423,38 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
       if (!s) throw new HttpError(400, '保存された状態がないため、再開できません');
-      const raise = b?.maxCostUsd === undefined ? null : Number(b.maxCostUsd);
-      if (raise !== null) {
-        if (!raisable(s)) throw new HttpError(409, 'この実行は、上限を上げて続けることができません。新しい実行を始めてください');
-        if (!(raise >= s.costUsd + 0.5 && raise <= 100)) throw new HttpError(400, `上限は、使った分（$${s.costUsd.toFixed(2)}）より0.5ドル以上大きく、100ドルまでにしてください`);
-        const later = laterRun(runRoot, s.final!.at);
-        if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
-      } else if (s.final && !REOPENABLE.has(s.final.reason)) throw new HttpError(409, 'この実行は終わっています。新しい実行を始めてください');
-      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
-      const runsRoot = path.dirname(path.dirname(runRoot));
-      gitGate(runsRoot);
-      // The chain of fixes counts this run as over: with a higher cap it goes on by itself, the groups after it from the review.
-      if (raise !== null) return launch(runRoot, [...resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot)), '--max-cost', String(raise)], 'resume');
-      return goOn(runRoot, resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot), s.final?.reason === 'preflight-failed' ? readProject(runsRoot) : null));
+      if (goingOn(runRoot)) return { already: true };
+      return pressed(runRoot, () => {
+        const raise = b?.maxCostUsd === undefined ? null : Number(b.maxCostUsd);
+        if (raise !== null) {
+          if (!raisable(s)) throw new HttpError(409, 'この実行は、上限を上げて続けることができません。新しい実行を始めてください');
+          if (!(raise >= s.costUsd + 0.5 && raise <= 100)) throw new HttpError(400, `上限は、使った分（$${s.costUsd.toFixed(2)}）より0.5ドル以上大きく、100ドルまでにしてください`);
+          const later = laterRun(runRoot, s.final!.at);
+          if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
+        } else if (s.final && !REOPENABLE.has(s.final.reason)) throw new HttpError(409, 'この実行は終わっています。新しい実行を始めてください');
+        freeOrThrow(path.dirname(path.dirname(runRoot)));
+        const runsRoot = path.dirname(path.dirname(runRoot));
+        gitGate(runsRoot);
+        // The chain of fixes counts this run as over: with a higher cap it goes on by itself, the groups after it from the review.
+        if (raise !== null) return launch(runRoot, [...resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot)), '--max-cost', String(raise)], 'resume');
+        return goOn(runRoot, resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot), s.final?.reason === 'preflight-failed' ? readProject(runsRoot) : null));
+      });
     },
     /** Only the audit of the last version, once more: what it could not check. The two presses with the amount are the go-ahead. */
     'POST /api/audit-again': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
-      if (!leftToCheck(runRoot, s)) throw new HttpError(409, 'この実行には、確認だけやり直せる項目がありません');
-      const usd = Number(b?.usd);
-      if (!(usd >= 1 && usd <= 30)) throw new HttpError(400, '上限は1〜30ドルにしてください');
-      const runsRoot = path.dirname(path.dirname(runRoot));
-      if (busy(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
-      const later = laterRun(runRoot, s!.final!.at);
-      if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
-      return launch(runRoot, [...resumeArgs(s!.config.workdir, runsRoot, path.basename(runRoot)), '--audit-again', String(usd)], 'resume');
+      if (goingOn(runRoot)) return { already: true };
+      return pressed(runRoot, () => {
+        if (!leftToCheck(runRoot, s)) throw new HttpError(409, 'この実行には、確認だけやり直せる項目がありません');
+        const usd = Number(b?.usd);
+        if (!(usd >= 1 && usd <= 30)) throw new HttpError(400, '上限は1〜30ドルにしてください');
+        const runsRoot = path.dirname(path.dirname(runRoot));
+        freeOrThrow(runsRoot);
+        const later = laterRun(runRoot, s!.final!.at);
+        if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
+        return launch(runRoot, [...resumeArgs(s!.config.workdir, runsRoot, path.basename(runRoot)), '--audit-again', String(usd)], 'resume');
+      });
     },
     'POST /api/product': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
@@ -437,19 +474,23 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/answer': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
-      if (!s?.waiting) throw new HttpError(409, 'この実行は答えを待っていません');
-      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
-      gitGate(path.dirname(path.dirname(runRoot)));
-      const answers = Array.isArray(b?.answers) ? (b.answers as Answer[]).filter((x) => x && typeof x.id === 'string') : [];
-      const text = renderAnswers(parseQuestions(s.waiting.questions), answers.map((x) => ({
-        id: x.id, ...(Number.isInteger(x.choice) ? { choice: x.choice } : {}), ...(typeof x.text === 'string' ? { text: x.text.slice(0, 4000) } : {}),
-      })));
-      const dir = openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot));
-      const file = answersPath(dir, s.waiting.round, s.waiting.attempt, s.waiting.key);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, text);
-      // Answering is the go-ahead to continue this run within its cap.
-      return goOn(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)));
+      if (goingOn(runRoot)) throw new HttpError(409, 'もう再開しています。前に渡した答えで進んでいるので、この答えは渡していません');
+      const waiting = s?.waiting;
+      if (!waiting) throw new HttpError(409, 'この実行は答えを待っていません');
+      return pressed(runRoot, () => {
+        freeOrThrow(path.dirname(path.dirname(runRoot)));
+        gitGate(path.dirname(path.dirname(runRoot)));
+        const answers = Array.isArray(b?.answers) ? (b.answers as Answer[]).filter((x) => x && typeof x.id === 'string') : [];
+        const text = renderAnswers(parseQuestions(waiting.questions), answers.map((x) => ({
+          id: x.id, ...(Number.isInteger(x.choice) ? { choice: x.choice } : {}), ...(typeof x.text === 'string' ? { text: x.text.slice(0, 4000) } : {}),
+        })));
+        const dir = openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot));
+        const file = answersPath(dir, waiting.round, waiting.attempt, waiting.key);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+        // Answering is the go-ahead to continue this run within its cap.
+        return goOn(runRoot, resumeArgs(s.config.workdir, path.dirname(path.dirname(runRoot)), path.basename(runRoot)));
+      });
     },
     // The findings the person chose in a finished inspection, fixed in groups by quick-fix runs on the same work folder
     // (fixChain.ts). Asked again, it goes on with the groups that are left. The two-press start with its cap is the person's approval, like any start.
@@ -458,7 +499,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runsRoot = path.dirname(path.dirname(runRoot));
       const p = readProject(runsRoot);
       if (!p) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
-      if (busy(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
+      freeOrThrow(runsRoot);
       const id = path.basename(runRoot);
       const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
       let chain = readChain(runRoot);
@@ -588,7 +629,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     // After a run: back to the person's branch, or that branch takes the work in. Nothing is deleted; pushing is a press of its own.
     'POST /api/run-branch': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
-      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
+      freeOrThrow(path.dirname(path.dirname(runRoot)));
       const w = workOf(runRoot);
       if (!w?.from) throw new HttpError(409, 'この実行のブランチか、取り込む先のブランチが見つかりません');
       if (b?.action !== 'back' && b?.action !== 'merge') throw new HttpError(400, '操作の指定が正しくありません');
@@ -609,7 +650,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     // The one thing that leaves this machine: a plain push of the commit that was shown, to the place that was shown.
     'POST /api/run-push': async (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
-      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
+      freeOrThrow(path.dirname(path.dirname(runRoot)));
       const t = workOf(runRoot)?.pushes.find((x) => x.branch === b?.branch);
       if (!t || t.head !== b?.head || t.remote !== b?.remote || t.url !== b?.url || t.remoteBranch !== b?.remoteBranch) throw new HttpError(409, '表示した後に、ブランチか送り先が変わりました。画面を新しくして、もう一度確かめてください');
       try { return { said: await push(readState(runRoot)!.config.workdir, t) }; } catch (e) { throw new HttpError(409, (e as Error).message.trim()); }
@@ -636,7 +677,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'POST /api/define-approve': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
-      if (busy(runsRoot)) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
+      freeOrThrow(runsRoot);
       let crit: unknown;
       try { crit = typeof b?.criteria === 'string' ? JSON.parse(b.criteria) : b?.criteria; } catch { throw new HttpError(400, '合格基準が JSON として読めません'); }
       try { approveDefinition(runsRoot, b?.spec, crit); } catch (e) { throw new HttpError(400, (e as Error).message); }
@@ -760,7 +801,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(b?.project, b?.id);
       const s = readState(runRoot);
       if (!s) throw new HttpError(400, '保存された状態がありません');
-      if (busy(path.dirname(path.dirname(runRoot)))) throw new HttpError(409, 'このプロジェクトの実行が動いています。終わるか止めるかしてから、もう一度試してください');
+      freeOrThrow(path.dirname(path.dirname(runRoot)));
       const r = recheckSafety(openRunDir(path.dirname(path.dirname(runRoot)), path.basename(runRoot)), claudeAdapter, new Date().toISOString());
       return { cleared: r.cleared, message: r.message };
     },
@@ -768,7 +809,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/fix-stop': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       if (!chainAlive(runRoot)) throw new HttpError(409, '修正は、もう動いていません');
-      process.kill(readGui(chainGui(runRoot))!.pid, 'SIGTERM');
+      process.kill(chainPid(runRoot)!, 'SIGTERM');
       return { ok: true };
     },
     'POST /api/stop': (_q, b) => {

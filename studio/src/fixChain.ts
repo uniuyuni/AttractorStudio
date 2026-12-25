@@ -17,7 +17,8 @@ import { FIX_SUFFIX, fixDir, prepareFix } from './fixFromInspection.ts';
 import { branchOf, changedSince, contains, headOf, isClean } from './gitOps.ts';
 import type { Finding, Severity, Verdict } from './inspect.ts';
 import { REOPENABLE, type LoopState } from './loopState.ts';
-import { fixArgs, guiFile, isAlive, readGui, readProject, readState, resumeArgs, runBrief, type GuiRun, type Project } from './projects.ts';
+import { fixArgs, guiFile, readGui, readProject, readState, resumeArgs, runBrief, type GuiRun, type Project } from './projects.ts';
+import { atWork, holdRun } from './runLock.ts';
 
 /** Findings in one group: few enough for one builder to do each properly and for the auditor to redo each. */
 export const FIX_BATCH = 5;
@@ -67,7 +68,9 @@ export function saveChain(reviewRoot: string, c: FixChain): void {
   fs.writeFileSync(chainFile(reviewRoot) + '.tmp', JSON.stringify(c, null, 2) + '\n');
   fs.renameSync(chainFile(reviewRoot) + '.tmp', chainFile(reviewRoot));
 }
-export const chainAlive = (reviewRoot: string): boolean => { const g = readGui(chainGui(reviewRoot)); return !!g && isAlive(g.pid); };
+/** The process working through the groups; it keeps its own note in loop/fix, like a run does. */
+export const chainPid = (reviewRoot: string): number | null => atWork(fixDir(reviewRoot), readGui(chainGui(reviewRoot)))?.pid ?? null;
+export const chainAlive = (reviewRoot: string): boolean => chainPid(reviewRoot) !== null;
 
 export function newChain(reviewId: string, baseCommit: string, groups: readonly (readonly string[])[], capUsd: number): FixChain {
   return { schema: 1, capUsd, baseCommit, batches: groups.map((ids, i) => ({ runId: `${reviewId}${FIX_SUFFIX}${i ? `-${i + 1}` : ''}`, ids: [...ids] })) };
@@ -145,6 +148,11 @@ export interface ChainDeps {
 export async function runChain(reviewRoot: string, deps: ChainDeps): Promise<boolean> {
   const c = readChain(reviewRoot);
   if (!c) throw new Error('no loop/fix/chain.json in this run');
+  const letGo = holdRun(fixDir(reviewRoot)); // one process works through the groups
+  try { return await workThrough(reviewRoot, c, deps); } finally { letGo(); }
+}
+
+async function workThrough(reviewRoot: string, c: FixChain, deps: ChainDeps): Promise<boolean> {
   const runsRoot = path.dirname(path.dirname(reviewRoot));
   delete c.stopped; saveChain(reviewRoot, c);
   const stop = (why: ChainStop, text: string, runId?: string): false => {

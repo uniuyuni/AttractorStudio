@@ -67,6 +67,20 @@ function attentionRow(p, a, withProject = true) {
 }
 
 /** The running role in one line: who, on which model, for how long, and when it last moved. */
+/** What came of the last press of "go on": it stays on the page until the next one. */
+function pressCard(name, p) {
+  if (!p) return null;
+  const at = new Date(p.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  if (p.phase === 'working') return h('p', { class: 'small muted', role: 'status' }, `${at} に再開して、いま動いています。`);
+  const ran = p.ranMs < 90_000 ? `${Math.round(p.ranMs / 1000)}秒` : `${Math.round(p.ranMs / 60_000)}分`;
+  const [title, text] = {
+    refused: [`${at} の再開は、できませんでした`, p.refused],
+    starting: [`${at} に再開を受け付けました`, '準備をしています。役が動き始めると「実行中」に変わります。'],
+    ended: [`${at} に再開しましたが、${ran}動いて止まりました`, 'いまは動いていません。理由と次の操作は、このページの下のカードにあります。'],
+    'never-started': [`${at} の再開は、始まる前に止まりました`, `いまは動いていません。${p.reason ? `理由: ${p.reason}` : '「記録」の「進行役のログ」の最後に手がかりがあります。'}`],
+  }[p.phase];
+  return h('div', { class: 'card press', role: 'status' }, h('h2', {}, title), h('p', {}, text, p.other ? [' ', h('a', { href: `#/r/${enc(name)}/${enc(p.other)}` }, 'その実行を開く')] : null));
+}
 function roleLine(r) {
   if (r.wait) return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip' }, '枠が戻るのを待っています'), h('span', { class: 'small muted' }, `${r.wait.why}。${resetText(r.wait.until)} ごろに自動で続けます`));
   if (r.active.length > 1) return h('div', { class: 'role-lines' }, h('div', { class: 'small muted' }, `${teamName(r.active)}が同時に作業中`), r.active.map(oneRole));

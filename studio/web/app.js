@@ -292,8 +292,8 @@ function questionsCard(name, id, qs, inspect) {
       const r = document.querySelector(`input[name="${CSS.escape(group)}"]:checked`);
       return { id: q.id, ...(r ? { choice: Number(r.value) } : {}), ...(own.value.trim() ? { text: own.value.trim() } : {}) };
     });
-    try { await api('POST', '/api/answer', { project: name, id, answers }); dropKept(`q-${id}-`); msg.textContent = '答えを渡して再開しました'; render(); }
-    catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+    try { await api('POST', '/api/answer', { project: name, id, answers }); dropKept(`q-${id}-`); msg.textContent = '答えを渡しました'; render(); }
+    catch (e) { msg.textContent = e.message; msg.className = 'err'; render(); }
   };
   return h('div', { class: 'card ask' }, h('h2', {}, inspect ? '直す指摘を選んでください（答えると点検を終えます）' : '役からの質問（答えると続きから再開します）'),
     h('p', { class: 'small muted' }, inspect ? '確認役が再現できた指摘だけを出しています。「直す」を選んだものが、次の小さな修正の依頼（loop/fix-request.md）になります。'
@@ -384,7 +384,7 @@ async function runView(show, name, id, tab = '') {
   const msg = h('span', { class: 'small' });
   const act = async (what, label) => {
     msg.textContent = `${label}…`;
-    try { await api('POST', `/api/${what}`, { project: name, id }); msg.textContent = `${label}しました`; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+    try { await api('POST', `/api/${what}`, { project: name, id }); msg.textContent = `${label}しました`; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; if (what === 'resume') render(); }
   };
   // A safety stop can be a detector error; the re-check reads the saved logs again and clears only a false alarm.
   const recheck = async () => {
@@ -403,7 +403,8 @@ async function runView(show, name, id, tab = '') {
   const running = b.status === 'running';
   const wrapping = !running && d.stoppable; // the result stands; the learning step (or the clean-up) is still at work
   const stop = () => { stopping.add(`${name}|${id}`); return act('stop', '停止を伝え').then(() => { if (msg.className === 'err') { stopping.delete(`${name}|${id}`); render(); } }); };
-  const after = d.stoppable ? null : await afterRunCard(name, id, d, { recheck, resume: () => act('resume', '再開'), preflight, msg });
+  const starting = d.press?.phase === 'starting';
+  const after = d.stoppable || starting ? null : await afterRunCard(name, id, d, { recheck, resume: () => act('resume', '再開'), preflight, msg });
   // The buttons of a stopped run are in the card that says why it stopped; here only "stop", and the run's own state.
   const looks = { name, look: d.look, project: d.project };
   const paid = s && s.config.build.auth === 'subscription';
@@ -414,6 +415,7 @@ async function runView(show, name, id, tab = '') {
     stopping.has(`${name}|${id}`) ? h('p', { class: 'small', role: 'status' }, '停止を伝えました。動いている役を終わらせ、ここまでの結果を保存しています（長いと1分半ほどかかります）。') : null,
     wrapping ? h('p', { class: 'small', role: 'status' }, '結果は決まりました。いま、この実行の学びをまとめています（1〜2分）。終わると、次の操作がここに出ます。') : null,
     running ? roleLine(b) : null,
+    d.press?.phase === 'working' ? pressCard(name, d.press) : null,
     !running && b.active.length ? h('p', { class: 'small warn' }, `${b.active.map((a) => `${seatName(a)}（${modelName(a.model)}）`).join('、')}の途中で止まりました。`) : null,
     costBar(b.costUsd, b.maxCostUsd), passes(b.passHistory, b.criteria),
     h('div', { class: 'small muted' }, [s?.config ? pbName(s.config.playbook || 'build') : null, s ? `役が動いた時間 ${mins(s.elapsedMs)}` : null, `最終更新 ${ago(b.lastActivity)}`, paid ? '費用は、API ならいくらかの目安です（サブスクなので請求はありません）' : null].filter(Boolean).join(' ・ ')),
@@ -455,10 +457,10 @@ async function runView(show, name, id, tab = '') {
     const lastRun = runs.length ? runs[runs.length - 1][1] : null;
     /** Who a log belongs to: a role at work, else the one that ended last. */
     const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
-    show(top, chainNote(name, d.chainOf), heldCard(s?.held), d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, toCheck ? after : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable ? branchCard(name, id, d.work, toCheck) : null,
-      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, d.stoppable || !d.project ? null : await nodeCard(name), toCheck ? null : after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
+    show(top, d.press?.phase === 'working' ? null : pressCard(name, d.press), chainNote(name, d.chainOf), heldCard(s?.held), d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, toCheck ? after : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable ? branchCard(name, id, d.work, toCheck) : null,
+      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, d.stoppable || !d.project ? null : await nodeCard(name), toCheck ? null : after, d.questions && d.questions.length && !d.stoppable && !starting ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
       isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))));
-    return running || d.stoppable || d.fixes?.chain?.running ? 4000 : 15000;
+    return running || d.stoppable || starting || d.fixes?.chain?.running ? 4000 : 15000;
   }
   show(top,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? h('div', {}, runTable, thrownNote) : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,

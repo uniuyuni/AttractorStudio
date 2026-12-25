@@ -10,12 +10,26 @@ export const LOCK_NAME = 'running.json';
 const BEAT_MS = 10_000;
 /** A process number can be given to another program later, so the note must also have been touched lately. */
 const FRESH_MS = 45_000;
+/** The loop writes its note first of all; a start without one after this long has failed. */
+const STARTING_MS = 60_000;
 
 interface Lock { pid: number; startedAt: string; endedAt?: string }
-export interface LockState { pid: number; live: boolean; /** When the note was last touched (ms). */ at: number }
+export interface LockState { pid: number; live: boolean; /** When the note was last touched (ms). */ at: number; startedAt: string; endedAt?: string }
 
 export function isAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+/**
+ * Is a process that was started (at `startedAt`, as `pid`) and keeps its note in `dir` at work? The note decides; the
+ * process number covers only the moments before there is one, because it can belong to another program by now.
+ */
+export function atWork(dir: string, started: { pid: number; startedAt: string } | null, now = Date.now()): { pid: number; startedAt: string } | null {
+  const lock = lockState(dir, now);
+  if (lock?.live) return { pid: lock.pid, startedAt: lock.startedAt };
+  if (!started || !isAlive(started.pid)) return null;
+  const at = Date.parse(started.startedAt);
+  return !lock || (at > lock.at && now - at < STARTING_MS) ? { pid: started.pid, startedAt: started.startedAt } : null;
 }
 
 /** Null when no loop with this note has worked on the run (one from before it existed). */
@@ -24,7 +38,7 @@ export function lockState(runRoot: string, now = Date.now()): LockState | null {
   try {
     const at = fs.statSync(f).mtimeMs;
     const l = JSON.parse(fs.readFileSync(f, 'utf8')) as Lock;
-    return { pid: l.pid, at, live: !l.endedAt && now - at < FRESH_MS && isAlive(l.pid) };
+    return { pid: l.pid, at, startedAt: l.startedAt, ...(l.endedAt ? { endedAt: l.endedAt } : {}), live: !l.endedAt && now - at < FRESH_MS && isAlive(l.pid) };
   } catch { return null; }
 }
 

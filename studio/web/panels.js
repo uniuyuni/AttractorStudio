@@ -9,6 +9,9 @@ const pbName = (id) => PB_JA[id] || id;
 /** What the person typed into proposal cards, kept across the automatic refresh. */
 const nextDrafts = {};
 
+/** Said while the server has not answered yet: nothing has started. */
+const ASKING = '頼んでいます…';
+
 /** A button that asks once more before it does anything that costs money or cannot be undone. */
 function twoPress(label, confirmLabel, run, cls = 'primary', disabled = false) {
   const b = h('button', { class: cls, disabled }, label);
@@ -16,8 +19,8 @@ function twoPress(label, confirmLabel, run, cls = 'primary', disabled = false) {
   let armed = false;
   b.addEventListener('click', async () => {
     if (!armed) { armed = true; holdUntil = Date.now() + 60_000; b.textContent = typeof confirmLabel === 'function' ? confirmLabel() : confirmLabel; return; }
-    b.disabled = true; msg.textContent = '動かしています…'; msg.className = 'small';
-    try { await run(msg); } catch (e) { msg.textContent = e.message; msg.className = 'err'; b.disabled = false; armed = false; b.textContent = label; }
+    b.disabled = true; msg.textContent = ASKING; msg.className = 'small';
+    try { await run(msg); if (msg.textContent === ASKING) msg.textContent = '受け付けました'; } catch (e) { msg.textContent = e.message; msg.className = 'err'; b.disabled = false; armed = false; b.textContent = label; }
   });
   return h('span', { class: 'row' }, b, msg);
 }
@@ -61,14 +64,14 @@ async function afterRunCard(name, id, d, actions) {
   const again = ex && ex.actions.some((a) => a.kind === 'audit-again') ? (() => {
     const cap = h('input', { type: 'number', class: 'narrow', min: '1', max: '30', step: '0.5', value: '4', 'aria-label': '確認の上限（ドル）', 'data-keep': `again|${name}|${id}` });
     return h('div', { class: 'row' }, h('span', {}, '確認に使う上限 $'), cap,
-      twoPress('確認だけやり直す', () => payAsk(d.pay.run, cap.value, 'やり直す'), async () => { await api('POST', '/api/audit-again', { project: name, id, usd: Number(cap.value) }); render(); }));
+      twoPress('確認だけやり直す', () => payAsk(d.pay.run, cap.value, 'やり直す'), async () => { try { await api('POST', '/api/audit-again', { project: name, id, usd: Number(cap.value) }); } finally { render(); } }));
   })() : null;
   // More money for a run that ended at its cap: the two presses with the amount are the go-ahead, like any start.
   const more = ex && ex.actions.some((a) => a.kind === 'raise') ? (() => {
     const spent = d.state.costUsd;
     const cap = h('input', { type: 'number', class: 'narrow', min: String(Math.ceil(spent + 0.5)), max: '100', step: '0.5', value: String(Math.ceil(spent + 8)), 'aria-label': '新しい上限（ドル）', 'data-keep': `raise|${name}|${id}|${spent.toFixed(2)}` });
     return h('div', { class: 'row' }, h('span', {}, `新しい上限 $（使った $${spent.toFixed(2)} を含む）`), cap,
-      twoPress('上限を上げて続ける', () => payAsk(d.pay.run, (Number(cap.value) - spent).toFixed(2), '続ける'), async () => { await api('POST', '/api/resume', { project: name, id, maxCostUsd: Number(cap.value) }); render(); }));
+      twoPress('上限を上げて続ける', () => payAsk(d.pay.run, (Number(cap.value) - spent).toFixed(2), '続ける'), async () => { try { await api('POST', '/api/resume', { project: name, id, maxCostUsd: Number(cap.value) }); } finally { render(); } }));
   })() : null;
   const buttons = ex ? ex.actions.filter((a) => btn[a.kind]).map((a) => h('button', { onclick: btn[a.kind] }, a.label)) : [];
   return h('div', { class: 'card explain t-' + (ex ? ex.tone : 'ok') },
