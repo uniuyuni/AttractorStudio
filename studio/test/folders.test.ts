@@ -8,7 +8,7 @@ import { studioHome } from '../src/places.ts';
 import { snapshotsRootOf } from '../src/runDir.ts';
 import { approveDefinition, currentDefinition, defineDraft, givenDir } from '../src/drafts.ts';
 import { serve } from '../src/serve.ts';
-import { branchOf, commitAll, gitCheck, keepBeforeRestore, restoreTo } from '../src/gitOps.ts';
+import { branchOf, commitAll, exportSnapshot, gitCheck, keepBeforeRestore, restoreTo } from '../src/gitOps.ts';
 import { execFileSync } from 'node:child_process';
 
 const CRIT = { schema: 1, title: 't', items: [{ id: 'F1', text: 'prints hello', required: true, how: 'run it' }] };
@@ -225,4 +225,16 @@ test('keys that were already in a person\'s folder do not stop a run; new ones s
   assert.equal(newFindings([{ file: '.env', pattern: 'github-token', count: 2 }], before).length, 1);
   assert.equal(newFindings([{ file: 'notes.md', pattern: 'github-token', count: 1 }], before).length, 1);
   assert.equal(newFindings([{ file: 'x', pattern: 'anthropic-key', count: 1 }]).length, 1);
+});
+
+test('the copy for a reviewer or an auditor has every file of the version, also those marked export-ignore, and leaves the project\'s own index alone', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-export-')); const w = path.join(d, 'w'); fs.mkdirSync(path.join(w, 'test'), { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main', w]);
+  fs.writeFileSync(path.join(w, '.gitattributes'), 'test export-ignore\n'); fs.writeFileSync(path.join(w, 'test', 'a.txt'), 'a'); fs.writeFileSync(path.join(w, 'run.sh'), '#!/bin/sh\n', { mode: 0o755 }); fs.symlinkSync('run.sh', path.join(w, 'link'));
+  const c = commitAll(w, 'one');
+  fs.writeFileSync(path.join(w, 'later.txt'), 'x'); execFileSync('git', ['add', 'later.txt'], { cwd: w });
+  const dest = path.join(d, 'copy'); exportSnapshot(w, c, dest);
+  assert.deepEqual(fs.readdirSync(dest).sort(), ['.gitattributes', 'link', 'run.sh', 'test']);
+  assert.equal(fs.readFileSync(path.join(dest, 'test', 'a.txt'), 'utf8'), 'a'); assert.ok(fs.statSync(path.join(dest, 'run.sh')).mode & 0o100); assert.equal(fs.readlinkSync(path.join(dest, 'link')), 'run.sh');
+  assert.match(execFileSync('git', ['status', '--porcelain'], { cwd: w, encoding: 'utf8' }), /^A {2}later\.txt$/m);
 });

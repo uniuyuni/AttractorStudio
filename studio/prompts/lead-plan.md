@@ -21,7 +21,7 @@ Reply with the work order, and nothing else. It must let a competent coder finis
    - [x] The option you chose for now: what follows from it (cost, time, quality)
    - [ ] Another option: what follows from it
    ```
-   Mark exactly one option `[x]`: your recommendation, which the work order already follows. Do not ask about constants, internal structure, libraries or styling: decide those yourself and list them under Decisions. If there is nothing to ask, leave the section out. When there are questions, the run pauses before coding; the person's answers are added below your work order and override your choices.
+   Mark exactly one option `[x]`: your recommendation, which the work order already follows. The person may not read code: ask only what someone who uses the product can decide, in terms of what they would see or be able to do, without names of files, functions or commands. Never ask for leave to change a protected file, for tools, network or settings of this place, or about anything a project rule already settles, such as the version number (follow the rule); a change that you could not make goes under Not to touch. Do not ask about constants, internal structure, libraries or styling: decide those yourself and list them under Decisions. If there is nothing to ask, leave the section out. When there are questions, the run pauses before coding; the person's answers are added below your work order and override your choices.
 Keep it as short as it can be while leaving no decision open.
 
 ## Asking the web (when needed)

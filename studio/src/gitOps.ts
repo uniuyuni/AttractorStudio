@@ -33,8 +33,8 @@ function userSettings(): string[] {
 
 /** git as the studio runs it: none of the person's settings, no hooks. */
 export const runGit = (cwd: string, args: string[]): Buffer => git(cwd, args);
-function git(cwd: string, args: string[], input?: Buffer): Buffer {
-  return execFileSync('git', [...IDENT, ...userSettings(), ...args], { cwd, env: GIT_ENV, input, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+function git(cwd: string, args: string[], input?: Buffer, env: Record<string, string> = {}): Buffer {
+  return execFileSync('git', [...IDENT, ...userSettings(), ...args], { cwd, env: { ...GIT_ENV, ...env }, input, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
 }
 const text = (cwd: string, args: string[]) => git(cwd, args).toString('utf8').trim();
 
@@ -211,6 +211,11 @@ export function headOf(dir: string): string {
 export function exportSnapshot(dir: string, commit: string, dest: string): void {
   if (fs.existsSync(dest) && fs.readdirSync(dest).length) throw new Error(`snapshot folder is not empty: ${dest}`);
   fs.mkdirSync(dest, { recursive: true });
-  const tar = git(dir, ['archive', '--format=tar', commit]);
-  execFileSync('tar', ['-x', '-C', dest], { input: tar, stdio: ['pipe', 'ignore', 'pipe'] });
+  // An index of its own, not `git archive`: that leaves out what the project marks `export-ignore`, often its tests.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-index-'));
+  const env = { GIT_INDEX_FILE: path.join(tmp, 'index') };
+  try {
+    git(dir, ['read-tree', commit], undefined, env);
+    git(dir, ['checkout-index', '-a', '-q', `--prefix=${fs.realpathSync(dest)}/`], undefined, env);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }

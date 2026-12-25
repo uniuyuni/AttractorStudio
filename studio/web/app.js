@@ -281,24 +281,25 @@ function questionsCard(name, id, qs, inspect) {
     const group = `q-${id}-${q.id}`;
     const radios = q.options.map((o, i) => h('label', { class: 'option' + (o.chosen ? ' recommended' : '') },
       h('input', { type: 'radio', name: group, 'data-keep': `${group}|${i}`, value: String(i), ...(o.chosen ? { checked: true } : {}) }),
-      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag' }, inspect ? 'おすすめ' : '設計役の仮の選択') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
-    const own = h('textarea', { class: 'short', 'data-keep': `${group}|own`, 'aria-label': `${q.id} の答え`, placeholder: q.options.length ? '任意。選択肢にない答えや補足' : '答えを書いてください（空なら設計役の読み方で進みます）' });
+      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag' }, inspect ? 'おすすめ' : '役のおすすめ（いまの選択）') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
+    const own = h('textarea', { class: 'short', 'data-keep': `${group}|own`, 'aria-label': `${q.id} の答え`, placeholder: q.options.length ? '任意。選択肢にない答えや補足' : '答えを書いてください（空なら役の読み方で進みます）' });
     const card = h('div', { class: 'question' }, h('h3', {}, `${q.id}. ${q.text}`), q.detail ? h('p', { class: 'small muted' }, q.detail) : null, ...radios, own);
     return { q, card, own, group };
   });
-  const send = async () => {
+  const send = async (mine) => {
     msg.textContent = '送っています…'; msg.className = 'small';
-    const answers = picks.map(({ q, own, group }) => {
+    const answers = !mine ? [] : picks.map(({ q, own, group }) => {
       const r = document.querySelector(`input[name="${CSS.escape(group)}"]:checked`);
       return { id: q.id, ...(r ? { choice: Number(r.value) } : {}), ...(own.value.trim() ? { text: own.value.trim() } : {}) };
     });
     try { await api('POST', '/api/answer', { project: name, id, answers }); dropKept(`q-${id}-`); msg.textContent = '答えを渡して再開しました'; render(); }
     catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   };
-  return h('div', { class: 'card ask' }, h('h2', {}, inspect ? '直す指摘を選んでください（答えると点検を終えます）' : '設計役からの質問（答えると続きから再開します）'),
+  return h('div', { class: 'card ask' }, h('h2', {}, inspect ? '直す指摘を選んでください（答えると点検を終えます）' : '役からの質問（答えると続きから再開します）'),
     h('p', { class: 'small muted' }, inspect ? '確認役が再現できた指摘だけを出しています。「直す」を選んだものが、次の小さな修正の依頼（loop/fix-request.md）になります。'
-      : '仕様の読み方に関わる点だけを聞いています。選んだ答えはこの先の全ての役に仕様の一部として渡ります。'),
-    ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: send }, inspect ? '選んで点検を終える' : '答えて再開'), msg));
+      : '仕様の読み方に関わる点だけを聞いています。選んだ答えはこの先の全ての役に仕様の一部として渡ります。分からない質問は、印のついた「おすすめ」のままで構いません。'),
+    inspect ? null : h('div', { class: 'row' }, h('button', { onclick: () => send(false) }, '全部おまかせで再開'), h('span', { class: 'small muted' }, 'どの質問も、役のおすすめのまま進めます。')),
+    ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => send(true) }, inspect ? '選んで点検を終える' : '答えて再開'), msg));
 }
 
 /** One group of findings, as its titles. */

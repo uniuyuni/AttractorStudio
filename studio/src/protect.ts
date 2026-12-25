@@ -64,7 +64,7 @@ export function protectNote(entries: string[], held: Held[]): string {
   if (!entries.length) return '';
   const tried = [...new Set(held.flatMap((h) => h.files))];
   return `\n\n## Protected files\nThe person keeps these files for themselves (paths and patterns from the top of the work folder):\n${listed(entries)}\n`
-    + 'Do not change, delete or add files there: the studio puts them back before every commit, so work that depends on such a change does not hold. Do the task without it. If it cannot be done without it, leave that part and say in your report which file needs which change, and why; the person decides.'
+    + 'Do not change, delete or add files there: the studio puts them back before every commit, so work that depends on such a change does not hold. Do the task without it. If it cannot be done without it, leave that part and say in your report which file needs which change, and why; the person decides. Do not ask for leave to change them: an answer does not lift this.'
     + (tried.length ? `\nAlready changed in this run and put back:\n${listed(tried)}` : '');
 }
 

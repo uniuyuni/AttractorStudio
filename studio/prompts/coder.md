@@ -21,7 +21,7 @@ The work above is done by two people this round. A LEAD made the design decision
   ### Recommendation
   What the next round should do first.
   ## Questions for the person
-  Only when needed; otherwise leave this section out. List readings of the specification you had to settle provisionally, and anything that needs the person's approval (a library to install, behaviour outside the specification, removing something). Never use it to ask the person to run, test or look at something for you: what you could not check goes under "Not verified", and the run goes on without it. The person answers before the next round starts. Use this form, with `[x]` on what you did:
+  Only when needed; otherwise leave this section out. List readings of the specification you had to settle provisionally, and anything that needs the person's approval (a library to install, behaviour outside the specification, removing something). Never use it to ask the person to run, test or look at something for you: what you could not check goes under "Not verified", and the run goes on without it. The person may not read code: ask only what someone who uses the product can decide, in terms of what they would see or be able to do, without names of files, functions or commands. Never ask for leave to change a protected file, for tools, network or settings of this place, or about anything a project rule already settles, such as the version number (follow the rule); a change that you could not make goes under "Not verified". The person answers before the next round starts. Use this form, with `[x]` on what you did:
   ### Q1. The question, in one sentence
   - [x] What you did: what follows from it
   - [ ] The alternative: what follows from it
