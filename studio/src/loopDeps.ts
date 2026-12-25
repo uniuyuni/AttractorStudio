@@ -18,6 +18,7 @@ import { AndroidBroker, androidNote } from './android.ts';
 import { GUEST_ROLES, type GuestHost } from './broker.ts';
 import { VmBroker, vmNote } from './vm.ts';
 import { ScreenBroker, screenNote } from './screen.ts';
+import { HostTestBroker, hostTestsNote } from './hostTests.ts';
 
 /** The studio's one run of the starting version's tests (a whole suite with a cold build). */
 export const BASELINE_TEST_SECONDS = 3600;
@@ -38,6 +39,8 @@ export interface RealDepsOptions {
   vm?: { golden: string; note?: string; host?: GuestHost; tart?: string };
   /** Look at the app on a virtual display of this Mac instead of in the VM. */
   screen?: boolean;
+  /** Run this test command for the roles on this Mac (hostTests.ts). */
+  hostTests?: { command: string; readable?: string[] };
   /** Tool sets for every role that has a shell (toolkits.ts). */
   toolkits?: string[];
   /** Hold roles back while little is left of the subscription (planGate.ts); `ask` is a test seam. */
@@ -65,7 +68,8 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       const usePhone = !!o.toolkits?.includes('android') && GUEST_ROLES.has(c.role) && !c.web;
       const useScreen = !!o.screen && GUEST_ROLES.has(c.role) && !c.web;
       const useVm = !!o.vm && GUEST_ROLES.has(c.role) && (!useScreen || usePhone); // an Android app is built in the VM
-      const notes = [roleGuidance(c.cfg.model, homeOf(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : []), ...(useScreen ? [screenNote()] : [])].filter(Boolean);
+      const useTests = !!o.hostTests && GUEST_ROLES.has(c.role) && !c.web;
+      const notes = [roleGuidance(c.cfg.model, homeOf(o.runsRoot)), ...(useVm ? [vmNote(o.vm!.note)] : []), ...(usePhone ? [androidNote()] : []), ...(useScreen ? [screenNote()] : []), ...(useTests ? [hostTestsNote(o.hostTests!.command)] : [])].filter(Boolean);
       fs.writeFileSync(promptFile, `${[c.prompt.trimEnd(), ...notes].join('\n\n')}\n`);
       const broker = useVm
         ? new VmBroker({ workdir: c.workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), lockFile: vmLock(), logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-${Date.now()}.log`) })
@@ -75,6 +79,8 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       const screen = useScreen ? new ScreenBroker({ workdir: c.workdir, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-screen-${Date.now()}.log`) }) : null;
       if (screen) await screen.start(); // makes the display when the role first opens the app
       if (phone) await phone.start(); // starts the emulator at the role's first request
+      const tests = useTests ? new HostTestBroker({ workdir: c.workdir, command: o.hostTests!.command, readable: o.hostTests!.readable, toolkits: o.toolkits, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `${c.role}-tests-${Date.now()}.log`) }) : null;
+      if (tests) await tests.start(); // runs nothing before the role asks
       let out: Awaited<ReturnType<typeof runRole>>;
       try {
         out = await runRole({
@@ -83,7 +89,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
           ...(o.toolkits?.length && !c.web ? { toolkits: o.toolkits } : {}),
         });
       } finally {
-        await Promise.all([broker?.stop(), phone?.stop(), screen?.stop()]);
+        await Promise.all([broker?.stop(), phone?.stop(), screen?.stop(), tests?.stop()]);
       }
       if (out.status === 'preflight-failed') {
         const bad = out.preflight.probes.filter((p) => p.verdict === 'fail').map((p) => p.id);
@@ -91,8 +97,13 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       }
       return { status: 'done', record: out.record, recordPath: out.recordPath, reportText: out.reportText, preflightUsd: out.preflight.costUsd ?? 0, ...(out.record.isError ? hit(layout.roundLog(dir, out.round, c.role)) : {}) };
     },
-    // The starting version's tests, once, in a throwaway VM (never on this Mac outside the confinement).
-    ...(o.vm ? { async baselineTests(workdir: string, cmd: string) {
+    // The starting version's tests, once, in the same place where the roles' tests are judged: never outside a confinement.
+    ...(o.hostTests ? { async baselineTests(workdir: string) {
+      const t0 = Date.now();
+      const broker = new HostTestBroker({ workdir, command: o.hostTests!.command, readable: o.hostTests!.readable, toolkits: o.toolkits, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `baseline-tests-${t0}.log`) });
+      await broker.start();
+      try { const r = await broker.runTests(BASELINE_TEST_SECONDS * 1000).catch((e: Error) => ({ code: 1, out: `the tests could not be run: ${e.message}` })); return { code: r.code, out: r.out, ms: Date.now() - t0 }; } finally { await broker.stop(); }
+    } } : o.vm ? { async baselineTests(workdir: string, cmd: string) {
       const t0 = Date.now();
       const broker = new VmBroker({ workdir, golden: o.vm!.golden, host: o.vm!.host, tart: o.vm!.tart, cacheDir: vmCacheDir(o.runsRoot), lockFile: vmLock(), waitMs: BASELINE_TEST_SECONDS * 1000, logFile: path.join(o.runsRoot, 'runs', o.runId, 'vm', `baseline-tests-${t0}.log`) });
       await broker.start();

@@ -173,6 +173,13 @@ nothing works while the screen is locked: both stay in the VM. The tests before 
   the home folder, writes, other apps, keychain, clipboard, camera). It is weaker than the VM.
 - `studio screen-check --workdir COPY --target APP` tries all of it, free.
 
+### Tests a role's sandbox cannot run
+
+Project setting "studio がこの Mac でテストを流し、結果を役に渡す" (`--host-tests --test-cmd CMD`, macOS, off by default). A
+role asks through `.studio-tests/tests run`; the studio runs the person's own test command, never one the role names,
+in the confinement of an app under test (`src/hostTests.ts`): no network, none of the person's files, an empty home
+folder. A probe shows first that these walls stand. `studio test-check --workdir COPY --test-cmd CMD` tries it, free.
+
 ## Screen checks of Android apps
 
 An Android emulator cannot run inside a macOS VM (Apple's virtualization does not nest there), so it runs on the Mac

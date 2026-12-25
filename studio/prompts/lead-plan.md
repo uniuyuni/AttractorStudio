@@ -14,7 +14,7 @@ Reply with the work order, and nothing else. It must let a competent coder finis
 4. Tests: one test per behaviour the criteria name, with the exact input and expected output for the tricky ones. Say which existing tests must keep passing.
 5. Not to touch: what the coder must leave alone.
 6. Screen: if the work has a screen, give the layout and the rules it must meet, but not exact colours, sizes or styles of controls; you cannot see the screen, so leave those to the coder, who must check them on screenshots against the project rules.
-7. Questions for the person (only when needed): a provisional choice that decides what the specification means for the person — what the product does, what input it accepts, what the user sees or can do — is theirs to make. List at most 5 such choices under a section headed `## Questions for the person`, each in this form:
+7. Questions for the person (only when needed): a provisional choice that decides what the specification means for the person — what the product does, what input it accepts, what the user sees or can do — is theirs to make. Never ask the person to run, test or look at something for the team. List at most 5 such choices under a section headed `## Questions for the person`, each in this form:
    ```
    ### Q1. The question, in one sentence
    One line on why it matters (optional).

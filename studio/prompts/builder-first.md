@@ -26,7 +26,7 @@ What you could not check, did not do, or left as it was.
 ### Recommendation
 What the next round should do first.
 ## Questions for the person
-Only when needed; otherwise leave this section out. List readings of the specification you had to settle provisionally, and anything that needs the person's approval (a library to install, behaviour outside the specification, removing something). The person answers before the next round starts. Use this form, with `[x]` on what you did:
+Only when needed; otherwise leave this section out. List readings of the specification you had to settle provisionally, and anything that needs the person's approval (a library to install, behaviour outside the specification, removing something). Never use it to ask the person to run, test or look at something for you: what you could not check goes under "Not verified", and the run goes on without it. The person answers before the next round starts. Use this form, with `[x]` on what you did:
 ### Q1. The question, in one sentence
 - [x] What you did: what follows from it
 - [ ] The alternative: what follows from it

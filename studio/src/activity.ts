@@ -130,6 +130,7 @@ function describeTool(name: string, input: Record<string, any>, workdir: string 
         const VERB: Record<string, string> = { sync: 'VM に写す', get: 'VM からファイルを取り出す', run: 'VM で実行', log: 'VM のアプリのログを見る', kill: 'VM のアプリを止める', shot: 'VM の画面を撮影', ui: 'VM の窓と部品を調べる', click: 'VM でクリック', move: 'VM でポインタを動かす', drag: 'VM でドラッグ', type: 'VM で文字入力', key: 'VM でキー入力', reset: 'VM を作り直す', ping: 'VM の確認' };
         return { kind: 'vm', text: `${VERB[vm[2]!] ?? 'VM: ' + vm[2]}${vm[3]!.trim() ? ' ' + cut(vm[3]!.trim(), 120) : ''}`, group: 'screen', target: VERB[vm[2]!] ?? vm[2]! };
       }
+      if (/(^|\s|\/)\.studio-tests\/tests\b/.test(cmd)) return { kind: 'run', text: /\bwait\b/.test(cmd) ? 'studio のテストの結果を待つ' : 'studio にテストを流してもらう', group: 'test' };
       const screen = /(^|\s|\/)\.studio-screen\/screen\s+(\w+)(.*)$/.exec(cmd);
       if (screen) {
         const VERB: Record<string, string> = { open: 'アプリを仮想の画面で開く', quit: 'アプリを終わらせる', shot: '仮想の画面を撮影', ui: 'アプリの部品を調べる', windows: 'アプリの窓を調べる', act: 'アプリの部品を操作', click: '仮想の画面でクリック', move: '仮想の画面でポインタを動かす', drag: '仮想の画面でドラッグ', scroll: '仮想の画面でスクロール', type: '仮想の画面で文字入力', key: '仮想の画面でキー入力', ping: '仮想の画面の確認' };

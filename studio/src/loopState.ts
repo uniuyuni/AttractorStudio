@@ -48,8 +48,10 @@ export interface LoopConfig {
   askPerson?: boolean;
   /** The playbook's rule on which files may change, checked before every audit (needs baseline). */
   guard?: 'tests-only' | 'tests-unchanged';
-  /** The project's test command: with a baseline and a VM, the studio runs it once on the starting version. */
+  /** The project's test command: with a baseline and a VM (or hostTests), the studio runs it once on the starting version. */
   testCmd?: string;
+  /** The studio runs testCmd for the roles on this Mac, in a confinement of its own (hostTests.ts). */
+  hostTests?: boolean;
   /** Whole-project review: which reviewers look at it (review.ts); absent = all. */
   reviewers?: string[];
   /** The playbook this run follows (catalog/playbooks); absent = build. */

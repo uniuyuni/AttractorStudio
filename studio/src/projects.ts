@@ -55,6 +55,8 @@ export interface ProjectOptions {
   screen?: 'agent-screen';
   /** The project's own test command (e.g. `swift test --no-parallel`): run once on the starting version in the VM. */
   testCmd?: string;
+  /** The studio runs testCmd for the roles on this Mac, in a confinement of its own (hostTests.ts). */
+  hostTests?: true;
   /** Each run that changes files works on a branch of its own. Absent = on the current branch. */
   ownBranch?: true;
   /** Approved skills of the person's library (skillLibrary.ts) for the makers and for the auditor. */
@@ -174,6 +176,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (typeof d.vmNote !== 'string' || d.vmNote.length > 1000) errs.push('VM の説明は1000文字までにしてください');
   if (d.testCmd !== undefined && (typeof d.testCmd !== 'string' || d.testCmd.length > 300 || /[\n\r]/.test(d.testCmd))) errs.push('テストのコマンドは1行で300文字までにしてください');
   if (d.testCmd === '') delete d.testCmd;
+  if (d.hostTests !== true) delete d.hostTests; else if (!d.testCmd) errs.push('studio にテストを流させるには、テストのコマンドも書いてください（例: swift test）');
   const skillList = (l: unknown) => Array.isArray(l) && l.length <= 10 && l.every((n) => typeof n === 'string' && SKILL_NAME.test(n));
   if (d.skills !== undefined && !(skillList(d.skills?.build) && skillList(d.skills?.audit))) errs.push('スキルの選び方が正しくありません（役ごとに10個まで）');
   else if (d.skills) { if (d.skills.build.length + d.skills.audit.length) d.skills = { build: [...d.skills.build], audit: [...d.skills.audit] }; else delete d.skills; }
@@ -442,7 +445,7 @@ export function ruleArgs(p: Project): string[] {
 
 /** An inspection: the request and the answer key live in the records folder, where no role can read them. */
 /** Where the roles look at the app. */
-export const guestArgs = (o: ProjectOptions): string[] => [...(o.vm ? ['--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : [])] : []), ...(o.screen ? ['--screen', o.screen] : [])];
+export const guestArgs = (o: ProjectOptions): string[] => [...(o.vm ? ['--vm', o.vm, ...(o.vmNote ? ['--vm-note', o.vmNote] : [])] : []), ...(o.screen ? ['--screen', o.screen] : []), ...hostTestArgs(o)];
 
 function inspectArgs(p: Project, runId: string, maxCostUsd?: number): string[] {
   const o = p.options;
@@ -467,7 +470,7 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   if (o.auditModel) a.push('--audit-model', o.auditModel);
   a.push(...toolArgs(o));
   a.push(...guestArgs(o));
-  if (o.testCmd) a.push('--test-cmd', o.testCmd);
+  if (o.testCmd && !o.hostTests) a.push('--test-cmd', o.testCmd);
   if (o.ownBranch) a.push('--own-branch');
   return a;
 }
@@ -545,9 +548,11 @@ export function laterRun(runRoot: string, at: string): string | null {
 }
 export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
   const p = readProject(runsRoot);
-  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN) : [])];
+  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options)] : [])];
   return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs({ ...settings.options, roleMinutes: undefined })] : a;
 }
+/** Also for a run that is resumed: the person may have switched it on because the run got stuck without it. */
+const hostTestArgs = (o: ProjectOptions): string[] => (o.hostTests && o.testCmd ? ['--host-tests', '--test-cmd', o.testCmd] : []);
 const modelArgs = (o: ProjectOptions): string[] => [
   ...(o.buildModel ? ['--build-model', o.buildModel] : []), ...(o.coderModel && !o.singleBuilder ? ['--coder-model', o.coderModel] : []), ...(o.auditModel ? ['--audit-model', o.auditModel] : []),
 ];

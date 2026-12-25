@@ -39,7 +39,7 @@ function git(cwd: string, args: string[], input?: Buffer): Buffer {
 const text = (cwd: string, args: string[]) => git(cwd, args).toString('utf8').trim();
 
 /** Files the CLI and the tests drop into the workdir; never part of the deliverable. */
-const EXCLUDES = ['.claude/', 'audit.json', 'STATUS.md', 'STUDIO-STATUS.md', '.studio-tmp/', '.studio-vm/', '.studio-android/', '.studio-screen/', '__pycache__/', '.pytest_cache/', '.DS_Store'];
+const EXCLUDES = ['.claude/', 'audit.json', 'STATUS.md', 'STUDIO-STATUS.md', '.studio-tmp/', '.studio-vm/', '.studio-android/', '.studio-screen/', '.studio-tests/', '__pycache__/', '.pytest_cache/', '.DS_Store'];
 
 /** Make `dir` the root of its own repository (even if it sits inside another one). */
 export function ensureRepo(dir: string): void {

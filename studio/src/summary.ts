@@ -62,7 +62,7 @@ export function buildSummary(s: LoopState, criteria: Criteria, lastAudit: Audit 
   const basis = [...new Set(runs.map((r) => r.costBasis ?? 'unknown'))];
   return {
     schema: 1, runId: s.runId,
-    outcome: f?.kind === 'done' ? 'done' : 'aborted', reason: f?.reason ?? 'unfinished', detail: f?.detail ?? 'the loop has not finished',
+    outcome: f?.kind === 'done' ? 'done' : 'aborted', reason: f?.reason ?? (s.waiting ? 'waiting' : 'unfinished'), detail: f?.detail ?? (s.waiting ? 'questions for the person are open; the run goes on with the answers' : 'the loop has not finished'),
     totals: { costUsd: round2(s.costUsd), costNote: [s.config.build.auth, s.config.audit.auth].includes('subscription') ? 'includes list-price equivalents for subscription runs, not money charged' : basis.includes('list') ? 'API-key runs: list-price figures reported by the CLI; the bill is on the API account' : 'as reported by the CLI', elapsedMs: s.elapsedMs, rounds: new Set(s.attempts.map((a) => a.round)).size },
     trajectory, remaining,
     findings: (lastAudit?.findings ?? []).map((x) => ({ ...x })),
@@ -77,7 +77,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 const mins = (ms: number) => (ms / 60000).toFixed(1) + ' min';
 
 export function renderSummaryMd(m: Summary): string {
-  const head = m.outcome === 'done' ? 'DONE: every required item passes' : `ABORTED (${m.reason}): the work is NOT finished`;
+  const head = m.outcome === 'done' ? 'DONE: every required item passes' : m.reason === 'waiting' ? 'WAITING for the person\'s answers: the work is not finished yet' : `ABORTED (${m.reason}): the work is NOT finished`;
   const L: string[] = [`# Run ${m.runId}`, '', `**${head}**`, '', m.detail, ''];
   L.push(`Rounds: ${m.totals.rounds} · cost $${m.totals.costUsd} (${m.totals.costNote}) · time ${mins(m.totals.elapsedMs)}`, '');
   L.push('## Pass count by round', '', '| round | attempt | state | action | pass | dropped | note |', '|---|---|---|---|---|---|---|');

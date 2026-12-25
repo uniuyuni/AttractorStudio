@@ -129,7 +129,7 @@ export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c:
   a.push(...guestArgs(o));
   if (o.learn === false) a.push('--no-learn');
   if (o.ownBranch && !isInspection(pb.id)) a.push('--own-branch');
-  if (o.testCmd && pb.settings.existing && !isInspection(pb.id)) a.push('--test-cmd', o.testCmd);
+  if (o.testCmd && !o.hostTests && pb.settings.existing && !isInspection(pb.id)) a.push('--test-cmd', o.testCmd);
   return a;
 }
 

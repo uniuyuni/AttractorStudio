@@ -16,6 +16,7 @@ import { recheckSafety } from './recheck.ts';
 import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, type EvalSet } from './evalRuns.ts';
 import { commonInstinctsFile, projectInstinctsFile } from './instincts.ts';
 import { runProcess, signalChildren } from './exec.ts';
+import { HostTestBroker } from './hostTests.ts';
 import { checkScreen, SCREEN_DIR, ScreenBroker } from './screen.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
@@ -72,6 +73,7 @@ const USAGE = `usage:
               [--no-questions]  (by default the run pauses when the lead has questions for the person; answer in the GUI)
               [--vm NAME [--vm-note TEXT]]  (GUI checks: build and audit roles get a throwaway copy of the prepared
               macOS VM NAME, see scripts/vm-setup.sh and vm-prepare.sh; TEXT tells them what the VM holds)
+              [--host-tests]  (with --test-cmd, macOS: the studio runs CMD for the roles, confined, outside their sandbox)
               [--screen agent-screen]  (GUI checks on a virtual display of this Mac instead; needs the app Agent Screen)
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
@@ -103,6 +105,7 @@ const USAGE = `usage:
        the request and answer key of one that exists, for its next run)
   studio project-new --name NAME --from DIR [--root DIR] [--vm NAME] [--vm-note TEXT] [--max-rounds N]
               (a GUI project from DIR/spec.md, criteria.json and optional rules.md; root default ~/.attractorstudio)
+  studio test-check --workdir COPY --test-cmd CMD [--toolkit NAME] [--k TIMES]   (no model, no cost: runs the tests the way --host-tests does)
   studio screen-check --workdir COPY --target APP   (no model, no cost: opens the app built in COPY on a virtual display, confined, and tries the actions)
   studio android-check   (no model, no cost: starts the throwaway Android phone, proves it has no network, tries the actions)
   studio vm-broker --workdir DIR --golden NAME   (no model: a throwaway VM for DIR until Ctrl-C;
@@ -149,7 +152,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   vendor: { type: 'string' }, 'skills-root': { type: 'string' }, 'skill-build': { type: 'string', multiple: true }, 'skill-audit': { type: 'string', multiple: true },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
@@ -332,6 +335,15 @@ async function main(): Promise<number> {
     console.log(`${ok ? 'すべて動きました' : 'うまくいかない項目があります'}。画面: ${path.join(workdir, SCREEN_DIR, 'shots')}  記録: ${logFile}`);
     return ok ? 0 : 1;
   }
+  if (cmd === 'test-check') {
+    const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
+    const logFile = path.join(cacheDir(studioHome()), 'host-tests', `check-${Date.now()}.log`);
+    const broker = new HostTestBroker({ workdir, logFile, command: need(v['test-cmd'], 'test-cmd'), toolkits: common.toolkits, readable: common.extraReadable });
+    let ok = true;
+    try { for (let i = 0; i < Number(v.k ?? 1); i++) { const r = await broker.runTests(); console.log(r.out); ok &&= r.code === 0; } } finally { await broker.discard(); }
+    console.log(`${ok ? 'すべて通りました' : '落ちたテストがあります'}。記録: ${logFile}`);
+    return ok ? 0 : 1;
+  }
   if (cmd === 'loop') {
     const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
     const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
@@ -372,6 +384,9 @@ async function main(): Promise<number> {
       if (v['total-min']) kept.config.limits.maxTotalMs = Math.max(kept.config.limits.maxTotalMs, Number(v['total-min']) * 60_000);
       saveState(dir, kept);
     }
+    // So is where the tests run: switched on after a run got stuck on them, it holds from here on.
+    const stuck = v['host-tests'] && v['test-cmd'] ? loadState(dir) : null;
+    if (stuck && !stuck.final) { stuck.config.hostTests = true; stuck.config.testCmd = v['test-cmd']; saveState(dir, stuck); }
     if (!loadState(dir)) {
       const cat = loadCatalog();
       const pb = playbook(cat, v.playbook ?? 'build');
@@ -420,7 +435,7 @@ async function main(): Promise<number> {
           ...(pb.id === 'review' ? { reviewers: reviewersOf(v.reviewer).map((r) => r.id) } : {}),
           playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
           ...(v['own-branch'] ? { ownBranch: true } : {}),
-          ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}),
+          ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}), ...(v['host-tests'] && v['test-cmd'] ? { hostTests: true } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {
             to: esc.to, changedFilesOver: esc.changedFilesOver!, build: role(v['build-model'], v['build-auth'], roles.build),
@@ -445,11 +460,11 @@ async function main(): Promise<number> {
       setTimeout(() => signalChildren('SIGKILL'), 5000).unref();
       setTimeout(() => { letGo(); process.exit(130); }, 90_000).unref();
     });
-    const { vm, screen } = loadState(dir)?.config ?? {};
+    const { vm, screen, hostTests, testCmd, allowRead } = loadState(dir)?.config ?? {};
     const toolkits = loadState(dir)?.config.toolkits ?? [];
     for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
     const instincts = { project: projectInstinctsFile(runsRoot), common: commonInstinctsFile(runsRoot) };
-    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? ledgerFile(homeOf(runsRoot))), instincts, ...(vm ? { vm } : {}), ...(screen ? { screen: true } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? ledgerFile(homeOf(runsRoot))), instincts, ...(vm ? { vm } : {}), ...(screen ? { screen: true } : {}), ...(hostTests && testCmd ? { hostTests: { command: testCmd, readable: allowRead } } : {}), ...(toolkits.length ? { toolkits } : {}) }));
     letGo();
     const f = res.state.final;
     console.log(`${f ? (f.kind === 'done' ? 'DONE' : 'ABORTED (' + f.reason + ')') : res.state.waiting ? 'WAITING for the person\'s answers' : 'UNFINISHED'}  cost=$${res.state.costUsd.toFixed(2)}\nsummary: ${res.summaryPath}`);

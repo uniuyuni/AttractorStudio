@@ -27,14 +27,14 @@ const s = (p: string) => JSON.stringify(p);
  * keychain. The permission service (tccd) stays open: without it Agent Screen never gets the app's window. So a macOS
  * permission prompt of the app can appear on the person's screen, under the name of the copy.
  */
-export function appProfile(o: { app: string; home: string; workdir: string; systemDirs?: string[] }): string {
+export function appProfile(o: { app: string; home: string; workdir: string; systemDirs?: string[]; /** More folders it may read, not write. */ readable?: string[] }): string {
   const mine = [o.home, o.workdir, ...(o.systemDirs ?? [])];
   const own = mine.map((p) => `(subpath ${s(p)})`).join(' ');
   // The folders above an allowed one can be passed through, not listed.
-  const above = [...new Set([o.app, ...mine].flatMap((p) => { const out: string[] = []; for (let d = path.dirname(p); d !== '/'; d = path.dirname(d)) out.push(d); return out; }))];
+  const above = [...new Set([o.app, ...(o.readable ?? []), ...mine].flatMap((p) => { const out: string[] = []; for (let d = path.dirname(p); d !== '/'; d = path.dirname(d)) out.push(d); return out; }))];
   const closed = '(subpath "/Users") (subpath "/Volumes") (subpath "/private/var/folders")';
   return ['(version 1)', '(allow default)', '(deny network*)',
-    `(deny file-read* ${closed})`, `(allow file-read* ${own} (subpath ${s(o.app)}))`, `(allow file-read-metadata ${above.map((d) => `(literal ${s(d)})`).join(' ')})`,
+    `(deny file-read* ${closed})`, `(allow file-read* ${own} ${[o.app, ...(o.readable ?? [])].map((p) => `(subpath ${s(p)})`).join(' ')})`, `(allow file-read-metadata ${above.map((d) => `(literal ${s(d)})`).join(' ')})`,
     '(deny file-write*)', `(allow file-write* ${own} (literal "/dev/null") (literal "/dev/dtracehelper") (literal "/dev/tty"))`,
     '(deny lsopen)', '(deny appleevent-send)', '(deny job-creation)', '(deny hid-control)', '(deny device-camera)', '(deny device-microphone)',
     '(deny signal)', '(allow signal (target same-sandbox))',
