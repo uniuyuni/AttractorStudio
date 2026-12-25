@@ -1,0 +1,16 @@
+[workspace]
+authors = ["uniuyuni <uniuyuni@gmail.com>"]
+channels = ["conda-forge"]
+name = "AttractorStudio"
+platforms = ["osx-arm64"]
+version = "0.1.0"
+
+[tasks]
+# The studio's GUI on http://127.0.0.1:8787/ (this Mac only). Stop with Ctrl-C; runs keep going.
+# Another port or projects folder: pixi run serve --port 8790 --root DIR
+serve = { cmd = "node src/cli.ts serve", cwd = "studio" }
+# Any other studio command: pixi run studio android-check
+studio = { cmd = "node src/cli.ts", cwd = "studio" }
+
+[dependencies]
+nodejs = ">=26.14.0,<26.15"
