@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ProcessSpec } from '../src/exec.ts';
+import { excludeScratch } from '../src/gitOps.ts';
 import { failureLines, HostTestBroker, hostTestsNote, testCommand, TESTS_DIR, type HostTestOptions } from '../src/hostTests.ts';
 import { checkOptions, resumeArgs } from '../src/projects.ts';
 import { appProfile } from '../src/screenApp.ts';
@@ -85,4 +86,15 @@ test('the setting: needs a command, and a resumed run takes it', () => {
   const root = tmp();
   fs.writeFileSync(path.join(root, 'project.json'), JSON.stringify({ schema: 1, name: 'x', createdAt: '', workdir: '/w', runsRoot: root, options }));
   assert.deepEqual(resumeArgs('/w', root, 'r').slice(-3), ['--host-tests', '--test-cmd', 'swift test']);
+});
+
+test('the studio\'s own folders do not count as the person\'s changes, also in a repository an older studio set up', () => {
+  const dir = tmp();
+  excludeScratch(dir); assert.deepEqual(fs.readdirSync(dir), [], 'no repository is made');
+  execFileSync('git', ['init', '-q', dir]);
+  fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '.studio-tmp/');
+  fs.mkdirSync(path.join(dir, TESTS_DIR)); fs.writeFileSync(path.join(dir, TESTS_DIR, 'tests'), 'x');
+  excludeScratch(dir); excludeScratch(dir);
+  assert.equal(execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8' }), '');
+  assert.equal(fs.readFileSync(path.join(dir, '.git', 'info', 'exclude'), 'utf8').split('\n').filter((l) => l === '.studio-tests/').length, 1);
 });

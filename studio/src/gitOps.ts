@@ -44,6 +44,12 @@ const EXCLUDES = ['.claude/', 'audit.json', 'STATUS.md', 'STUDIO-STATUS.md', '.s
 /** Make `dir` the root of its own repository (even if it sits inside another one). */
 export function ensureRepo(dir: string): void {
   if (!fs.existsSync(path.join(dir, '.git'))) git(dir, ['init', '-q', '-b', 'main']);
+  excludeScratch(dir);
+}
+
+/** Our own files never count as the person's changes. Also for a run that is resumed: a newer studio may drop other ones than the one that started it. */
+export function excludeScratch(dir: string): void {
+  if (!fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isDirectory()) return;
   const exclude = path.join(dir, '.git', 'info', 'exclude');
   fs.mkdirSync(path.dirname(exclude), { recursive: true });
   const have = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';

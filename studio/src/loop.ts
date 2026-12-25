@@ -8,7 +8,7 @@ import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
 import { readCriteria, renderCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
-import { branchOf, changedSince, commitAll, ensureRepo, exportSnapshot, headOf, isClean, keepBeforeRestore, restorePoint, restoreTo, savePoint, startBranch } from './gitOps.ts';
+import { branchOf, changedSince, commitAll, ensureRepo, excludeScratch, exportSnapshot, headOf, isClean, keepBeforeRestore, restorePoint, restoreTo, savePoint, startBranch } from './gitOps.ts';
 import { renderStatus, STATUS_MARK } from './handoff.ts';
 import { ledgerFromRunDir, upsertLedger } from './ledger.ts';
 import { judge, limitHit, type Judgement } from './judge.ts';
@@ -323,6 +323,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
   const s = loadState(dir);
   if (!s) throw new Error(`no loop state in ${dir.root}`);
   const cfg = s.config;
+  excludeScratch(cfg.workdir);
   const baseSpec = fs.readFileSync(path.join(loopDir(dir), 'spec.md'), 'utf8');
   // What the person decided when asked during the run is part of the specification from then on, for every role.
   let spec = baseSpec + decisionsSection(dir) + baselineSection(dir);

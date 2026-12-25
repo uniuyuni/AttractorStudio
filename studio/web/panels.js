@@ -15,7 +15,7 @@ function twoPress(label, confirmLabel, run, cls = 'primary', disabled = false) {
   const msg = h('span', { class: 'small', role: 'status' });
   let armed = false;
   b.addEventListener('click', async () => {
-    if (!armed) { armed = true; holdUntil = Date.now() + 20_000; b.textContent = typeof confirmLabel === 'function' ? confirmLabel() : confirmLabel; return; }
+    if (!armed) { armed = true; holdUntil = Date.now() + 60_000; b.textContent = typeof confirmLabel === 'function' ? confirmLabel() : confirmLabel; return; }
     b.disabled = true; msg.textContent = '動かしています…'; msg.className = 'small';
     try { await run(msg); } catch (e) { msg.textContent = e.message; msg.className = 'err'; b.disabled = false; armed = false; b.textContent = label; }
   });
@@ -60,7 +60,7 @@ async function afterRunCard(name, id, d, actions) {
   // More money for a run that ended at its cap: the two presses with the amount are the go-ahead, like any start.
   const more = ex && ex.actions.some((a) => a.kind === 'raise') ? (() => {
     const spent = d.state.costUsd;
-    const cap = h('input', { type: 'number', class: 'narrow', min: String(Math.ceil(spent + 0.5)), max: '100', step: '0.5', value: String(Math.ceil(spent + 8)), 'aria-label': '新しい上限（ドル）' });
+    const cap = h('input', { type: 'number', class: 'narrow', min: String(Math.ceil(spent + 0.5)), max: '100', step: '0.5', value: String(Math.ceil(spent + 8)), 'aria-label': '新しい上限（ドル）', 'data-keep': `raise|${name}|${id}|${spent.toFixed(2)}` });
     return h('div', { class: 'row' }, h('span', {}, `新しい上限 $（使った $${spent.toFixed(2)} を含む）`), cap,
       twoPress('上限を上げて続ける', () => payAsk(d.pay.run, (Number(cap.value) - spent).toFixed(2), '続ける'), async () => { await api('POST', '/api/resume', { project: name, id, maxCostUsd: Number(cap.value) }); render(); }));
   })() : null;
@@ -221,7 +221,7 @@ async function settingsCard(name, p, running) {
         skills: { build: skills.filter((s) => s.build.checked).map((s) => s.name), audit: skills.filter((s) => s.audit.checked).map((s) => s.name) },
       } });
       dropKept(K); unsaved.hidden = true;
-      msg.textContent = '保存しました。次の実行から使います。';
+      msg.textContent = '保存しました。次の実行から使います。役の持ち時間とテストの流し方は、途中の実行を再開したときにも効きます。';
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   });
   const pf = await api('GET', `/api/preflight?project=${enc(name)}`).catch(() => null);
