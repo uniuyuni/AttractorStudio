@@ -20,6 +20,16 @@ function reportCard(r, status) {
     h('p', { class: 'small muted' }, [r.change ? `変更: ${sizeText(r.change)}（コミット ${r.change.commit.slice(0, 8)}）` : null, `費用 ${usd(r.costUsd)}`, `${r.rounds} 巡`, `役が動いた時間 ${r.minutes} 分`, `元の記録は「記録」の ${r.auditFile}`].filter(Boolean).join(' ・ ')));
 }
 
+/** Changes to protected files: none of them is in the work; what the roles wanted is on record. */
+function heldCard(held) {
+  if (!held?.length) return null;
+  const files = [...new Set(held.flatMap((x) => x.files))];
+  return h('div', { class: 'card' }, h('h2', {}, '守るファイルへの変更を、元に戻しました'),
+    h('p', {}, `役が、守るファイル ${files.length} 件を変えようとしました。この実行の成果には入っていません。`),
+    h('ul', { class: 'small' }, files.slice(0, 20).map((x) => h('li', {}, h('code', {}, x))), files.length > 20 ? h('li', { class: 'muted' }, `ほか ${files.length - 20} 件`) : null),
+    h('p', { class: 'small muted' }, `変えようとした内容は、下の「報告と監査」の ${held.map((x) => x.patch).join('、')} で読めます（git apply で取り込める形です）。必要な変更かどうかを読んで決めてください。`));
+}
+
 /** What git answered to a push, until the page is left. */
 const pushSaid = {};
 

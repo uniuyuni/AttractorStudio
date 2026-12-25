@@ -4,6 +4,7 @@
  * Records folders without `project.json` (runs started from the command line) are listed too, for monitoring and resuming.
  * Everything here is plain file I/O; starting processes lives in serve.ts.
  */
+import { checkProtect, isRunningStudio, protectedFiles, RUNNING_STUDIO } from './protect.ts';
 import { REVIEWERS } from './review.ts';
 import { freeRulesFile, ownRulesDir, RULE_NAME, sharedRulesDir, type RuleChoice } from './rules.ts';
 import { TOOLKITS } from './toolkits.ts';
@@ -57,6 +58,8 @@ export interface ProjectOptions {
   testCmd?: string;
   /** The studio runs testCmd for the roles on this Mac, in a confinement of its own (hostTests.ts). */
   hostTests?: true;
+  /** Files the roles may not change (protect.ts). Absent = none, or the studio's own guards in a copy of the studio. */
+  protect?: string[];
   /** Each run that changes files works on a branch of its own. Absent = on the current branch. */
   ownBranch?: true;
   /** Approved skills of the person's library (skillLibrary.ts) for the makers and for the auditor. */
@@ -120,6 +123,7 @@ export function chooseWorkdir(root: string, name: string, folder?: string, opts:
   if (parts.length < 3 || w === h || !path.relative(w, h).startsWith('..') || (!inHome && SYSTEM_TOPS.includes(parts[0]!))) throw new Error(`ここは作業フォルダにできません: ${w}`);
   if (inHome && HOME_KEEP.includes(path.relative(h, w).split(path.sep)[0]!)) throw new Error(`ここは作業フォルダにできません: ${w}`);
   if (/-studio-(runs|snapshots)$/.test(w) || w.split(path.sep).some((s) => /-studio-(runs|snapshots)$/.test(s))) throw new Error('studio の記録の中は、作業フォルダにできません');
+  if (isRunningStudio(w)) throw new Error(RUNNING_STUDIO);
   if (!fs.existsSync(w)) return { workdir: w, existing: false };
   if (!fs.statSync(w).isDirectory()) throw new Error(`フォルダではありません: ${w}`);
   const real = fs.realpathSync(w);
@@ -177,6 +181,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (d.testCmd !== undefined && (typeof d.testCmd !== 'string' || d.testCmd.length > 300 || /[\n\r]/.test(d.testCmd))) errs.push('テストのコマンドは1行で300文字までにしてください');
   if (d.testCmd === '') delete d.testCmd;
   if (d.hostTests !== true) delete d.hostTests; else if (!d.testCmd) errs.push('studio にテストを流させるには、テストのコマンドも書いてください（例: swift test）');
+  if (d.protect !== undefined) try { d.protect = checkProtect(d.protect); } catch (e) { errs.push((e as Error).message); }
   const skillList = (l: unknown) => Array.isArray(l) && l.length <= 10 && l.every((n) => typeof n === 'string' && SKILL_NAME.test(n));
   if (d.skills !== undefined && !(skillList(d.skills?.build) && skillList(d.skills?.audit))) errs.push('スキルの選び方が正しくありません（役ごとに10個まで）');
   else if (d.skills) { if (d.skills.build.length + d.skills.audit.length) d.skills = { build: [...d.skills.build], audit: [...d.skills.audit] }; else delete d.skills; }
@@ -440,7 +445,7 @@ export function skillArgs(p: Project): string[] {
 export function ruleArgs(p: Project): string[] {
   const free = freeRulesFile(p.runsRoot);
   return ['--rules-shared', sharedRulesDir(homeOf(p.runsRoot)), '--rules-own', ownRulesDir(p.runsRoot),
-    ...Object.entries(p.options.rules ?? {}).flatMap(([n, c]) => ['--rule-choice', `${n}=${c}`]), ...(fs.existsSync(free) ? ['--rules', free] : [])];
+    ...Object.entries(p.options.rules ?? {}).flatMap(([n, c]) => ['--rule-choice', `${n}=${c}`]), ...(fs.existsSync(free) ? ['--rules', free] : []), ...protectArgs(p)];
 }
 
 /** An inspection: the request and the answer key live in the records folder, where no role can read them. */
@@ -548,9 +553,11 @@ export function laterRun(runRoot: string, at: string): string | null {
 }
 export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
   const p = readProject(runsRoot);
-  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options)] : [])];
+  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options), ...protectArgs(p)] : [])];
   return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs({ ...settings.options, roleMinutes: undefined })] : a;
 }
+/** One empty entry = none: a resumed run takes the list as it is now, also when it was emptied. */
+const protectArgs = (p: Project): string[] => { const l = protectedFiles(p); return (l.length ? l : ['']).map((e) => `--protect=${e}`); };
 /** Also for a run that is resumed: the person may have switched it on because the run got stuck without it. */
 const hostTestArgs = (o: ProjectOptions): string[] => (o.hostTests && o.testCmd ? ['--host-tests', '--test-cmd', o.testCmd] : []);
 const modelArgs = (o: ProjectOptions): string[] => [
@@ -578,9 +585,9 @@ export function readRunFile(runRoot: string, rel: string): string {
 export function runFiles(runRoot: string): string[] {
   const out: string[] = [];
   for (const f of ['STATUS.md', 'summary.md']) if (fs.existsSync(path.join(runRoot, f))) out.push(f);
-  for (const sub of ['loop/councils', 'loop/reports', 'loop/audits', 'loop/code-reviews']) {
+  for (const sub of ['loop/councils', 'loop/reports', 'loop/audits', 'loop/code-reviews', 'loop/protected']) {
     const d = path.join(runRoot, sub);
-    if (fs.existsSync(d)) for (const f of fs.readdirSync(d).sort()) if (/\.(md|json)$/.test(f)) out.push(`${sub}/${f}`);
+    if (fs.existsSync(d)) for (const f of fs.readdirSync(d).sort()) if (/\.(md|json|txt)$/.test(f)) out.push(`${sub}/${f}`);
   }
   for (const f of ['INSPECTION.md', 'inspection.json', 'fix-request.md', 'spec-review.md', 'request.md', 'team.json']) if (fs.existsSync(path.join(runRoot, 'loop', f))) out.push(`loop/${f}`);
   return out;

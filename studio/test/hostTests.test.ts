@@ -85,7 +85,7 @@ test('the setting: needs a command, and a resumed run takes it', () => {
   const options = checkOptions({ hostTests: true, testCmd: 'swift test' });
   const root = tmp();
   fs.writeFileSync(path.join(root, 'project.json'), JSON.stringify({ schema: 1, name: 'x', createdAt: '', workdir: '/w', runsRoot: root, options }));
-  assert.deepEqual(resumeArgs('/w', root, 'r').slice(-3), ['--host-tests', '--test-cmd', 'swift test']);
+  assert.deepEqual(resumeArgs('/w', root, 'r').slice(-4), ['--host-tests', '--test-cmd', 'swift test', '--protect=']);
 });
 
 test('the studio\'s own folders do not count as the person\'s changes, also in a repository an older studio set up', () => {

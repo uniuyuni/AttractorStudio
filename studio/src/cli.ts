@@ -17,6 +17,7 @@ import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, t
 import { commonInstinctsFile, projectInstinctsFile } from './instincts.ts';
 import { runProcess, signalChildren } from './exec.ts';
 import { HostTestBroker } from './hostTests.ts';
+import { checkProtect, isRunningStudio, RUNNING_STUDIO } from './protect.ts';
 import { checkScreen, SCREEN_DIR, ScreenBroker } from './screen.ts';
 import { preflightOnly, runRole } from './run.ts';
 import { recordFromLog } from './recordFile.ts';
@@ -78,6 +79,7 @@ const USAGE = `usage:
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
+              [--protect PATH ...]  (files the roles may not change: put back before every commit)
               [--own-branch]  (work on a new branch studio/<id>, made from the current one)
               [--compare-base]  (the auditor also gets the starting version as .base/: for fixing an existing project)
               [--skills-root DIR --skill-build NAME... --skill-audit NAME...]  (approved skills of the library DIR/skills)
@@ -152,7 +154,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, protect: { type: 'string', multiple: true }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   vendor: { type: 'string' }, 'skills-root': { type: 'string' }, 'skill-build': { type: 'string', multiple: true }, 'skill-audit': { type: 'string', multiple: true },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
@@ -387,6 +389,11 @@ async function main(): Promise<number> {
     // So is where the tests run: switched on after a run got stuck on them, it holds from here on.
     const stuck = v['host-tests'] && v['test-cmd'] ? loadState(dir) : null;
     if (stuck && !stuck.final) { stuck.config.hostTests = true; stuck.config.testCmd = v['test-cmd']; saveState(dir, stuck); }
+    // And the files the roles may not change: the person's list of now.
+    const guarded = v.protect ? checkProtect(v.protect) : null;
+    const going = guarded ? loadState(dir) : null;
+    if (going && !going.final) { going.config.protect = guarded!; saveState(dir, going); }
+    if (!isInspection(loadState(dir)?.config.playbook ?? v.playbook) && isRunningStudio(workdir)) throw new Error(RUNNING_STUDIO);
     if (!loadState(dir)) {
       const cat = loadCatalog();
       const pb = playbook(cat, v.playbook ?? 'build');
@@ -434,7 +441,7 @@ async function main(): Promise<number> {
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           ...(pb.id === 'review' ? { reviewers: reviewersOf(v.reviewer).map((r) => r.id) } : {}),
           playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
-          ...(v['own-branch'] ? { ownBranch: true } : {}),
+          ...(v['own-branch'] ? { ownBranch: true } : {}), ...(guarded?.length ? { protect: guarded } : {}),
           ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}), ...(v['host-tests'] && v['test-cmd'] ? { hostTests: true } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {

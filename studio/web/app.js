@@ -453,7 +453,7 @@ async function runView(show, name, id, tab = '') {
     const lastRun = runs.length ? runs[runs.length - 1][1] : null;
     /** Who a log belongs to: a role at work, else the one that ended last. */
     const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
-    show(top, chainNote(name, d.chainOf), d.report && !d.stoppable ? reportCard(d.report, b.status) : null, d.work && !d.stoppable ? branchCard(name, id, d.work) : null,
+    show(top, chainNote(name, d.chainOf), heldCard(s?.held), d.report && !d.stoppable ? reportCard(d.report, b.status) : null, d.work && !d.stoppable ? branchCard(name, id, d.work) : null,
       d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, after, d.questions && d.questions.length && !d.stoppable ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
       isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))));
     return running || d.stoppable || d.fixes?.chain?.running ? 4000 : 15000;

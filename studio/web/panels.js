@@ -183,8 +183,10 @@ async function settingsCard(name, p, running) {
   const K = `set|${name}|`; // unsaved input is kept under this name across refreshes
   const o = p.project.options;
   const def = await api('GET', '/api/defaults');
+  const guard = await api('GET', `/api/project-protect?project=${enc(name)}`);
   const inspect = o.playbook === 'inspect';
   const f = {
+    protect: h('textarea', { class: 'short', 'aria-label': '守るファイル', placeholder: '例:\n.github/\nPackage.swift\nsrc/security/**' }),
     build: ownModelSelect(def, o.buildModel, def.roles.build), coder: ownModelSelect(def, o.coderModel, def.roles.coder ?? def.roles.build), audit: ownModelSelect(def, o.auditModel, def.roles.audit),
     cap: h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(o.maxCostUsd) }),
     rounds: h('input', { type: 'number', class: 'narrow', min: '1', max: '10', step: '1', value: String(o.maxRounds) }),
@@ -198,6 +200,10 @@ async function settingsCard(name, p, running) {
     hostTests: h('input', { type: 'checkbox', checked: !!o.hostTests }),
   };
   f.preset = presetSelect(def, o.preset, { build: f.build, coder: f.coder, audit: f.audit });
+  let guardList = guard.list.join('\n'); f.protect.value = guardList;
+  const misses = h('p', { class: 'small warn' });
+  const showMisses = (l) => { misses.textContent = l.length ? `いまの作業フォルダに当たるファイルが無い行があります（書き間違いなら、守られません）: ${l.join('、')}` : ''; misses.hidden = !l.length; };
+  showMisses(guard.unmatched);
   f.allowRead.value = o.allowRead.join('\n'); f.vmNote.value = o.vmNote || '';
   const kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox', checked: (o.toolkits || []).includes(k.name) }), detail: k.detail }));
   // Approved skills of the library, switched on per project; one that lost its approval stays listed so it can be taken out.
@@ -218,10 +224,13 @@ async function settingsCard(name, p, running) {
         singleBuilder: f.single.checked, council: f.council.checked, learn: f.learn.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
         toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, screen: f.screen.value, testCmd: f.testCmd.value.trim(), hostTests: f.hostTests.checked,
+        ...(f.protect.value === guardList ? {} : { protect: f.protect.value.split('\n') }),
         skills: { build: skills.filter((s) => s.build.checked).map((s) => s.name), audit: skills.filter((s) => s.audit.checked).map((s) => s.name) },
       } });
       dropKept(K); unsaved.hidden = true;
-      msg.textContent = '保存しました。次の実行から使います。役の持ち時間とテストの流し方は、途中の実行を再開したときにも効きます。';
+      const now = await api('GET', `/api/project-protect?project=${enc(name)}`);
+      guardList = now.list.join('\n'); showMisses(now.unmatched);
+      msg.textContent = '保存しました。次の実行から使います。守るファイル、役の持ち時間、テストの流し方は、途中の実行を再開したときにも効きます。';
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   });
   const pf = await api('GET', `/api/preflight?project=${enc(name)}`).catch(() => null);
@@ -248,6 +257,9 @@ async function settingsCard(name, p, running) {
     h('label', {}, 'スキル'), skills.length && !on.build.length && !on.audit.length ? h('p', { class: 'small warn' }, 'いまは、どのスキルも渡していません。使わせたいスキルに、役ごとに印を付けてください。') : null, skills.length
       ? h('table', {}, h('tr', {}, h('th', {}, '名前'), h('th', {}, '作る役'), h('th', {}, '監査役')), skills.map((s) => h('tr', {}, h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted clamp' }, s.description)), h('td', {}, s.build), h('td', {}, s.audit))))
       : h('p', { class: 'small muted' }, '使えるスキルはまだありません。', h('a', { href: '#/skills' }, 'スキルの画面'), 'で取り込んで承認すると、ここで選べます。'),
+    h('label', {}, '守るファイル（役に変えさせないもの。1行に1つ）'), f.protect, misses,
+    guard.builtIn ? h('p', { class: 'small' }, 'studio の写しなので、閉じ込め・事前確認・判定・監査に関わるファイルを、はじめから入れてあります。') : null,
+    h('p', { class: 'small muted' }, '作業フォルダからの場所で書きます。フォルダを書くと、その中の全部です。* と ** も使えます。役がここを変えても、コミットの前に必ず元へ戻し、変えようとした内容は実行の画面に出します。採用するかは、あなたが決められます。git が無視しているファイルには効きません。'),
     h('label', {}, '読み取り専用で見せるフォルダ（1行に1つ）'), f.allowRead, h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
     h('div', { class: 'two' }, h('div', {}, h('label', {}, 'VM（画面とテストの確認用、「VM」の画面で作れます）'), f.vm), h('div', {}, h('label', {}, 'テストのコマンド'), f.testCmd)),
     h('label', { class: 'check' }, f.hostTests, 'studio がこの Mac でテストを流し、結果を役に渡す（役の閉じ込めの中では動かないテストがあるとき。ネットと、あなたのファイルは閉じたまま、空のホームで動きます）'),

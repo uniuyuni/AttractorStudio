@@ -1,4 +1,5 @@
 /** The loop's persistent state (state.json in the run folder) and the pure rule "what happens next". */
+import type { Held } from './protect.ts';
 import type { Judgement, JudgeState, Limits } from './judge.ts';
 import type { Billing, Effort } from './models.ts';
 import type { AuthMode, TokenUsage } from './types.ts';
@@ -48,6 +49,8 @@ export interface LoopConfig {
   askPerson?: boolean;
   /** The playbook's rule on which files may change, checked before every audit (needs baseline). */
   guard?: 'tests-only' | 'tests-unchanged';
+  /** Files the roles may not change (protect.ts): put back before every commit. */
+  protect?: string[];
   /** The project's test command: with a baseline and a VM (or hostTests), the studio runs it once on the starting version. */
   testCmd?: string;
   /** The studio runs testCmd for the roles on this Mac, in a confinement of its own (hostTests.ts). */
@@ -181,6 +184,8 @@ export interface LoopState {
   fromBranch?: string;
   /** What was in the folder before each restore, kept under refs/studio/kept/*. */
   kept?: { ref: string; at: string; why: string }[];
+  /** Changes to protected files that were put back (protect.ts). */
+  held?: Held[];
   /** Advisory roles (reviews, research, council seats) that were left out because their preflight failed. */
   skipped?: { role: RoleName; model: string; round: number; attempt: number; note: string; at: string }[];
   /** Stops the person took up again with the same run (REOPENABLE). */

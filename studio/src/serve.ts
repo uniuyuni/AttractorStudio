@@ -37,6 +37,7 @@ import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
 import { branchWork, goBack, mainBranch, push, takeIn, type Taken } from './branchWork.ts';
 import { explainRun, probeJa } from './explain.ts';
+import { protectedFiles, unmatched } from './protect.ts';
 import { runReport } from './report.ts';
 import { raisable, REOPENABLE } from './loopState.ts';
 import { checkNextRun, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
@@ -461,6 +462,13 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       return { id, ...launch(path.join(runsRoot, 'runs', id), nextArgs(p, id, n, files), 'start') };
     },
     // ---- project settings, import, a project from a wish ----
+    /** The files the roles may not change, and entries that fit no file now (most likely a typing error). */
+    'GET /api/project-protect': (q) => {
+      const p = readProject(runsRootOf(q.get('project')));
+      if (!p) throw new HttpError(404, 'このプロジェクトは、この画面で作ったものではありません');
+      const list = protectedFiles(p);
+      return { list, builtIn: !p.options.protect && list.length > 0, unmatched: unmatched(p.workdir, list) };
+    },
     'POST /api/project-options': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
       if (busy(runsRoot)) throw new HttpError(409, '実行中は設定を変えられません。止まってから変えてください');

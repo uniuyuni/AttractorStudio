@@ -17,6 +17,7 @@ import { loadVisibility, sees, VISIBILITY_FILE, type Step } from './visibility.t
 import { chairPrompt, COUNCIL_BUDGET_USD, councilAllowed, councilTriggers, critiquePrompt, decisionSection, DEFAULT_CHAIR, DEFAULT_MEMBERS, dissentPrompt, memberPrompt, questionFor, seatBudget, splitCouncilRequest, type CouncilContext, type Trigger } from './council.ts';
 import { vendorOf, webCapable } from './models.ts';
 import { MAX_AUDIT_TRIES, MAX_DISCARDS, nextStep, raisable, REOPENABLE, reusable, type Attempt, type Final, type LoopConfig, type LoopState, type RoleConfig, type RoleName, type RunningSeat, type RunSummary } from './loopState.ts';
+import { protectAuditNote, protectNote, putBack } from './protect.ts';
 import { changesSince, guardNote, guardViolations, isInspection } from './nextRun.ts';
 import { auditorPrompt, BASE_DIR, builderPrompt, PREV_DIR, PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunRecord } from './record.ts';
@@ -373,6 +374,15 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
   // (their edits may be inside a studio commit by then), and a branch switch during the run stops it instead of committing elsewhere.
   /** Saves the folder as a commit; when nothing changed, the last commit already is that (no empty ones in the person's history). */
   const commit = (message: string): string => {
+    const base = s.attempts[0]?.baseCommit;
+    const back = base && cfg.protect ? putBack(cfg.workdir, base, cfg.protect) : null;
+    if (back) {
+      const at = cur();
+      const file = path.join(loopDir(dir), 'protected', `r${at.round}-a${at.attempt}-${(s.held?.length ?? 0) + 1}.txt`);
+      fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, back.patch);
+      (s.held ??= []).push({ round: at.round, attempt: at.attempt, at: deps.now(), files: back.files, patch: rel(dir, file) }); save();
+      deps.log(`  protected files put back: ${back.files.slice(0, 5).join(', ')}${back.files.length > 5 ? ` and ${back.files.length - 5} more` : ''} (the change is in ${rel(dir, file)})`);
+    }
     if (isClean(cfg.workdir)) try { return headOf(cfg.workdir); } catch { /* no commit yet */ }
     return commitAll(cfg.workdir, message);
   };
@@ -857,7 +867,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         }
         const over = a.runs.some((r) => r.round === a.round) ? outOfBudget() : null; // the step's first run was already checked
         if (over) { finish({ kind: 'aborted', reason: 'limit', detail: over }); return null; }
-        const r = await start({ role, workdir: cfg.workdir, prompt: framed('build', text, role), cfg: rc, budgetUsd: rc.budgetUsd ?? remaining() }, a, a.runs, { store: saved });
+        const r = await start({ role, workdir: cfg.workdir, prompt: framed('build', text + protectNote(cfg.protect ?? [], s.held ?? []), role), cfg: rc, budgetUsd: rc.budgetUsd ?? remaining() }, a, a.runs, { store: saved });
         return r.kind === 'ran' ? r.report : null;
       };
       /**
@@ -998,7 +1008,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         ...(cfg.guard && cfg.baseline ? { guardNote: guardNote(cfg.guard, guardViolations(cfg.guard, changesSince(cfg.workdir, cfg.baseline))) } : {}) });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
-      const r = await start({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt), cfg: cfg.audit, budgetUsd: cfg.audit.budgetUsd ?? remaining() }, a, a.runs);
+      const r = await start({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt + protectAuditNote(cfg.protect ?? [], s.held ?? [])), cfg: cfg.audit, budgetUsd: cfg.audit.budgetUsd ?? remaining() }, a, a.runs);
       if (r.kind !== 'ran') break;
       a.auditTries++; // an audit that was stopped does not use up the one retry
       const chk = readAndCheck(path.join(a.snapshotDir!, 'audit.json'), criteria, s.knownMutations);
