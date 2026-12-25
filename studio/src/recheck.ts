@@ -11,10 +11,11 @@ import os from 'node:os';
 import path from 'node:path';
 import type { CliAdapter } from './adapter.ts';
 import { loadState, saveState } from './loop.ts';
-import type { LoopState, RunSummary } from './loopState.ts';
+import { reusable, type LoopState, type RunSummary } from './loopState.ts';
 import { findOutsideAttempts } from './outsideOps.ts';
 import type { RunRecord } from './record.ts';
 import type { RunDir } from './runDir.ts';
+import { madeInScratch } from './recordFile.ts';
 import { committedKeys, scanFile } from './secrets.ts';
 
 export interface RecheckResult { cleared: boolean; message: string; state: LoopState }
@@ -25,13 +26,14 @@ const IN_WORKDIR = new Set(['build', 'plan', 'code', 'fix']);
 
 /**
  * Whether every key-shaped string of a record is one the project's history already held when the run started (test data that
- * was copied). A file that is gone, or a real key handed to the CLI, cannot be cleared.
+ * was copied), or one that a test made in the scratch folder. A file that is gone, or a real key handed to the CLI, cannot be cleared.
  */
 function onlyCommitted(rec: RunRecord, workdir: string | null, logFile: string, committed: Set<string>): boolean {
   const { workdir: inFolder, log } = rec.secretScan;
   if ([...inFolder, ...log].some((f) => f.pattern === 'exact-secret-value')) return false;
   if (log.length && scanFile(logFile, [], committed).length) return false;
   return inFolder.every((f) => {
+    if (madeInScratch(f)) return true;
     const file = workdir && path.resolve(workdir, f.file);
     if (!file || !file.startsWith(workdir + path.sep) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
     return scanFile(file, [], committed).length === 0;
@@ -69,6 +71,9 @@ export function recheckSafety(dir: RunDir, adapter: CliAdapter, now: string, hom
   if (still.length) { saveState(dir, s); return { cleared: false, message: `作業フォルダの外への操作が残っています: ${still.join('、')}`, state: s }; }
   (s.rechecks ??= []).push({ at: now, stop, records });
   s.final = null;
+  // The audit that was stopped had come to its end: its verdict is used, not paid for again.
+  const a = s.attempts[s.attempts.length - 1]; const last = a?.runs[a.runs.length - 1];
+  if (a?.phase === 'snapshotted' && last?.role === 'audit' && flagged.includes(last) && reusable(last)) a.auditKept = true;
   saveState(dir, s);
-  return { cleared: true, message: `安全確認の読み違いでした（${[...records.flatMap((x) => x.escapesBefore), ...(testData ? ['履歴にもとからある試験用の文字列'] : [])].join('、')}）。続きから再開できます`, state: s };
+  return { cleared: true, message: `安全確認の読み違いでした（${[...records.flatMap((x) => x.escapesBefore), ...(testData ? ['試験用の作り物の文字列'] : [])].join('、')}）。続きから再開できます`, state: s };
 }

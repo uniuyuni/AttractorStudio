@@ -55,6 +55,16 @@ test('a new key beside a known one in the same file is found', () => {
   assert.deepEqual(rec.secretScan.workdir.filter((f) => f.pattern === 'anthropic-key').map((f) => f.file), ['test/a.test.ts']);
 });
 
+test('a key that a test made in the scratch folder is no leak, also when its output shows it; a key given to the CLI is', () => {
+  const d = repo(); const before = scanDir(d); const t = path.join(d, '.studio-tmp', 't'); fs.mkdirSync(t, { recursive: true }); fs.writeFileSync(path.join(t, 'leak.txt'), OLD + 'x');
+  const log = path.join(tmp(), 'l.jsonl'); fs.writeFileSync(log, `${syntheticLog({ workdir: d })}\n${JSON.stringify({ type: 'other', text: OLD + 'x' })}\n`);
+  const rec = (secrets: string[] = []) => recordFromLog({ adapter: claudeAdapter, logPath: log, outPath: `${log}.json`, workdir: d, role: 'audit', runId: 'r', round: 1, before, secrets }).secretScan;
+  assert.equal(rec().clean, true);
+  assert.ok(rec([OLD + 'x']).workdir.some((f) => f.file === '.studio-tmp/t/leak.txt' && f.pattern === 'exact-secret-value'));
+  fs.mkdirSync(path.join(d, 'src', '.studio-tmp'), { recursive: true }); fs.writeFileSync(path.join(d, 'src', '.studio-tmp', 'a'), OLD + 'x');
+  assert.equal(rec().clean, false, 'only the scratch folder itself');
+});
+
 function stopped(content: string) {
   const d = repo(); const root = path.dirname(d);
   fs.writeFileSync(path.join(root, 'spec.md'), 'S'); fs.writeFileSync(path.join(root, 'c.json'), JSON.stringify({ schema: 1, title: 't', items: [{ id: 'A', text: 'a', required: true, how: 'h' }] }));
@@ -77,7 +87,7 @@ test('a stop over copied test data is explained and can be cleared; one over an 
   const said = explainRun(loadState(f.dir), 'aborted:safety')!.lines.join('\n');
   assert.match(said, /見つかった場所: x\.ts/); assert.doesNotMatch(said, /0件/);
   const r = f.check();
-  assert.equal(r.cleared, true); assert.match(r.message, /試験用の文字列/);
+  assert.equal(r.cleared, true); assert.match(r.message, /試験用の作り物/);
   assert.equal(loadState(f.dir)!.attempts[0]!.runs[0]!.secretsClean, true);
   assert.equal(stopped(`'${NEW}'`).check().cleared, false);
   const gone = stopped(`'${OLD}'`); fs.rmSync(path.join(gone.copy, 'x.ts'));

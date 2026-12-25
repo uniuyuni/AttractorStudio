@@ -136,6 +136,8 @@ export interface Attempt {
   /** Stored copy of the usable audit, relative to the run folder. */
   auditFile: string | null;
   auditProblems: string[];
+  /** The last audit was stopped by a false alarm after it had ended (recheck.ts): its verdict is read, no new one made. */
+  auditKept?: boolean;
   /** Stored copy of the builder's report, relative to the run folder. */
   reportFile: string | null;
   /** The "## Questions for the person" of the build step's final report: asked before the next round starts. */

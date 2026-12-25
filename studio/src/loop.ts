@@ -1033,9 +1033,10 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       const prompt = auditorPrompt({ spec: specFor(), criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles, hasBase: !!cfg.baseline,
         ...(cfg.guard && cfg.baseline ? { guardNote: guardNote(cfg.guard, guardViolations(cfg.guard, changesSince(cfg.workdir, cfg.baseline))) } : {}) });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
-      if (fs.existsSync(stale)) fs.unlinkSync(stale);
-      const r = await start({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt + (s.auditOnly ? AUDIT_ONLY : '') + protectAuditNote(cfg.protect ?? [], s.held ?? [])), cfg: cfg.audit, budgetUsd: cfg.audit.budgetUsd ?? remaining() }, a, a.runs);
-      if (r.kind !== 'ran') break;
+      const kept = !!a.auditKept && fs.existsSync(stale); delete a.auditKept;
+      if (kept) deps.log('  audit: the one that a false alarm stopped is used'); else if (fs.existsSync(stale)) fs.unlinkSync(stale);
+      const r = kept ? null : await start({ role: 'audit', workdir: a.snapshotDir!, prompt: framed('audit', prompt + (s.auditOnly ? AUDIT_ONLY : '') + protectAuditNote(cfg.protect ?? [], s.held ?? [])), cfg: cfg.audit, budgetUsd: cfg.audit.budgetUsd ?? remaining() }, a, a.runs);
+      if (r && r.kind !== 'ran') break;
       a.auditTries++; // an audit that was stopped does not use up the one retry
       const chk = readAndCheck(path.join(a.snapshotDir!, 'audit.json'), criteria, s.knownMutations);
       if (chk.ok) {

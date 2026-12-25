@@ -14,6 +14,8 @@ import { auditAgain, createLoop, loadState, runLoop, type LoopDeps } from '../sr
 import { buildProduct, findApp, readProduct } from '../src/product.ts';
 import { checkOptions, loopArgs, type Project } from '../src/projects.ts';
 import type { RunRecord } from '../src/record.ts';
+import { recheckSafety } from '../src/recheck.ts';
+import type { CliAdapter } from '../src/adapter.ts';
 import { leftToCheck } from '../src/report.ts';
 import { openRunDir } from '../src/runDir.ts';
 import { audit } from './auditkit.ts';
@@ -45,6 +47,25 @@ function setup(audits: Partial<Record<'A' | 'B' | 'C', Verdict>>[], evidence = "
   } };
   return { root, workdir, dir, deps, calls };
 }
+
+test('an audit that ended, and was then stopped by a false alarm, is read after the re-check instead of being made again', async () => {
+  const f = setup([{ A: 'pass', B: 'pass' }]);
+  const plain = f.deps.runRole;
+  f.deps.runRole = async (c) => {
+    const r = await plain(c);
+    if (c.role !== 'audit' || r.status !== 'done') return r;
+    const t = path.join(c.workdir, '.studio-tmp', 't'); fs.mkdirSync(t, { recursive: true }); fs.writeFileSync(path.join(t, 'leak.txt'), 'x');
+    const record = { ...r.record, workdir: c.workdir, secretScan: { workdir: [{ file: '.studio-tmp/t/leak.txt', pattern: 'anthropic-key', count: 1 }], log: [], clean: false } };
+    fs.mkdirSync(path.dirname(r.recordPath), { recursive: true }); fs.writeFileSync(r.recordPath, JSON.stringify(record)); fs.writeFileSync(r.recordPath.replace('.record.json', '.jsonl'), '');
+    return { ...r, record };
+  };
+  const { state } = await runLoop(f.dir, f.deps);
+  assert.equal(state.final?.reason, 'safety');
+  assert.equal(recheckSafety(f.dir, { parseLog: () => ({ toolCalls: [], cwd: null }) } as unknown as CliAdapter, 't2').cleared, true);
+  const n = f.calls.length;
+  const { state: s } = await runLoop(f.dir, f.deps);
+  assert.deepEqual([s.final?.kind, f.calls.length, s.attempts[0]!.auditTries, s.attempts[0]!.auditKept], ['done', n, 1, undefined]);
+});
 
 test('nothing wrong, something not checked: said so, and the second look ends the run without building', async () => {
   const f = setup([{ A: 'pass', B: 'unverifiable' }, { A: 'pass', B: 'pass' }]);
