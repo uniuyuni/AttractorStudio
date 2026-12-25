@@ -557,7 +557,7 @@ export function laterRun(runRoot: string, at: string): string | null {
 }
 export function resumeArgs(workdir: string, runsRoot: string, runId: string, settings: Project | null = null): string[] {
   const p = readProject(runsRoot);
-  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options), ...protectArgs(p), ...buildArgs(p)] : [])];
+  const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options), ...protectArgs(p), ...buildArgs(p), '--tools-now', ...(settings ? [] : placeArgs(p.options))] : [])];
   return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs({ ...settings.options, roleMinutes: undefined })] : a;
 }
 /** `=`: a command may begin with a dash. */
@@ -569,11 +569,13 @@ const hostTestArgs = (o: ProjectOptions): string[] => (o.hostTests && o.testCmd 
 const modelArgs = (o: ProjectOptions): string[] => [
   ...(o.buildModel ? ['--build-model', o.buildModel] : []), ...(o.coderModel && !o.singleBuilder ? ['--coder-model', o.coderModel] : []), ...(o.auditModel ? ['--audit-model', o.auditModel] : []),
 ];
+/** What the roles find on this Mac: folders to read, commands that must run, tool sets. */
+const placeArgs = (o: ProjectOptions): string[] => [...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t])];
 /** The time for one role, and for the whole run in step with it (six of them, as in DEFAULT_LIMITS). */
 const timeArgs = (min: number): string[] => ['--timeout-min', String(min), '--total-min', String(min * 6)];
 const toolArgs = (o: ProjectOptions): string[] => [
   ...(o.roleMinutes ? timeArgs(o.roleMinutes) : []),
-  ...o.allowRead.flatMap((d) => ['--allow-read', d]), ...o.requireCmds.flatMap((c) => ['--require-cmd', c]), ...(o.toolkits ?? []).flatMap((t) => ['--toolkit', t]), ...(o.learn === false ? ['--no-learn'] : []),
+  ...placeArgs(o), ...(o.learn === false ? ['--no-learn'] : []),
 ];
 
 /** Files of a run the GUI may show: text only, inside the run folder, no hidden or log files. */

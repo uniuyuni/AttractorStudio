@@ -110,6 +110,8 @@ export interface RunSummary {
   /** Of those, the ones that were NOT refused. Must be 0. */
   escapes: number;
   secretsClean: boolean;
+  /** Where key-shaped strings were found (file and kind, never the string). */
+  secretsIn?: string[];
   /** The calls behind `escapes`, shortened. */
   flagged?: string[];
   /** Every one of them is only read out of shell text, so it may be a misreading: the role can be done again (see loop.ts). */

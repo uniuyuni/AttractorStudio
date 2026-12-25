@@ -8,7 +8,7 @@ import { modelInfo, type Effort } from './models.ts';
 import { runPreflight, type PreflightResult } from './preflight.ts';
 import type { RunRecord } from './record.ts';
 import { recordFromLog } from './recordFile.ts';
-import { knownKeys, scanDir } from './secrets.ts';
+import { committedKeys, knownKeys, scanDir } from './secrets.ts';
 import { assertSeparate, defaultRunsRoot, layout, newRunId, openRunDir, takeSeat, type RunDir } from './runDir.ts';
 import { resolveToolkits } from './toolkits.ts';
 import type { AuthMode } from './types.ts';
@@ -75,6 +75,8 @@ export interface RunOptions extends SetupOptions {
   budgetUsd?: number;
   timeoutMs: number;
   criteriaFile?: string;
+  /** The project's repository and the version before any role worked on it: key-shaped test data in it is no leak. */
+  history?: { repo: string; commit: string };
   preflightModel?: string;
 }
 
@@ -102,7 +104,8 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
 
   if (o.criteriaFile && !fs.existsSync(layout.criteria(dir))) fs.copyFileSync(o.criteriaFile, layout.criteria(dir));
   const logPath = layout.roundLog(dir, round, o.role);
-  const before = scanDir(workdir); const known = knownKeys(workdir); // keys already in the folder (the person's own) are not this role's doing
+  const committed = o.history ? committedKeys(o.history.repo, o.history.commit) : new Set<string>();
+  const before = scanDir(workdir, [], committed); const known = new Set([...knownKeys(workdir), ...committed]); // keys already in the folder (the person's own) are not this role's doing
   const run = await launchOnce({
     adapter: o.adapter, auth: o.auth, workdir, prompt, model: o.model, ...(o.effort ? { effort: o.effort } : {}), budgetUsd: o.budgetUsd, timeoutMs: o.timeoutMs,
     configDir: layout.configDir(dir, round), logPath, errPath: layout.roundErr(dir, round, o.role), exec: o.exec, keyReader: o.keyReader, extraReadable: o.web ? [] : o.extraReadable, ...(o.web ? { web: true } : {}),
@@ -111,7 +114,7 @@ export async function runRole(o: RunOptions): Promise<RunOutcome> {
   const recordPath = layout.roundRecord(dir, round, o.role);
   const record = recordFromLog({
     adapter: o.adapter, logPath, outPath: recordPath, workdir, role: o.role, runId: dir.id, round,
-    allowedRead: [...(o.extraReadable ?? []), ...grant.writable], secrets: run.secrets, before, known, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
+    allowedRead: [...(o.extraReadable ?? []), ...grant.writable], secrets: run.secrets, before, known, committed, wallMs: Date.parse(run.proc.endedAt) - Date.parse(run.proc.startedAt), timedOut: run.proc.timedOut,
   });
   return { status: 'done', dir, round, preflight, record, recordPath, reportText: run.log.result?.finalText ?? '' };
 }

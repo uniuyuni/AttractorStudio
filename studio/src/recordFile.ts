@@ -21,6 +21,8 @@ export interface RecordFileOptions {
   before?: SecretFinding[];
   /** Fingerprints of the keys the folder already held (secrets.ts knownKeys). */
   known?: Set<string>;
+  /** Fingerprints of the keys in the project's own history (secrets.ts committedKeys): a copy of one is no finding. */
+  committed?: Set<string>;
 }
 
 /** Findings that were not there before the role ran (a new file, or more of a pattern in the same file). */
@@ -34,7 +36,7 @@ export function recordFromLog(o: RecordFileOptions): RunRecord {
   const record = buildRecord(log, {
     cli: o.adapter.id, role: o.role, runId: o.runId, round: o.round, workdir: o.workdir,
     wallMs: o.wallMs, timedOut: o.timedOut, allowedRead: o.allowedRead,
-    secretScan: { workdir: newFindings(scanDir(o.workdir, o.secrets), o.before), log: scanFile(o.logPath, o.secrets, o.known) },
+    secretScan: { workdir: newFindings(scanDir(o.workdir, o.secrets, o.committed), o.before), log: scanFile(o.logPath, o.secrets, o.known) },
   });
   fs.writeFileSync(o.outPath, JSON.stringify(record, null, 2) + '\n');
   return record;

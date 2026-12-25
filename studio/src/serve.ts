@@ -106,6 +106,22 @@ export function suggestedAllowRead(execPath = process.execPath, home = os.homedi
   return rel && !rel.startsWith('..') && env.split(path.sep).filter(Boolean).length >= 4 ? [env] : [];
 }
 
+/**
+ * The Node folder to offer when a project is written for Node and its roles would find none: the home folder is closed to
+ * them, and that is where this Mac's Node is. Null when nothing is missing.
+ */
+export function missingNode(p: { workdir: string; options: { allowRead: string[] } }, o: { execPath?: string; home?: string; envPath?: string } = {}): string | null {
+  const home = o.home ?? os.homedir();
+  const dir = suggestedAllowRead(o.execPath, home)[0];
+  if (!dir || p.options.allowRead.some((d) => dir === d || dir.startsWith(d + path.sep))) return null;
+  const elsewhere = (o.envPath ?? process.env.PATH ?? '').split(path.delimiter).some((d) => path.isAbsolute(d) && !d.startsWith(home + path.sep) && fs.existsSync(path.join(d, 'node')));
+  if (elsewhere) return null;
+  let subs: fs.Dirent[];
+  try { subs = fs.readdirSync(p.workdir, { withFileTypes: true }); } catch { return null; }
+  const forNode = subs.some((e) => e.name === 'package.json' || (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && fs.existsSync(path.join(p.workdir, e.name, 'package.json'))));
+  return forNode ? dir : null;
+}
+
 export function createServer(o: ServeOptions): { server: http.Server; token: string } {
   const token = o.token ?? randomBytes(16).toString('hex');
   const root = ensureHome(fs.realpathSync(o.root));
@@ -510,6 +526,15 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runsRoot = runsRootOf(b?.project);
       if (busy(runsRoot)) throw new HttpError(409, '実行中は設定を変えられません。止まってから変えてください');
       try { return updateOptions(runsRoot, b?.options ?? {}); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    },
+    'GET /api/project-node': (q) => { const p = readProject(runsRootOf(q.get('project'))); return { missing: p && missingNode(p) }; },
+    /** The person's press opens this one folder, read only. */
+    'POST /api/project-node': (_q, b) => {
+      const runsRoot = runsRootOf(b?.project);
+      if (busy(runsRoot)) throw new HttpError(409, '実行中は設定を変えられません。止まってから変えてください');
+      const p = readProject(runsRoot); const dir = p && missingNode(p);
+      if (!p || !dir) throw new HttpError(409, 'Node は、もう使えるようになっています');
+      return updateOptions(runsRoot, { allowRead: [...p.options.allowRead, dir], requireCmds: [...new Set([...p.options.requireCmds, 'node'])] });
     },
     'GET /api/import-check': async (q) => {
       try { return await describeSource(q.get('source') ?? '', root); } catch (e) { throw new HttpError(400, (e as Error).message); }

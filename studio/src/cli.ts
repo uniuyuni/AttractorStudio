@@ -152,7 +152,7 @@ const OPTIONS = {
   workdir: { type: 'string' }, 'runs-root': { type: 'string' }, id: { type: 'string' },
   role: { type: 'string' }, 'prompt-file': { type: 'string' }, model: { type: 'string' },
   budget: { type: 'string' }, timeout: { type: 'string', default: '3600' }, criteria: { type: 'string' },
-  spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, 'new-settings': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, screen: { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
+  'tools-now': { type: 'boolean' }, spec: { type: 'string' }, 'build-model': { type: 'string' }, 'coder-model': { type: 'string' }, 'single-builder': { type: 'boolean' }, 'no-council': { type: 'boolean' }, 'no-questions': { type: 'boolean' }, 'no-research': { type: 'boolean' }, 'no-learn': { type: 'boolean' }, 'new-settings': { type: 'boolean' }, vm: { type: 'string' }, 'vm-note': { type: 'string' }, screen: { type: 'string' }, golden: { type: 'string' }, 'audit-model': { type: 'string' },
   'build-auth': { type: 'string' }, 'audit-auth': { type: 'string' }, 'max-rounds': { type: 'string' },
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
@@ -399,6 +399,14 @@ async function main(): Promise<number> {
       kept.config.roleTimeoutMs = Number(v['timeout-min']) * 60_000;
       if (v['total-min']) kept.config.limits.maxTotalMs = Math.max(kept.config.limits.maxTotalMs, Number(v['total-min']) * 60_000);
       saveState(dir, kept);
+    }
+    // So are the tools the roles may read: the run may have got stuck for want of them.
+    const tooled = v['tools-now'] ? loadState(dir) : null;
+    if (tooled && !tooled.final) {
+      const own = (tooled.config.allowRead ?? []).filter((d) => d.startsWith(fs.realpathSync(dir.root) + path.sep)); // its copy of the person's skills
+      tooled.config.allowRead = [...common.extraReadable, ...own]; tooled.config.requireCmds = common.requireCmds;
+      if (common.toolkits.length) tooled.config.toolkits = common.toolkits; else delete tooled.config.toolkits;
+      saveState(dir, tooled);
     }
     // So is where the tests run: switched on after a run got stuck on them, it holds from here on.
     const stuck = v['host-tests'] && v['test-cmd'] ? loadState(dir) : null;

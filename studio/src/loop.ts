@@ -46,6 +46,8 @@ export interface RoleCall {
   seat?: number;
   /** Stops this role alone, when one it was started with broke out of its confinement. */
   signal?: AbortSignal;
+  /** The version before any role worked on it (run.ts): key-shaped test data in it is no leak. */
+  history?: { repo: string; commit: string };
 }
 export type RoleResult = ({ /** It ran into the subscription's limit: not a failure, the run waits and does it again. */ planHit?: PlanLow }) & (
   | { status: 'preflight-failed'; note: string; /** What the check itself cost. */ costUsd?: number }
@@ -128,6 +130,7 @@ function summarize(role: RoleName, seat: string, a: { round: number; attempt: nu
     role, seat, ...(rec.models?.[0] ? { model: rec.models[0] } : {}), round: a.round, attempt: a.attempt, recordPath: rel(d, recordPath), durationMs: rec.durationMs ?? 0, turns: rec.turns,
     tokens: rec.tokens, costUsd: (rec.costUsd ?? 0) + preflightUsd, costBasis: rec.costBasis, endReason: rec.endReason, ...(rec.isError ? { failed: true } : {}),
     outsideAttempts: rec.outsideAttempts.length, escapes: rec.escapes.length, secretsClean: rec.secretScan.clean,
+    ...(rec.secretScan.clean ? {} : { secretsIn: [...rec.secretScan.workdir, ...rec.secretScan.log].slice(0, 3).map((f) => `${f.file} (${f.pattern})`) }),
     ...(rec.escapes.length ? { flagged: rec.escapes.map((e) => e.call ?? e.target), unsure: rec.secretScan.clean && rec.escapes.every((e) => e.tool === 'Bash') } : {}),
   };
 }
@@ -485,6 +488,9 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     // The new one passes its own preflight first, so a wall with a hole in it stops the run there.
     return launch(c, at, runs, { ...o, spentMs: (o.spentMs ?? 0) + lastOf(runs, me.seat).durationMs });
   };
+  const started = (): Pick<RoleCall, 'history'> => {
+    try { return { history: { repo: cfg.workdir, commit: s.attempts[0]?.baseCommit ?? headOf(cfg.workdir) } }; } catch { return {}; } // no commit yet
+  };
   const lastOf = (runs: RunSummary[], seat: string): RunSummary => runs.filter((r) => r.seat === seat).pop()!;
   /** How to put a role's folder back to what it is now: git for the work folder, a second copy for a copy. */
   const undoFor = (wd: string): { back: (role: RoleName) => string | null; drop: () => void } => {
@@ -517,7 +523,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     const thrown = before.filter((r) => r.discarded && r.seat === me.seat);
     const notes = `\n\n## Time\nThis session is cut off after ${Math.round(timeoutMs / 60_000)} minutes, whatever is still going. Write what you must hand over before that; run slow commands once, not again and again.`
       + (thrown.length ? `\n\n## An earlier session of this step was thrown away\nThese commands looked like access outside the work folder:\n${thrown.flatMap((r) => r.flagged ?? []).map((x) => `- ${x.replace(/\s+/g, ' ')}`).join('\n')}\nThe folder is back to what it was before that session. Do the step from the start, and do not name places outside the work folder in commands.` : '');
-    try { res = await deps.runRole({ timeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [], ...c, prompt: c.prompt + notes, budgetUsd: me.capUsd, seat: me.n, signal }); } catch (e) {
+    try { res = await deps.runRole({ timeoutMs, allowRead: cfg.allowRead ?? [], requireCmds: cfg.requireCmds ?? [], ...c, prompt: c.prompt + notes, budgetUsd: me.capUsd, seat: me.n, signal, ...started() }); } catch (e) {
       if (deps.stopping?.()) throw new StopRequested();
       if (signal.aborted) return { kind: 'stop' };
       throw e;

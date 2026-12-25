@@ -85,7 +85,7 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       try {
         out = await runRole({
           adapter: o.adapter ?? adapterFor(c.cfg.model), auth: c.cfg.auth, workdir: c.workdir, runsRoot: o.runsRoot, runId: o.runId, seat, exec, keyReader: o.keyReader,
-          role: c.role, promptFile, model: c.cfg.model, ...(c.cfg.effort ? { effort: c.cfg.effort } : {}), budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds, ...(c.web ? { web: true } : {}),
+          role: c.role, promptFile, model: c.cfg.model, ...(c.cfg.effort ? { effort: c.cfg.effort } : {}), budgetUsd: c.budgetUsd, timeoutMs: c.timeoutMs, extraReadable: c.allowRead, requireCmds: c.requireCmds, ...(c.history ? { history: c.history } : {}), ...(c.web ? { web: true } : {}),
           ...(o.toolkits?.length && !c.web ? { toolkits: o.toolkits } : {}),
         });
       } finally {

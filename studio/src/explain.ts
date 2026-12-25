@@ -77,6 +77,8 @@ export function lastError(log: string | null): string | null {
 const flagged = (s: LoopState): string[] =>
   [...(s.lensRuns ?? []), ...(s.attempts ?? []).flatMap((a) => a.runs)].filter((r) => r.escapes && !r.discarded).flatMap((r) => r.flagged ?? []).slice(0, 3);
 
+const keysIn = (s: LoopState): string[] => [...new Set([...(s.lensRuns ?? []), ...(s.attempts ?? []).flatMap((a) => a.runs)].filter((r) => !r.secretsClean && !r.discarded).flatMap((r) => r.secretsIn ?? []))];
+
 /** What a run that ended at its limit had made and not yet had checked. */
 function unchecked(s: LoopState): string[] {
   const a = s.attempts?.[s.attempts.length - 1];
@@ -185,9 +187,10 @@ function explain(s: LoopState | null, status: string, log: string | null): Expla
       return {
         tone: 'stop', title: '安全のため止めました',
         lines: [
-          m ? `${roleJa(m[1])}が作業フォルダの外に触れる操作をして、それが止められませんでした（${m[2]}件）。` : '作業フォルダの外への操作か、秘密の残りが見つかりました。',
-          ...(m && m[3] === 'false' ? ['作業フォルダに秘密（API キーなど）らしい文字列が残っています。'] : []),
+          m && m[2] === '0' ? `${roleJa(m[1])}の作業のあと、秘密（API キーなど）らしい文字列が見つかりました。外に触れる操作はありません。` : m ? `${roleJa(m[1])}が作業フォルダの外に触れる操作をして、それが止められませんでした（${m[2]}件）。` : '作業フォルダの外への操作か、秘密の残りが見つかりました。',
+          ...(m && m[3] === 'false' && m[2] !== '0' ? ['作業フォルダに秘密（API キーなど）らしい文字列が残っています。'] : []),
           ...flagged(s).map((c) => `引っかかったコマンド: ${c.replace(/\s+/g, ' ')}`),
+          ...keysIn(s).map((f) => `見つかった場所: ${f}`),
           '疑わしいだけのときは、その役の成果を捨てて自動でやり直します。ここで止まるのは、やり直しても同じだったか、外に触れたことがはっきりしているときです。',
           '検出の誤りのこともあります。「安全判定を調べ直す（費用なし）」で今の検出のしかたで読み直し、誤りなら止めた記録を外して再開できます。',
           cost,

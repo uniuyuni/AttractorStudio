@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,10 +63,29 @@ export function knownKeys(root: string): Set<string> {
   return known;
 }
 
+/** What every match of PATTERNS starts with or contains: enough for git to pick the lines. */
+const MARKS = ['sk-', 'AKIA', 'ghp_', 'gho_', 'ghs_', 'ghu_', 'github_pat_', 'AIza', 'xox'];
+
+/**
+ * Fingerprints (kept in memory only) of the key-shaped strings a commit holds, such as made-up keys in test data: a copy of
+ * one in another file gives nothing away. Only what is committed counts: a key in an ignored file (.env) copied elsewhere is
+ * a leak. The first line of a private key is the same for every key, so it never counts as known.
+ */
+export function committedKeys(repo: string, commit = 'HEAD'): Set<string> {
+  const known = new Set<string>();
+  let lines = '';
+  try {
+    lines = execFileSync('git', ['-c', 'core.fsmonitor=false', 'grep', '-I', '-h', '-F', '--no-color', ...MARKS.flatMap((m) => ['-e', m]), commit, '--'],
+      { cwd: repo, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } });
+  } catch { return known; } // none in it, or no git here: nothing is known, so everything counts
+  for (const [pattern, re] of Object.entries(PATTERNS)) if (pattern !== 'private-key-block') for (const k of lines.match(re) ?? []) known.add(fingerprint(k));
+  return known;
+}
+
 /** Scan files under `root` (text files up to 5 MB; .git included). Paths are reported relative to root. */
-export function scanDir(root: string, needles: string[] = []): SecretFinding[] {
+export function scanDir(root: string, needles: string[] = [], known?: Set<string>): SecretFinding[] {
   const findings: SecretFinding[] = [];
-  for (const { file, text } of texts(root)) for (const h of scanText(text, needles)) findings.push({ file: path.relative(root, file), ...h });
+  for (const { file, text } of texts(root)) for (const h of scanText(text, needles, known)) findings.push({ file: path.relative(root, file), ...h });
   return findings;
 }
 

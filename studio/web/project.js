@@ -34,7 +34,7 @@ async function projectView(show, name, tab = '') {
 }
 
 async function projectNow(name, p, running) {
-  const [gitBox, defineBox, chatBox] = p.managed ? await Promise.all([gitCard(name), defineCard(name), chatCard(name, p.pay)]) : [];
+  const [gitBox, defineBox, chatBox, nodeBox] = p.managed ? await Promise.all([gitCard(name), defineCard(name), chatCard(name, p.pay), running ? null : nodeCard(name)]) : [];
   const waiting = p.attention.filter((a) => a.kind !== 'draft'); // the draft itself is on this page
   const table = h('table', {},
     h('tr', {}, h('th', {}, '実行'), h('th', {}, '状態'), h('th', {}, '合格数の推移'), h('th', { class: 'num' }, '費用'), h('th', {}, '最終更新')),
@@ -44,9 +44,22 @@ async function projectNow(name, p, running) {
   return [
     waiting.length ? h('div', { class: 'card list' }, waiting.map((a) => attentionRow(p, a, false))) : null,
     running ? runningCard(p, running) : p.managed && p.define !== 'running' ? h('div', { class: 'card row spread' }, h('span', { class: 'muted' }, 'いま動いている実行はありません。'), h('a', { class: 'primary', href: `#/p/${enc(name)}/start` }, '次を始める')) : null,
-    gitBox, defineBox, chatBox,
+    nodeBox, gitBox, defineBox, chatBox,
     h('div', { class: 'card' }, h('h2', {}, '実行の履歴'), p.runs.length ? table : h('p', { class: 'muted' }, 'まだ実行していません。')),
   ];
+}
+
+/** A Node project whose roles would find no Node: nothing could be tested, and the audit could not end. */
+async function nodeCard(name) {
+  const { missing } = await api('GET', `/api/project-node?project=${enc(name)}`).catch(() => ({ missing: null }));
+  if (!missing) return null;
+  const msg = h('span', { class: 'small', role: 'status' });
+  return h('div', { class: 'card' }, h('h2', {}, '役が Node を使えません'),
+    h('p', {}, 'このプロジェクトは Node で動きますが、いまの設定では、役からこの Mac の Node が見えません。このままだと、役も監査役もテストを1つも流せず、監査が終わりません。'),
+    h('p', { class: 'small muted' }, `押すと、次のフォルダだけを読み取り専用で役に見せます（書き込みはできません）: ${missing}`),
+    h('div', { class: 'row' }, h('button', { class: 'primary', onclick: async () => {
+      try { await api('POST', '/api/project-node', { project: name }); flash = 'Node を使えるようにしました。次の実行と、再開した実行から効きます。'; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+    } }, 'Node を使えるようにする'), msg));
 }
 
 /** Every way to start: what follows from the last run, the project's own specification, or a playbook of one's choice. */
@@ -81,7 +94,7 @@ async function projectStart(name, p, running) {
       nameField.el, h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, go),
       h('details', { 'data-key': `opts|${name}` }, h('summary', { class: 'small' }, 'いまの設定（提案を使わないとき）'), optionsTable(o)));
   const hasSpec = inspect || (await api('GET', `/api/playbooks?project=${enc(name)}`)).playbooks.some((b) => b.id === 'build');
-  return [wait, gitBox,
+  return [wait, running ? null : await nodeCard(name), gitBox,
     next.steps.length ? h('div', { class: 'card' }, h('h2', {}, `前回（${last.id}）の続き`), next.steps.map((n, i) => proposalCard(name, n, `${last.id}|${i}`, p.pay))) : null,
     ...(last ? [own, hasSpec ? main : null] : [hasSpec ? main : null, own])]; // a new project is there to be built first
 }
