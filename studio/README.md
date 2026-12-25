@@ -178,7 +178,7 @@ nothing works while the screen is locked: both stay in the VM. The tests before 
 Project setting "studio がこの Mac でテストを流し、結果を役に渡す" (`--host-tests --test-cmd CMD`, macOS, off by default). A
 role asks through `.studio-tests/tests run`; the studio runs the person's own test command, never one the role names,
 in the confinement of an app under test (`src/hostTests.ts`): no network, none of the person's files, an empty home
-folder. A probe shows first that these walls stand. `studio test-check --workdir COPY --test-cmd CMD` tries it, free.
+folder, and no clipboard (tests that use it fail there; the roles are told so). A probe shows first that these walls stand. `studio test-check --workdir COPY --test-cmd CMD` tries it, free.
 
 ## Screen checks of Android apps
 

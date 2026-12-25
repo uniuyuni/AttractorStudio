@@ -34,7 +34,7 @@ export function testCommand(cmd: string, workdir: string): string {
 
 /** Lines of a test log that name a failure, for a log whose end shows only the count. */
 export function failureLines(log: string, max = 60): string[] {
-  const hit = log.split('\n').filter((l) => /(✘|✖|\bnot ok\b|\bFAILED\b|\bFAIL:|error:|: failed\b| failed after )/.test(l)).map((l) => l.trim().slice(0, 300));
+  const hit = log.split('\n').filter((l) => /(✘|✖|\bnot ok\b|\bFAILED\b|\bFAIL:|error:|: failed\b| failed after )/.test(l) && !/couldn't create cache file/.test(l)).map((l) => l.trim().slice(0, 300));
   return [...new Set(hit)].slice(0, max);
 }
 
@@ -57,6 +57,7 @@ export function hostTestsNote(command: string): string {
     `- \`${d} run\` runs it on the files as they are now and waits up to 9 minutes: give that Bash call a timeout of 600000 ms. It prints the exit code, the failing lines and the end of the output; the whole output is in \`${TESTS_DIR}/last.txt\`. When it says that the tests are still running, call \`${d} wait\`.`,
     '- Do not build or test here while it runs: both use the same build folder.',
     '- It takes no options. For a single test while you work, use your own shell; use this for the result that counts, and for every test that fails here with a cause outside the code.',
+    '- The clipboard is closed there too: it is the person\'s, and a test could read or replace what they copied. So a test that uses NSPasteboard, or another clipboard, fails there whatever the code does. Check in the test\'s code that this is the cause, and that it fails the same way on the starting version when it existed there. Then it is a limit of the place, not a fault: name those tests in your report, judge them by reading the code, and count the test run as passed when nothing else fails.',
     'This is where the tests are judged. A test that passes there is not broken, even if it fails in your shell. Name this run in your report. Never ask the person to run the tests.',
   ].join('\n');
 }

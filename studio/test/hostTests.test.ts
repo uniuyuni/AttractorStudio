@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ProcessSpec } from '../src/exec.ts';
-import { failureLines, HostTestBroker, testCommand, TESTS_DIR, type HostTestOptions } from '../src/hostTests.ts';
+import { failureLines, HostTestBroker, hostTestsNote, testCommand, TESTS_DIR, type HostTestOptions } from '../src/hostTests.ts';
 import { checkOptions, resumeArgs } from '../src/projects.ts';
 import { appProfile } from '../src/screenApp.ts';
 
@@ -73,7 +73,8 @@ test('the SwiftPM options, failing lines, and the probe script as a shell sees t
   assert.equal(testCommand('swift test --disable-sandbox', '/w'), 'swift test --disable-sandbox');
   assert.match(testCommand('swift build && swift test --no-parallel', "/w/it's"), /swift build --disable-sandbox .* && swift test --disable-sandbox .* --no-parallel$/);
   execFileSync('bash', ['-n', '-c', testCommand('swift test', "/w/it's")]);
-  assert.deepEqual(failureLines('ok 1\nnot ok 2 - x\n✔ y failed login is refused\nnot ok 2 - x\n'), ['not ok 2 - x']);
+  assert.deepEqual(failureLines('ok 1\nnot ok 2 - x\n✔ y failed login is refused\nswift: error: couldn\'t create cache file \'/x/T/xcrun_db-1\' (errno=Operation not permitted)\nnot ok 2 - x\n'), ['not ok 2 - x']);
+  assert.match(hostTestsNote('swift test'), /clipboard is closed/);
   const p = appProfile({ app: '/Users/me/p', home: '/h', workdir: '/Users/me/p', readable: ['/Users/me/tools'] });
   assert.match(p, /allow file-read\* .*\(subpath "\/Users\/me\/tools"\)/); assert.doesNotMatch(p, /allow file-write\* .*tools/);
 });
