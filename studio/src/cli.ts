@@ -46,6 +46,7 @@ import { ANDROID_DIR, AndroidBroker, checkAndroid } from './android.ts';
 import { discardGuests } from './broker.ts';
 import { VM_DIR, VmBroker } from './vm.ts';
 import { holdRun } from './runLock.ts';
+import { clearLeftovers, clearScratch } from './scratch.ts';
 import { escalation, loadCatalog, playbook } from './catalog.ts';
 import { dispatchTeam } from './dispatchRun.ts';
 import { commitAll, ensureRepo, headOf } from './gitOps.ts';
@@ -496,7 +497,13 @@ async function main(): Promise<number> {
     const toolkits = loadState(dir)?.config.toolkits ?? [];
     for (const line of describeToolkits(toolkits)) console.log(`tool set: ${line}`);
     const instincts = { project: projectInstinctsFile(runsRoot), common: commonInstinctsFile(runsRoot) };
+    const cache = cacheDir(homeOf(runsRoot));
+    void clearLeftovers(cache);
     const res = await runLoop(dir, realDeps({ ...(v.cli ? { adapter: getAdapter(v.cli) } : {}), exec: runProcess, plan: {}, runsRoot, runId: dir.id, ledgerFile: path.resolve(v.ledger ?? ledgerFile(homeOf(runsRoot))), instincts, ...(vm ? { vm } : {}), ...(screen ? { screen: true } : {}), ...(hostTests && testCmd ? { hostTests: { command: testCmd, readable: allowRead } } : {}), ...(toolkits.length ? { toolkits } : {}) }));
+    // Nobody reads the scratch folders any more. After a safety stop they show what happened: they stay until the run goes on.
+    if (res.state.final && res.state.final.reason !== 'safety') {
+      for (const d of new Set([workdir, ...res.state.attempts.flatMap((a) => a.snapshotDir ?? [])])) clearScratch(d, cache);
+    }
     // What the person can open, when the project says how to build it. A failure here changes nothing about the run.
     const { buildCmd } = res.state.config;
     if (buildCmd && process.platform === 'darwin' && buildable(res.state) && !isInspection(res.state.config.playbook)) {

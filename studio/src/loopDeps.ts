@@ -12,6 +12,7 @@ import { roleGuidance } from './guidance.ts';
 import { estimateUsd } from './models.ts';
 import { planHit, planLow } from './planGate.ts';
 import { runRole } from './run.ts';
+import { clearScratch } from './scratch.ts';
 import { layout, openRunDir, takeSeat } from './runDir.ts';
 import type { Asker } from './usage.ts';
 import { AndroidBroker, androidNote } from './android.ts';
@@ -51,7 +52,9 @@ export interface RealDepsOptions {
 const vmLock = () => path.join(cacheDir(studioHome()), 'vm.lock');
 
 export function realDeps(o: RealDepsOptions): LoopDeps {
-  return {
+  /** Roles at work in each folder; those that read at the same time share its scratch folder. */
+  const atWork = new Map<string, number>();
+  const base: LoopDeps = {
     now: () => new Date().toISOString(),
     ledgerFile: o.ledgerFile,
     ...(o.instincts ? { instincts: o.instincts } : {}),
@@ -109,5 +112,17 @@ export function realDeps(o: RealDepsOptions): LoopDeps {
       await broker.start();
       try { const r = await broker.runLong(cmd, BASELINE_TEST_SECONDS); return { code: r.code, out: r.out, ms: Date.now() - t0 }; } finally { await broker.stop(); }
     } } : {}),
+  };
+  return {
+    ...base,
+    async runRole(c) {
+      const n = atWork.get(c.workdir) ?? 0;
+      if (!n) { // what the roles before it left has been checked and booked by now
+        const { moved } = clearScratch(c.workdir, cacheDir(homeOf(o.runsRoot)));
+        if (moved) base.log(`  cleared the scratch folder (${moved} entries)`);
+      }
+      atWork.set(c.workdir, n + 1);
+      try { return await base.runRole(c); } finally { atWork.set(c.workdir, atWork.get(c.workdir)! - 1); }
+    },
   };
 }

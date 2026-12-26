@@ -9,6 +9,8 @@ Needs Node >= 24 (run through pixi from the repo root) and `claude` on PATH.
 A project written for Node whose roles would find no Node (this Mac's is in the closed home folder) shows a card that opens that
 one folder read-only. Key-shaped test data that was committed before a run started is not taken for a leaked key,
 nor is one that a test makes in the scratch folder (`.studio-tmp`); a real key given to the CLI always stops the run.
+The studio clears that folder itself (`src/scratch.ts`): before each role, and when a run ends; only the caches of the
+tool sets stay, and after a safety stop what the role left stays until the run goes on.
 
 ```bash
 cd studio && pixi run --manifest-path ../pixi.toml npm install      # once (typescript only)
