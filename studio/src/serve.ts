@@ -24,7 +24,7 @@ import { modelCatalog } from './models.ts';
 import { listPresets, rolesArgs, rolesFor } from './roles.ts';
 import { proposalFile, requestFile, type TeamProposal } from './dispatchRun.ts';
 import { loadCatalog } from './catalog.ts';
-import { activityDetail, newestShot, runActivities } from './activity.ts';
+import { activityDetail, newestShot, runActivities, runActivity } from './activity.ts';
 import { councilViews } from './councilView.ts';
 import { recheckSafety } from './recheck.ts';
 import { parseQuestions, renderAnswers, type Answer } from './questions.ts';
@@ -366,6 +366,12 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'GET /api/activity': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const s = readState(runRoot);
+      const log = q.get('log');
+      if (log) { // one role of the run, asked for by its stop in the row of roles
+        const one = /^[\w.-]+$/.test(log) ? runActivity(runRoot, s?.config.workdir ?? null, runBrief(runRoot).status === 'running', 40, log, false) : null;
+        if (!one?.log) throw new HttpError(404, 'この役の記録は残っていません');
+        return { roles: [one] };
+      }
       return { roles: runActivities(runRoot, s?.config.workdir ?? null, runBrief(runRoot).status === 'running', s?.running) };
     },
     'GET /api/activity-detail': (q) => {

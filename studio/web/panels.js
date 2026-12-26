@@ -285,7 +285,7 @@ async function settingsCard(name, p, running) {
     h('div', { class: 'card' }, h('h2', {}, '画面の確認'),
     h('label', {}, 'アプリの画面を確かめる場所'), f.screen,
     h('p', { class: 'small muted' }, 'Agent Screen は、この Mac の仮想の画面にアプリを出します。マウスは取りません。画面がロックされている間は使えません。Kivy やゲームなど、自前で描くアプリは VM を選んでください。'),
-    h('label', {}, 'VM（画面とテストの確認用、「VM」の画面で作れます）'), f.vm,
+    h('label', {}, 'VM（画面とテストの確認用）'), f.vm, h('p', { class: 'small muted' }, 'まだ無ければ、', h('a', { href: '#/vms' }, 'VM を作る画面を開く'), '。作った VM の名前を、ここに入れます。'),
     h('label', {}, 'VM の説明'), f.vmNote),
     h('div', { class: 'row save-bar' }, save, unsaved, msg),
     h('div', { class: 'card' }, pfBox));

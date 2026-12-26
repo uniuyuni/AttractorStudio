@@ -56,6 +56,10 @@ const show = (...nodes) => {
 /** Lines of the activity list the person opened, and what was fetched for them. */
 const openSteps = new Set();
 const stepCache = new Map();
+/** What ended roles did, fetched once: it does not change any more. */
+const roleCache = new Map();
+/** Which stop of a run's row of roles is open, by run: a role's log, "council-<round>", or null when the person closed it. Unset: the role at work. */
+const openStop = new Map();
 
 async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json', 'x-studio-token': TOKEN } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -167,7 +171,8 @@ const GROUP = {
 };
 const g = (k) => GROUP[k] || ['dot', k];
 
-function activityCard(name, id, act, seat, several, skills) {
+/** What one role did or is doing: under its stop in the row of roles (`under`), or as a section of its own. */
+function activityCard(name, id, act, seat, several, skills, under = false) {
   if (!act.log) return null; // the head says what is going on
   const now = Date.now();
   const sm = act.summary || { steps: [], todos: [], mix: {}, files: [] };
@@ -177,12 +182,13 @@ function activityCard(name, id, act, seat, several, skills) {
   // While it runs, the head of the page already says who, on which model and for how long.
   const model = seat.model;
   const head = h('div', { class: 'row spread' },
-    live ? several ? h('div', { class: 'row' }, h('span', { class: 'role-chip live' }, seatName(seat)), modelChip(model)) : null : h('div', { class: 'row' }, h('span', { class: 'role-chip' }, seatName(seat)), modelChip(model), h('span', { class: 'small muted' }, `終わった役（${ago(act.lastAt)}）`)),
+    live ? several || under ? h('div', { class: 'row' }, h('span', { class: 'role-chip live' }, seatName(seat)), modelChip(model)) : null : h('div', { class: 'row' }, h('span', { class: 'role-chip' }, seatName(seat)), modelChip(model), h('span', { class: 'small muted' }, `終わった役（${ago(act.lastAt)}）`)),
     sm.errors ? h('span', { class: 'small' + (sm.errors - sm.refused ? ' warn' : ' muted'), title: '閉じ込めで止められた操作は、作業フォルダの外に出ようとしたもので、想定どおりです' },
       `つまずき ${sm.errors - sm.refused} ・ 止められた操作 ${sm.refused}`) : null);
   // 2. What it is doing now, in one line, and what it last said.
   // The role's own words for what it is doing and why come first; the line built from its tool calls goes under them.
-  const nowLine = sm.now || sm.intent ? h('div', { class: 'now g-' + (sm.now ? sm.now.group : 'think') + (live ? ' live' : '') }, icon(g(sm.now ? sm.now.group : 'think')[0]),
+  // An ended role's last words say more than its last tool call.
+  const nowLine = (live || !sm.said) && (sm.now || sm.intent) ? h('div', { class: 'now g-' + (sm.now ? sm.now.group : 'think') + (live ? ' live' : '') }, icon(g(sm.now ? sm.now.group : 'think')[0]),
     h('div', {}, h('div', {}, (live ? '' : '最後: ') + (sm.intent || sm.now.text)), sm.intent && sm.now ? h('div', { class: 'small muted plain' }, sm.now.text) : null)) : null;
   const said = sm.said ? h('div', { class: 'said' }, sm.said) : null;
   const mins = `${Math.floor(quiet / 60)} 分`;
@@ -226,9 +232,15 @@ function activityCard(name, id, act, seat, several, skills) {
   const shotUrl = act.shot ? `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` : null;
   const shot = shotUrl ? h('div', {}, h('h3', {}, 'アプリの最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'アプリの最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
   const main = h('div', {}, skills ? skillLine(skills) : null, nowLine, said, slow, flow, files);
-  return h('div', { class: 'card' }, h('h2', {}, live ? 'いまの作業' : '最後に動いた役'), head,
+  return h('div', { class: under ? 'stop-work' : 'card' }, under ? null : h('h2', {}, live ? 'いまの作業' : '最後に動いた役'), head,
     todos || shot ? h('div', { class: 'two' }, main, h('div', {}, todos, shot)) : main, details);
 }
+
+/** One stop on the line of roles. With `open` ({ on, press }) it is a button that shows the role's work under its row. */
+const stopOf = (cls, open, ...content) => {
+  const mark = h('i', { class: 'stop', 'aria-hidden': 'true' }, /^(done|council|judge j-done)$/.test(cls) ? icon('check') : null);
+  return open ? h('button', { class: 'pipe ' + cls, 'aria-expanded': String(open.on), title: open.on ? 'もう一度押すと閉じます' : '押すと、この役の作業を下に出します', onclick: open.press }, mark, content) : h('div', { class: 'pipe ' + cls }, mark, content);
+};
 
 const STEP = { done: '済', now: '動作中', todo: 'これから', failed: '途中で止まった' };
 /** One council: why it met, where it is, and one column per member (first answer, answer after reading the others) plus the chair. */
@@ -237,7 +249,7 @@ function councilCard(c) {
   const phase = (xs) => (xs.every((x) => x.state === 'done') ? 'done' : xs.some((x) => x.state === 'now') ? 'now' : xs.some((x) => x.state === 'failed') ? 'failed' : xs.some((x) => x.state === 'done') ? 'now' : 'todo');
   const phases = [['それぞれが答える', phase(c.members.map((m) => m.first))], ['他の答えを読んで答え直す', phase(c.members.map((m) => m.final))], ...(c.dissent ? [['反証役が崩しにいく', phase([c.dissent.answer])]] : []), ['議長がまとめる', phase([c.chair.answer])],
     ['決定を設計役へ渡す', c.live ? 'todo' : 'done']];
-  const strip = h('div', { class: 'pipes' }, phases.map(([label, st]) => h('div', { class: 'pipe ' + (st === 'done' ? 'done' : st === 'now' && c.live ? 'current' : st === 'failed' ? 'failed' : 'todo') }, h('b', {}, label), h('span', { class: 'small muted' }, STEP[st]))));
+  const strip = h('div', { class: 'pipes' }, phases.map(([label, st]) => stopOf(st === 'done' ? 'done' : st === 'now' && c.live ? 'current' : st === 'failed' ? 'failed' : 'todo', null, h('b', {}, label), h('span', { class: 'small muted' }, STEP[st]))));
   const ans = (title, a, extra) => h('div', { class: 'ans a-' + a.state }, h('div', { class: 'small muted' }, `${title}・${STEP[a.state]}`), a.gist ? h('div', {}, a.gist) : null, extra);
   const changed = (a) => a.changed === null || a.changed === undefined ? null : h('div', { class: 'small ' + (a.changed ? 'warn' : 'muted') }, a.changed ? '考えを変えた' : '考えは変えていない', a.why ? `：${a.why}` : '');
   const cols = h('div', { class: 'council-cols' },
@@ -252,16 +264,22 @@ function councilCard(c) {
 
 const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regression: '後退', stalled: '行き詰まり', limit: '上限' };
 const blockNote = (r) => (r.discarded ? '捨ててやり直し' : r.escapes ? '安全のため停止' : r.endReason === 'timeout' ? '時間切れ' : /budget/.test(r.endReason) ? '費用切れで途中まで' : '');
-const doneBlock = (r) => h('div', { class: 'pipe ' + (r.discarded ? 'todo' : r.escapes || r.failed || r.endReason === 'timeout' || r.endReason === 'no-result' || /budget/.test(r.endReason) ? 'failed' : 'done'), title: END[r.endReason] || r.endReason }, h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`), blockNote(r) ? h('span', { class: 'small' }, blockNote(r)) : null);
-/** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. */
-function pipeline(s, active, running, models, efforts) {
+/** The log a finished role left, named like its record. */
+const logOf = (r) => (r.recordPath || '').split('/').pop().replace(/\.record\.json$/, '');
+const doneBlock = (r, open) => stopOf(r.discarded ? 'todo' : r.escapes || r.failed || r.endReason === 'timeout' || r.endReason === 'no-result' || /budget/.test(r.endReason) ? 'failed' : 'done', open(logOf(r)), h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`), blockNote(r) ? h('span', { class: 'small' }, blockNote(r)) : null);
+/** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. `sel`: { key, press(key), panel, drawn } — the open stop, what stands under its row, and the set that gets every stop drawn. */
+function pipeline(s, active, running, models, efforts, sel) {
   if (!s) return null;
   const c = s.config || {};
   const activeRole = active.length ? active[0].role : null; // side by side they are all of one step
   const COUNCIL = ['council', 'dissent', 'chair'];
-  const todo = (r) => h('div', { class: 'pipe todo' }, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r]), effortNote(efforts[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
-  const one = (a) => h('div', { class: 'pipe current' }, h('b', {}, seatName(a)), h('span', { class: 'small' }, modelName(a.model), a.model ? effortNote(efforts[a.role]) : null), h('span', { class: 'small muted' }, `${a.checking ? '確認中' : '動作中'} ${mins(Date.now() - a.startedAt)}`));
-  const current = () => (active.length > 1 ? h('div', { class: 'pipe-team', title: '同時に動いている役' }, active.map(one)) : one(active[0]));
+  const open = (key) => (key ? { on: sel.key === key, press: () => sel.press(key) } : null);
+  /** One round: its stops, and under them the work of the one that is open. */
+  const row = (label, blocks, keys) => keys.forEach((k) => sel.drawn.add(k)) ?? h('div', { class: 'pipe-row' }, h('span', { class: 'round small muted' }, label), h('div', { class: 'grow' }, h('div', { class: 'pipes' }, blocks), sel.panel && keys.includes(sel.key) ? sel.panel : null));
+  const live = active.map((a) => a.log);
+  const todo = (r) => stopOf('todo', null, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r]), effortNote(efforts[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
+  const one = (a) => stopOf('current', open(a.log), h('b', {}, seatName(a)), h('span', { class: 'small' }, modelName(a.model), a.model ? effortNote(efforts[a.role]) : null), h('span', { class: 'small muted' }, `${a.checking ? '確認中' : '動作中'} ${mins(Date.now() - a.startedAt)}`));
+  const current = () => active.map(one); // more than one: they work side by side
   const plan = isInspect(s) ? [...(c.reviewers ? c.reviewers.map((r) => 'review-' + r) : ['inspect']), 'verify'] : c.singleBuilder || !c.coder ? ['build', ...(c.lenses && c.lenses.codeReview ? ['lens-code-review', 'fix'] : []), 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
   const rows = [];
   const rounds = new Map();
@@ -272,25 +290,26 @@ function pipeline(s, active, running, models, efforts) {
   for (const [round, runs] of [...rounds].sort((x, y) => x[0] - y[0])) {
     // A council is one block however many member runs it took.
     const isCouncil = (r) => COUNCIL.includes(r.role);
-    const council = (s.councils || []).filter((cc) => cc.round === round).map((cc) => h('div', { class: 'pipe council', title: '行き詰まりの兆しがあったので、巡の前に複数の委員で進め方を相談しました' }, h('b', {}, '✓ 評議会'), h('span', { class: 'small muted' }, `委員 ${cc.members.length}人・${usd(cc.costUsd)}`)));
-    if (s.councilNow && s.councilNow.round === round) council.push(h('div', { class: 'pipe current' }, h('b', {}, '評議会'), h('span', { class: 'small' }, `開催中・委員 ${s.councilNow.members.length}人`)));
-    const blocks = council.concat(runs.filter((r) => !isCouncil(r)).map((r) => doneBlock(r)));
+    const council = (s.councils || []).filter((cc) => cc.round === round).map((cc) => stopOf('council', open(`council-${round}`), h('b', {}, '評議会'), h('span', { class: 'small muted' }, `委員 ${cc.members.length}人・${usd(cc.costUsd)}`)));
+    if (s.councilNow && s.councilNow.round === round) council.push(stopOf('current', open(`council-${round}`), h('b', {}, '評議会'), h('span', { class: 'small' }, `開催中・委員 ${s.councilNow.members.length}人`)));
+    const blocks = council.concat(runs.filter((r) => !isCouncil(r)).map((r) => doneBlock(r, open)));
+    const keys = [`council-${round}`, ...runs.map(logOf)];
     const att = (s.attempts || []).filter((a) => a.round === round).pop();
     if (round === last && running && activeRole && round > 0) {
-      if (!COUNCIL.includes(activeRole)) blocks.push(current());
+      if (!COUNCIL.includes(activeRole)) { blocks.push(...current()); keys.push(...live); }
       const seen = new Set(runs.map((r) => r.role).concat(active.map((a) => a.role)));
       const at = COUNCIL.includes(activeRole) ? -1 : Math.max(...active.map((a) => plan.indexOf(a.role)));
       for (const p of plan.slice(at + 1)) if (!seen.has(p)) blocks.push(todo(p));
     }
-    if (att && att.judgement) blocks.push(h('div', { class: 'pipe judge j-' + att.judgement.state }, h('b', {}, '判定'), h('span', { class: 'small' }, `${JUDGE[att.judgement.state] || att.judgement.state}・合格 ${att.judgement.passCount}`)));
-    rows.push(h('div', { class: 'pipe-row' }, h('span', { class: 'round small muted' }, round === 0 ? '開始前' : `${round}巡`), h('div', { class: 'pipes' }, blocks)));
+    if (att && att.judgement) blocks.push(stopOf('judge j-' + att.judgement.state, null, h('b', {}, '判定'), h('span', { class: 'small' }, `${JUDGE[att.judgement.state] || att.judgement.state}・合格 ${att.judgement.passCount}`)));
+    rows.push(row(round === 0 ? '開始前' : `${round}巡`, blocks, keys));
   }
   // A round that has started but has no finished role yet.
   if (running && activeRole && activeRole !== 'learn' && !rounds.has(last + 1) && (s.attempts || []).every((a) => a.judgement)) {
-    const blocks = [current(), ...plan.slice(plan.indexOf(activeRole) + 1).map(todo)];
-    rows.push(h('div', { class: 'pipe-row' }, h('span', { class: 'round small muted' }, `${last + 1}巡`), h('div', { class: 'pipes' }, blocks)));
+    const blocks = [...current(), ...plan.slice(plan.indexOf(activeRole) + 1).map(todo)];
+    rows.push(row(`${last + 1}巡`, blocks, live));
   }
-  if (after.length || (running && activeRole === 'learn')) rows.push(h('div', { class: 'pipe-row' }, h('span', { class: 'round small muted' }, '終わり'), h('div', { class: 'pipes' }, after.map(doneBlock), running && activeRole === 'learn' ? current() : null)));
+  if (after.length || (running && activeRole === 'learn')) rows.push(row('終わり', [...after.map((r) => doneBlock(r, open)), ...(running && activeRole === 'learn' ? current() : [])], [...after.map(logOf), ...live]));
   return rows.length ? h('div', { class: 'card' }, h('h2', {}, '進み具合'), rows) : null;
 }
 
@@ -478,9 +497,30 @@ async function runView(show, name, id, tab = '') {
     const lastRun = runs.length ? runs[runs.length - 1][1] : null;
     /** Who a log belongs to: a role at work, else the one that ended last. */
     const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
+    // The open stop: the person's choice, else what is at work now. Closing it is a choice too.
+    const stopKey = `${name}|${id}`;
+    const chosen = openStop.has(stopKey) ? openStop.get(stopKey) : liveCouncil ? `council-${liveCouncil.round}` : running && b.active.length ? b.active[0].log : null;
+    const roleWork = async () => {
+      if (!chosen) return null;
+      const c = cv.find((x) => `council-${x.round}` === chosen);
+      if (c) return h('div', { class: 'stop-work' }, councilCard(c));
+      let act = roles.find((x) => x.log === chosen);
+      if (!act) {
+        const key = `${stopKey}|${chosen}`;
+        try { act = roleCache.get(key) ?? (await api('GET', `/api/activity?project=${enc(name)}&id=${enc(id)}&log=${enc(chosen)}`)).roles[0]; } catch (e) { return h('p', { class: 'stop-work small muted' }, `${e.message}。`); }
+        if (!act.running) roleCache.set(key, act);
+      }
+      const run = runs.map(([, r]) => r).find((r) => logOf(r) === chosen);
+      const seat = run ? { ...run, model: model(run.role, run) } : seatOf(act);
+      return activityCard(name, id, act, seat, false, d.skills.seats.find((x) => x.log === chosen), true);
+    };
+    const drawn = new Set();
+    const line = pipeline(s, b.active, running, d.models, d.efforts, { key: chosen, drawn, panel: await roleWork(), press: (key) => { openStop.set(stopKey, chosen === key ? null : key); render(); } });
+    // Work that has no stop on the line (a run that has only just begun) keeps a section of its own.
+    const loose = running && !liveCouncil ? roles.filter((x) => !drawn.has(x.log)) : [];
     show(top, chainNote(name, d.chainOf), heldCard(s?.held), after?.why, d.work && !d.stoppable && (b.status === 'done' || toCheck) ? branchCard(name, id, d.work, toCheck) : null, d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable && b.status !== 'done' && !toCheck ? branchCard(name, id, d.work) : null,
-      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, d.stoppable || !d.project ? null : await nodeCard(name), d.questions && d.questions.length && !d.stoppable && !starting ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
-      isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))), after?.steps);
+      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, d.stoppable || !d.project ? null : await nodeCard(name), d.questions && d.questions.length && !d.stoppable && !starting ? questionsCard(name, id, d.questions, isInspect(s)) : null, line, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
+      isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, ...loose.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))), after?.steps);
     return running || d.stoppable || starting || d.fixes?.chain?.running ? 4000 : 15000;
   }
   show(top,

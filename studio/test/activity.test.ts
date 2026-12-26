@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseActivity, runActivity } from '../src/activity.ts';
+import { defaultOptions } from '../src/projects.ts';
+import { createServer } from '../src/serve.ts';
 
 const line = (o: unknown) => JSON.stringify(o);
 const use = (name: string, input: Record<string, unknown>, parent?: string) => line({ type: 'assistant', parent_tool_use_id: parent ?? null, message: { content: [{ type: 'tool_use', id: 'x', name, input }] } });
@@ -149,4 +151,26 @@ test('activity: a line keeps a reference to its step, and the whole step can be 
   assert.ok(d.output.length < 21_000 && /中略/.test(d.output));
   assert.equal(activityDetail(root, '../x', 'toolu_1'), null);
   assert.equal(activityDetail(root, '03-build', 'nope'), null);
+});
+
+test('GET /api/activity with a log: the work of one ended role; an unknown or odd name is refused', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'act-one-'));
+  const runs = path.join(root, 'projects', 'p');
+  const rounds = path.join(runs, 'runs', 'p-1', 'rounds');
+  fs.mkdirSync(rounds, { recursive: true });
+  fs.writeFileSync(path.join(runs, 'project.json'), JSON.stringify({ schema: 1, name: 'p', title: 'p', createdAt: new Date().toISOString(), workdir: root, runsRoot: runs, options: defaultOptions() }));
+  fs.writeFileSync(path.join(rounds, '01-plan.jsonl'), use('Read', { file_path: `${root}/spec.md` }) + '\n');
+  fs.writeFileSync(path.join(rounds, '01-plan.record.json'), '{}');
+  fs.writeFileSync(path.join(rounds, '02-code.jsonl'), use('Write', { file_path: `${root}/a.ts` }) + '\n');
+  const { server } = createServer({ root, port: 0, spawner: () => 1 });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  try {
+    const get = async (log: string) => { const r = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/activity?project=p&id=p-1&log=${encodeURIComponent(log)}`); return { status: r.status, body: await r.json() as { roles: { log: string; role: string; running: boolean; items: { text: string }[] }[] } }; };
+    const one = await get('01-plan');
+    assert.equal(one.status, 200);
+    assert.deepEqual(one.body.roles.map((x) => [x.log, x.role, x.running]), [['01-plan', 'plan', false]]);
+    assert.match(one.body.roles[0]!.items[0]!.text, /spec\.md/);
+    assert.equal((await get('09-audit')).status, 404);
+    assert.equal((await get('../../project')).status, 404);
+  } finally { server.close(); }
 });
