@@ -151,7 +151,7 @@ export function checkReply(raw: unknown, p: Project): { entry: Omit<ChatEntry, '
   return { entry, problems: [] };
 }
 
-export type ConciergeLaunch = (o: { workdir: string; runsRoot: string; runId: string; role: string; promptFile: string; model: string; budgetUsd: number }) => Promise<RunOutcome>;
+export type ConciergeLaunch = (o: { workdir: string; runsRoot: string; runId: string; role: string; promptFile: string; model: string; budgetUsd: number; web?: boolean }) => Promise<RunOutcome>;
 export interface ConciergeOptions {
   runsRoot: string;
   model: string;
@@ -159,11 +159,11 @@ export interface ConciergeOptions {
   launch: ConciergeLaunch;
 }
 
-/** What came back: its reply.json (null = not readable), or why nothing of it may be used. */
-export type Asked = { raw: unknown; costUsd: number } | { refused: string; costUsd?: number };
+/** What came back: its reply.json (null = not readable) and the record of its work, or why nothing of it may be used. */
+export type Asked = { raw: unknown; costUsd: number; recordPath: string } | { refused: string; costUsd?: number };
 
-/** One question to the concierge, in an empty folder: it reads nothing but its prompt. `dir` keeps the records. */
-export async function askConcierge(o: { dir: string; scratchIn: string; home: string; label: string; at: string; prompt: string; model: string; launch: ConciergeLaunch }): Promise<Asked> {
+/** One question to the concierge, in an empty folder: it reads nothing but its prompt, and the web where `web` is on. `dir` keeps the records. */
+export async function askConcierge(o: { dir: string; scratchIn: string; home: string; label: string; at: string; prompt: string; model: string; launch: ConciergeLaunch; web?: boolean; budgetUsd?: number }): Promise<Asked> {
   const id = `${o.label}-${o.at.replace(/[^0-9]/g, '').slice(0, 14)}`;
   const scratch = path.join(o.scratchIn, id);
   fs.rmSync(scratch, { recursive: true, force: true });
@@ -172,13 +172,13 @@ export async function askConcierge(o: { dir: string; scratchIn: string; home: st
   try {
     const promptFile = path.join(o.dir, `${id}.prompt.txt`);
     fs.writeFileSync(promptFile, frame(o.prompt, { fixed: loadFixedRules(), person: loadInstructions(o.home), projectRules: null, skills: [] }));
-    const res = await o.launch({ workdir: scratch, runsRoot: o.dir, runId: id, role: 'concierge', promptFile, model: o.model, budgetUsd: CHAT_BUDGET_USD });
+    const res = await o.launch({ workdir: scratch, runsRoot: o.dir, runId: id, role: 'concierge', promptFile, model: o.model, budgetUsd: o.budgetUsd ?? CHAT_BUDGET_USD, ...(o.web ? { web: true } : {}) });
     if (res.status === 'preflight-failed') return { refused: '窓口役の事前確認（閉じ込めの確認）が通らなかったので、答えを作っていません。' };
     const costUsd = res.record.costUsd ?? 0;
     if (res.record.escapes.length || !res.record.secretScan.clean) return { refused: '窓口役が閉じ込めの外に触れたか、秘密を残したため、答えを使いません。', costUsd };
     let raw: unknown = null;
     try { raw = JSON.parse(fs.readFileSync(path.join(scratch, 'reply.json'), 'utf8')); } catch { /* the caller says that it was not readable */ }
-    return { raw, costUsd };
+    return { raw, costUsd, recordPath: res.recordPath };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 export const unreadable = (problems: string[]) => `窓口役の答えが読めませんでした（${problems.join('; ')}）。もう一度送ってください。`;

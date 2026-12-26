@@ -120,7 +120,7 @@ const USAGE = `usage:
   studio chat --project RUNS_ROOT [--model M]   (the concierge answers the newest message of the project chat, from a
               digest of the project's state; it may propose a next run, which the person starts in the GUI)
   studio consult [--root DIR] [--model M]        (the same concierge, about a project that does not exist yet: answers the
-              newest message of the talk on the page for a new project, and may draft its fields)
+              newest message of the talk on the page for a new project, may read the web for it, and may draft its fields)
   studio digest --project RUNS_ROOT              (the summarizer turns the copied conversations in RUNS_ROOT/history/raw
               into a history draft for the person to approve)
   studio define --project RUNS_ROOT --request F [--max-cost USD] (the interviewer drafts spec.md and criteria.json from a
@@ -589,7 +589,8 @@ async function main(): Promise<number> {
     const r = roles.concierge ?? roles.dispatch ?? roles.build;
     const launch = (o: Parameters<Launch>[0]) => runRole({ ...cliOf(o.model, r), exec: runProcess, ...o, timeoutMs: 20 * 60_000 });
     if (cmd === 'consult') {
-      const e = await answerConsult({ home: homeDir(v.root), model: v.model ?? r.model, launch });
+      const cfg = webCapable({ ...r, model: v.model ?? r.model }, roles.billing);
+      const e = await answerConsult({ home: homeDir(v.root), model: cfg.model, launch: (o) => runRole({ ...cliOf(cfg.model, r, roles), exec: runProcess, ...o, timeoutMs: 10 * 60_000 }) });
       console.log(e ? `${e.from}: ${e.text.slice(0, 200)}` : 'the talk was closed meanwhile; the answer is not kept');
       return e?.from === 'concierge' ? 0 : 3;
     }

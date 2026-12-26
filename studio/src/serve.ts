@@ -47,7 +47,7 @@ import { raisable, REOPENABLE, type LoopState } from './loopState.ts';
 import { builtOver, checkNextRun, isInspection, nextArgs, nextSteps, prepareNextRun, startable, takenFile } from './nextRun.ts';
 import { playbook } from './catalog.ts';
 import { REVIEWERS } from './review.ts';
-import { askConsult, clearTalk, consultDir, consultGui, handOver, readTalk } from './consult.ts';
+import { askConsult, clearTalk, consultDir, consultGui, handOver, lookingUp, readTalk } from './consult.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
 import { approveDefinition, approveHistory, defineDir, defineDraft, givenDir } from './drafts.ts';
 import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, sourceOf } from './transcripts.ts';
@@ -652,7 +652,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       return { project: p, define: !!wish };
     },
     // ---- talking a new project over, before it exists ----
-    'GET /api/consult': () => ({ entries: readTalk(root), thinking: alive(consultGui(root)) }),
+    'GET /api/consult': () => {
+      const thinking = alive(consultGui(root));
+      return { entries: readTalk(root), thinking, looking: thinking ? lookingUp(root) : null };
+    },
     'POST /api/consult': (_q, b) => {
       const text = messageText(b?.text);
       if (alive(consultGui(root))) throw new HttpError(409, '窓口役が前のメッセージに答えています');

@@ -45,16 +45,21 @@ async function consultCard(pay, fields) {
       h('div', { class: 'row' }, put, note));
   }
 
+  /** What it is looking up; changes while the person waits. */
+  const looking = h('span');
+  const showLooking = () => { looking.textContent = talk.looking ? `${talk.looking} ` : ''; };
   function draw() {
+    showLooking();
     const last = talk.entries.at(-1);
     list.replaceChildren(...talk.entries.map((e) => {
       // Only the newest question is still open.
       const b = chatBubble(e === last && !talk.thinking ? e : { ...e, question: undefined }, send);
+      if (e.sources) b.append(h('div', { class: 'small sources' }, '調べたページ: ', e.sources.map((x, i) => [i ? '、' : '', h('a', { href: x.url, target: '_blank', rel: 'noreferrer noopener' }, x.title)])));
       if (e.draft) b.append(draftBox(e.draft));
-      if (e.problems) b.append(h('p', { class: 'small warn' }, '下書きの一部は使えませんでした: ' + e.problems.join(' / ')));
+      if (e.problems) b.append(h('p', { class: 'small warn' }, '返事の一部は使えませんでした: ' + e.problems.join(' / ')));
       return b;
     }));
-    if (talk.thinking) list.append(h('p', { class: 'small muted' }, '窓口役が考えています（数十秒）… ', h('button', { class: 'quiet', onclick: (e) => { e.currentTarget.disabled = true; act('/api/consult-stop'); } }, '止める')));
+    if (talk.thinking) list.append(h('p', { class: 'small muted' }, '窓口役が考えています（数十秒。調べ物をするときは数分）… ', looking, h('button', { class: 'quiet', onclick: (e) => { e.currentTarget.disabled = true; act('/api/consult-stop'); } }, '止める')));
     else if (last?.from === 'person') list.append(h('p', { class: 'small warn' }, '答えが返りませんでした。', h('button', { class: 'quiet', onclick: () => send(last.text) }, 'もう一度聞く')));
     list.hidden = !talk.entries.length; go.disabled = talk.thinking;
     clear.replaceChildren(...(talk.entries.length ? [twoPress('会話を消す', 'もう一度押すと消えます', () => act('/api/consult-clear'), 'quiet')] : []));
@@ -65,13 +70,14 @@ async function consultCard(pay, fields) {
     if (!el.isConnected) return;
     try {
       const next = await api('GET', '/api/consult');
-      if (next.thinking && next.entries.length === talk.entries.length) { setTimeout(news, 2000); return; }
-      talk = next; draw();
+      const same = next.thinking && next.entries.length === talk.entries.length;
+      talk = next;
+      if (same) { showLooking(); setTimeout(news, 2000); } else draw();
     } catch (e) { fail(e); setTimeout(news, 5000); }
   }
 
   const el = h('div', { class: 'card' }, h('h2', {}, 'AI に相談する'),
-    h('p', { class: 'small muted' }, '何を作るかが決まっていなくても、ここで相談しながら決められます。窓口役が読むのは、この会話と下の欄だけです。まとまると下書きを出し、あなたが押すと下の欄に入ります。1回の返事は' + (pay.chat === 'subscription' ? 'サブスクの枠で、最大 $0.30 相当です。' : ' API 利用分で最大 $0.30 です。') + '⌘+Enter で送れます。'),
+    h('p', { class: 'small muted' }, '何を作るかが決まっていなくても、ここで相談しながら決められます。窓口役が読むのは、この会話、下の欄、ウェブのページだけです（調べるときは、検索の言葉が外に出ます）。まとまると下書きを出し、あなたが押すと下の欄に入ります。1回の返事は' + (pay.consult === 'subscription' ? 'サブスクの枠で、最大 $0.60 相当です。' : ' API 利用分で最大 $0.60 です。') + '⌘+Enter で送れます。'),
     list, box, h('div', { class: 'row' }, go, clear, msg));
   draw();
   return { el, talked: () => talk.entries.length > 0 };
