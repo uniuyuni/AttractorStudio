@@ -23,7 +23,7 @@ const git = (cwd: string, args: string[]) => run('git', args, { cwd, env: GIT_EN
 export const SKIP_DIRS = ['node_modules', '.build', '.venv', 'venv', '.pixi', 'DerivedData', '__pycache__', '.gradle', '.tox', '.mypy_cache', '.pytest_cache', '.next', '.cache', '.studio-tmp', '.studio-vm', '.studio-screen', '.studio-tests', '.studio-android'];
 export const MAX_IMPORT_BYTES = 2 * 1024 ** 3;
 
-export interface ImportInput { name: string; source: string; request?: string; options?: Partial<ProjectOptions>; /** Where the copy goes (new or empty); absent = <root>/<name>. */ folder?: string; title?: string; /** Work in the folder itself, no copy. */ inPlace?: boolean }
+export interface ImportInput { name: string; source: string; request?: string; options?: Partial<ProjectOptions>; /** Where the copy goes (new or empty); absent = <root>/<name>. */ folder?: string; title?: string; /** The person's conventions for this project. */ rules?: string; /** Work in the folder itself, no copy. */ inPlace?: boolean }
 export interface ImportResult { project: Project; mode: 'git' | 'copy' | 'inPlace'; notes: string[] }
 export interface ImportSource { path: string; git: boolean; uncommitted: number; bytes: number | null; tooBig: boolean }
 
@@ -74,6 +74,7 @@ export async function importFolder(root: string, input: ImportInput, now = new D
     fs.writeFileSync(path.join(inputsDir(project.runsRoot), 'source.json'), JSON.stringify({ source: src.path, mode, importedAt: now }, null, 2) + '\n');
     const request = input.request?.trim() || '全体を読み、実際に起きる重要な不具合を根拠つきで探してください。コードは変えません。';
     fs.writeFileSync(path.join(inputsDir(project.runsRoot), 'request.md'), request + '\n');
+    if (input.rules?.trim()) fs.writeFileSync(path.join(inputsDir(project.runsRoot), 'rules.md'), input.rules.trim() + '\n');
     fs.writeFileSync(projectFile(project.runsRoot), JSON.stringify(project, null, 2) + '\n');
   };
   if (input.inPlace) {

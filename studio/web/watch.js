@@ -213,7 +213,7 @@ async function renderSide() {
     h('div', { class: 'side-head' }, h('a', { href: '#/', class: 'brand' }, 'AttractorStudio'), h('button', { class: 'icon-button', type: 'button', 'aria-label': '一覧を閉じる', title: '一覧を閉じる', onclick: () => setSide(false, !narrow()) }, icon('menu'))),
     h('nav', { class: 'side-list', 'aria-label': 'プロジェクト' }, nav('#/', 'ホーム', 'home'), h('div', { class: 'side-group row spread' }, pins.length ? 'ピン留め' : 'プロジェクト', h('a', { class: 'icon-button', href: '#/new', title: '新しいプロジェクト', 'aria-label': '新しいプロジェクト' }, icon('plus'))),
       list.length ? null : h('p', { class: 'small muted' }, 'まだありません'), pins.map(row), pins.length && rest.length ? h('div', { class: 'side-group' }, 'そのほか') : null, rest.map(row)),
-    h('nav', { class: 'side-foot', 'aria-label': '共通の設定' }, h('div', { class: 'side-group' }, '共通の設定'), nav('#/ai', 'AI とモデル', 'model'), nav('#/rules', 'ルール', 'plan'), nav('#/skills', 'スキル', 'skill'), nav('#/vms', 'VM', 'screen'), nav('#/import', 'フォルダを取り込む', 'folder'), nav('#/archive', 'アーカイブ', 'archive')));
+    h('nav', { class: 'side-foot', 'aria-label': '共通の設定' }, h('div', { class: 'side-group' }, '共通の設定'), nav('#/ai', 'AI とモデル', 'model'), nav('#/rules', 'ルール', 'plan'), nav('#/skills', 'スキル', 'skill'), nav('#/vms', 'VM', 'screen'), nav('#/archive', 'アーカイブ', 'archive')));
   side.scrollTop = place;
 }
 function initSide() {

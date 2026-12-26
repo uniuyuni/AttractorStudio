@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chooseWorkdir, createBlank, createProject, listProjects, readProject, setTitle } from '../src/projects.ts';
+import { chooseWorkdir, createBlank, createProject, listProjects, readProject, setTitle, inputsDir } from '../src/projects.ts';
 import { studioHome } from '../src/places.ts';
 import { snapshotsRootOf } from '../src/runDir.ts';
 import { approveDefinition, currentDefinition, defineDraft, givenDir } from '../src/drafts.ts';
@@ -138,7 +138,8 @@ test('an imported copy can go to a chosen empty folder, never inside the source'
     const src = path.join(h, 'Projects', 'App'); fs.mkdirSync(src, { recursive: true }); fs.writeFileSync(path.join(src, 'a.txt'), 'a');
     await assert.rejects(importFolder(root, { name: 'app', source: src, folder: path.join(src, 'copy') }), /元のフォルダの中/);
     const dest = path.join(h, 'Work', 'App'); fs.mkdirSync(dest, { recursive: true });
-    const r = await importFolder(root, { name: 'app', source: src, folder: dest, title: 'アプリ' });
+    const r = await importFolder(root, { name: 'app', source: src, folder: dest, title: 'アプリ', rules: '画面の文言は日本語\n' });
+    assert.equal(fs.readFileSync(path.join(inputsDir(r.project.runsRoot), 'rules.md'), 'utf8'), '画面の文言は日本語\n');
     assert.equal(r.project.workdir, dest); assert.equal(r.project.title, 'アプリ');
     assert.equal(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8'), 'a');
     assert.equal(r.project.runsRoot, path.join(root, 'projects', 'app'));

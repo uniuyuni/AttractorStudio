@@ -545,120 +545,6 @@ async function runView(show, name, id, tab = '') {
   return 0; // a page to read: no refresh under the reader's eyes
 }
 
-async function newView(show) {
-  const def = await api('GET', '/api/defaults');
-  const o = def.options;
-  const f = {
-    name: h('input', { type: 'text', placeholder: '例: color-enhancer（英小文字・数字・ハイフン）' }),
-    title: h('input', { type: 'text', maxlength: '60', placeholder: '任意。画面に出す名前（日本語可、あとから変えられます）' }),
-    folder: h('input', { type: 'text', placeholder: `任意。絶対パス。空なら ${def.workBase}/<名前> に新しく作ります` }),
-    wish: h('textarea', { placeholder: '任意。作りたいもの、直したいこと（ざっくりで構いません）。書くと、聞き取り役が仕様と合格基準の草案を書き、あなたが直して承認します。' }),
-    spec: h('textarea', { placeholder: '任意。何を作るか。入力、出力、守るべきこと、作ってはいけないもの。書きかけでも構いません。' }),
-    rules: h('textarea', { placeholder: '任意。このプロジェクトだけの決まり（使う言語や道具、テストの流儀など）。' }),
-    build: ownModelSelect(def, '', def.roles.build), coder: ownModelSelect(def, '', def.roles.coder ?? def.roles.build), audit: ownModelSelect(def, '', def.roles.audit),
-    single: h('input', { type: 'checkbox', checked: o.singleBuilder }), specReview: h('input', { type: 'checkbox', checked: o.specReview }), council: h('input', { type: 'checkbox', checked: o.council !== false }), codeReview: h('input', { type: 'checkbox', checked: o.codeReview }),
-    cap: h('input', { type: 'number', class: 'narrow', min: '0.5', max: '100', step: '0.5', value: String(o.maxCostUsd) }),
-    rounds: h('input', { type: 'number', class: 'narrow', min: '1', max: '10', step: '1', value: String(o.maxRounds) }),
-    allowRead: h('textarea', { class: 'short' }), cmds: h('input', { type: 'text', value: o.requireCmds.join(', ') }),
-  };
-  f.preset = presetSelect(def, '', { build: f.build, coder: f.coder, audit: f.audit });
-  f.kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox', checked: (o.toolkits || []).includes(k.name) }), detail: k.detail }));
-  f.allowRead.value = o.allowRead.join('\n');
-  f.allowRead.style.minHeight = '48px';
-
-  const rows = h('tbody');
-  const addRow = (it = { id: '', text: '', how: '', required: true }) => {
-    const tr = h('tr', {},
-      h('td', {}, h('input', { type: 'text', value: it.id, placeholder: 'F1' })), h('td', {}, h('input', { type: 'text', value: it.text, placeholder: '満たすべきこと' })),
-      h('td', {}, h('input', { type: 'text', value: it.how, placeholder: '確かめ方（1行）' })), h('td', {}, h('input', { type: 'checkbox', checked: it.required })),
-      h('td', {}, h('button', { onclick: () => tr.remove() }, '削除')));
-    rows.append(tr);
-  };
-  addRow();
-  const specFile = readButton('.md,.txt', (t) => { f.spec.value = t; plan(); });
-  const err = h('p', { class: 'err' });
-  const critFile = readButton('.json', (t) => {
-    try { const c = JSON.parse(t); rows.replaceChildren(); for (const it of c.items || []) addRow(it); err.textContent = ''; plan(); } catch (e) { err.textContent = 'criteria.json を読めません: ' + e.message; }
-  });
-  const items = () => [...rows.children].map((tr) => { const i = tr.querySelectorAll('input'); return { id: i[0].value.trim(), text: i[1].value.trim(), how: i[2].value.trim(), required: i[3].checked }; }).filter((x) => x.id || x.text);
-
-  // What pressing the button will do, from what is filled in: said before it is pressed.
-  const what = h('p', { class: 'small' });
-  const submit = h('button', { class: 'primary' }, 'プロジェクトを作成');
-  let armed = false;
-  const plan = () => {
-    armed = false;
-    const wish = !!f.wish.value.trim(); const spec = !!f.spec.value.trim(); const crit = items().length > 0;
-    what.className = 'small';
-    if (wish && spec && crit) { what.textContent = '仕様と合格基準でプロジェクトを作り、聞き取り役が要望をもとに仕様を詰めた草案を書きます。草案を承認するまでは、書いた仕様のまま作ることもできます。'; submit.textContent = '作成して草案を作る'; }
-    else if (wish && spec) { what.textContent = '書きかけの仕様と要望から、聞き取り役が仕様と合格基準の草案を書きます。直して承認すると作れるようになります。'; submit.textContent = '作成して草案を作る'; }
-    else if (wish) { what.textContent = '要望から、聞き取り役が仕様と合格基準の草案を書きます。直して承認すると作れるようになります。'; submit.textContent = '作成して草案を作る'; }
-    else if (spec && crit) { what.textContent = '仕様と合格基準でプロジェクトを作ります。すぐに「実行する」で作れます。'; submit.textContent = 'プロジェクトを作成'; }
-    else if (spec) { what.textContent = '合格基準が無いときは、要望も書いてください（聞き取り役が合格基準を作ります）。'; what.className = 'small warn'; submit.textContent = 'プロジェクトを作成'; }
-    else { what.textContent = '要望か仕様のどちらか（両方でも）を書いてください。'; what.className = 'small muted'; submit.textContent = 'プロジェクトを作成'; }
-  };
-  for (const el of [f.wish, f.spec]) el.addEventListener('input', plan);
-  rows.addEventListener('input', plan);
-  plan();
-
-  submit.addEventListener('click', async () => {
-    const wish = f.wish.value.trim();
-    if (wish && !armed) { armed = true; submit.textContent = '作成して、' + payAsk((def.presets.find((p) => p.id === f.preset.value) || def).pay.draft, '1', '草案を作る'); return; }
-    const its = items();
-    const name = f.name.value.trim();
-    const body = {
-      name, title: f.title.value, folder: f.folder.value.trim(), wish, spec: f.spec.value, rules: f.rules.value,
-      criteria: its.length ? JSON.stringify({ schema: 1, title: name || 'project', items: its }) : '',
-      options: {
-        preset: f.preset.value, buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), singleBuilder: f.single.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked, council: f.council.checked,
-        maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value),
-        allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
-        toolkits: f.kits.filter((k) => k.box.checked).map((k) => k.name),
-      },
-    };
-    submit.disabled = true; err.textContent = '';
-    try {
-      const r = await api('POST', '/api/projects-new', body);
-      if (r.define) {
-        try { await api('POST', '/api/next', { project: name, proposal: { playbook: 'define', title: '案件定義', request: wish, maxCostUsd: 1 } }); }
-        catch (e) { flash = `プロジェクトは作りましたが、草案の作成を始められませんでした: ${e.message}（「実行する」で案件定義を選ぶと始められます）`; }
-      }
-      location.hash = `#/p/${encodeURIComponent(name)}`;
-      renderSide();
-    } catch (e) { err.textContent = e.message; submit.disabled = false; plan(); }
-  });
-
-  show(crumbs(['新しいプロジェクト']), h('h1', {}, '新しいプロジェクト'),
-    h('p', { class: 'small muted' }, '要望と仕様は両方書けます。仕様と合格基準がそろっていれば、すぐ作れるプロジェクトになります。要望を書くと、聞き取り役が（仕様があればそれをもとに）草案を書き、あなたが直して承認します。手元に既にあるフォルダは ', h('a', { href: '#/import' }, '「フォルダを取り込む」'), ' から写して登録します。'),
-    h('div', { class: 'card' }, h('h2', {}, '名前と場所'),
-      h('div', { class: 'two' }, h('div', {}, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), f.name), h('div', {}, h('label', {}, '表示名'), f.title)),
-      h('label', {}, '作業フォルダ'), h('div', { class: 'row field-row' }, f.folder, chooseButton(f.folder, { message: '作業フォルダを選んでください（新しく作ることもできます）' })),
-      h('p', { class: 'small muted' }, `既にファイルがあるフォルダを指定すると、写さずにそのまま使います（実行の前に git の状態を確かめ、今のブランチにコミットを積みます）。記録は ${def.workBase}/<名前>-studio-runs に入ります。`)),
-    h('div', { class: 'card' }, h('h2', {}, '作りたいもの'), h('label', {}, '要望'), f.wish,
-      h('div', { class: 'row spread' }, h('label', {}, '仕様'), specFile), f.spec),
-    h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h2', {}, '合格基準'), critFile),
-      h('p', { class: 'small muted' }, '「完了」の意味です。監査役が1項目ずつ、確かめ方に書いた方法で判定します。必須の項目がすべて合格すると完了です。要望を書いたときは空でも構いません（聞き取り役が書きます）。'),
-      h('table', { class: 'crit' }, h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, '内容'), h('th', {}, '確かめ方'), h('th', {}, '必須'), h('th'))), rows),
-      h('button', { onclick: () => addRow() }, '行を追加')),
-    h('div', { class: 'card' }, h('h2', {}, 'プロジェクトの決まり'), f.rules,
-      h('p', { class: 'small muted' }, '言語ごとの書き方やフォルダ構成は、', h('a', { href: '#/rules' }, 'ルール'), 'の画面で共通に決められます。作ったあと、プロジェクトの設定で変えることもできます。')),
-    h('div', { class: 'card' }, h('h2', {}, '進め方'),
-      h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
-      h('label', {}, 'モデルの組み合わせ'), f.preset,
-      h('div', { class: 'two' }, h('div', {}, h('label', {}, '設計（作る役）のモデル'), f.build), h('div', {}, h('label', {}, 'コーディングのモデル'), f.coder)),
-      h('label', {}, '監査のモデル'), f.audit,
-      h('label', { class: 'check' }, f.council, '行き詰まったら評議会を開く（横ばい、居座る指摘、後退、設計役の申し出。委員が答え、反証役が弱点を突き、議長が決めます。1回 最大 $3.5、1実行で2回まで）'),
-      h('label', { class: 'check' }, f.specReview, '開始前に仕様レビュー（EGM、1回 約2ドル）'),
-      h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー（ponytail、1回 約0.3ドル）'),
-      h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds),
-      h('label', {}, '読み取り専用で見せるフォルダ（道具の置き場。1行に1つ）'), f.allowRead, chooseButton(f.allowRead, { kind: 'any', message: '役に読み取り専用で見せるフォルダを選んでください', start: ' ', put: addLine }),
-      h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
-      h('label', {}, '道具の組（選んだ道具に要る場所とライブラリの取得先だけを開けます。ホームフォルダは読めないまま、API キーは役のコマンドから見えません）'),
-      ...f.kits.map((k) => h('label', { class: 'check' }, k.box, k.detail))),
-    what, err, submit);
-  return 0;
-}
-
 // ---- routing -----------------------------------------------------------------------------------------------------
 
 /** Which render is the newest: a slow answer for a page the person has left must not replace the page they are on. */
@@ -677,8 +563,7 @@ async function render(auto = false) {
   try {
     versionBanner();
     renderSide();
-    if (parts[0] === 'new') again = await newView(shown);
-    else if (parts[0] === 'import') again = await importView(shown);
+    if (parts[0] === 'new') again = await newView(shown, parts[1]);
     else if (parts[0] === 'vms') again = await vmsView(shown);
     else if (parts[0] === 'archive') again = await archiveView(shown);
     else if (parts[0] === 'ai') again = await aiView(shown);

@@ -612,7 +612,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       try { return await describeSource(q.get('source') ?? '', root); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
     'POST /api/import': async (_q, b) => {
-      try { return await importFolder(root, { name: b?.name, source: b?.source, request: typeof b?.request === 'string' ? b.request : undefined, options: b?.options ?? {}, folder: typeof b?.folder === 'string' && b.folder.trim() ? b.folder.trim() : undefined, title: typeof b?.title === 'string' ? b.title : undefined, inPlace: b?.inPlace === true }); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      try { return await importFolder(root, { name: b?.name, source: b?.source, request: typeof b?.request === 'string' ? b.request : undefined, options: b?.options ?? {}, folder: typeof b?.folder === 'string' && b.folder.trim() ? b.folder.trim() : undefined, title: typeof b?.title === 'string' ? b.title : undefined, rules: typeof b?.rules === 'string' ? b.rules : undefined, inPlace: b?.inPlace === true }); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
     // One form for a new project: a name, an optional display name and work folder, and a wish, a specification, or both.
     // Specification and criteria -> a project that can be built now; a wish as well -> the interviewer refines them.
@@ -867,7 +867,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app|icons|panels|setup|rules|watch|project|usage|archive|result|skilluse)\.js$|^\/style\.css$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|icons|panels|create|setup|rules|watch|project|usage|archive|result|skilluse)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];

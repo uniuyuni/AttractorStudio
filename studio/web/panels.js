@@ -352,42 +352,6 @@ async function defineCard(name) {
     h('h3', {}, '仕様'), spec, h('h3', {}, '合格基準（JSON）'), crit, h('div', { class: 'row' }, approve, msg));
 }
 
-// ---- import a folder ----
-
-async function importView(show) {
-  const def = await api('GET', '/api/defaults');
-  const src = h('input', { type: 'text', placeholder: '/Users/you/Projects/App' });
-  const name = h('input', { type: 'text', placeholder: '英小文字・数字・ハイフン（例: app）' });
-  const req = h('textarea', { class: 'short', placeholder: '任意。最初の点検で見てほしいこと（空なら全体を点検）' });
-  const title = h('input', { type: 'text', maxlength: '60', placeholder: '任意。画面に出す名前（日本語可、あとから変えられます）' });
-  const folder = h('input', { type: 'text', placeholder: `任意。写しを置く場所（絶対パス、新しいか空のフォルダ）。空なら ${def.workBase}/<名前>` });
-  const inPlace = h('input', { type: 'checkbox' });
-  inPlace.addEventListener('change', () => { folder.disabled = inPlace.checked; go.textContent = inPlace.checked ? 'このフォルダで登録する' : '写して登録する'; });
-  const kits = (def.toolkits || []).map((k) => ({ name: k.name, box: h('input', { type: 'checkbox' }), detail: k.detail }));
-  const info = h('div', { class: 'small' });
-  const check = h('button', { onclick: async () => {
-    info.textContent = '確かめています…'; info.className = 'small';
-    try {
-      const r = await api('GET', `/api/import-check?source=${enc(src.value.trim())}`);
-      if (!name.value) name.value = r.path.split('/').pop().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-      info.textContent = r.git ? `git のフォルダです。履歴ごと写し、元へのつながり（リモート）は外します。${r.uncommitted ? `未コミットの変更 ${r.uncommitted} 件は写りません（先にコミットしてください）。` : ''}` : `git ではないフォルダです。キャッシュとビルドの出力を除いて写します（約 ${Math.round(r.bytes / 1024 / 1024)} MB）。${r.tooBig ? ' 大きすぎるため写せません。' : ''}`;
-    } catch (e) { info.textContent = e.message; info.className = 'err'; }
-  } }, '確かめる');
-  const msg = h('p', { class: 'small' });
-  const go = h('button', { class: 'primary', onclick: async () => {
-    go.disabled = true; msg.textContent = inPlace.checked ? '登録しています…' : '写しています（大きいフォルダは数分）…'; msg.className = 'small';
-    try {
-      const r = await api('POST', '/api/import', { name: name.value.trim(), title: title.value, folder: inPlace.checked ? '' : folder.value.trim(), inPlace: inPlace.checked, source: src.value.trim(), request: req.value, options: { toolkits: kits.filter((k) => k.box.checked).map((k) => k.name) } });
-      location.hash = `#/p/${enc(r.project.name)}`;
-    } catch (e) { msg.textContent = e.message; msg.className = 'err'; go.disabled = false; }
-  } }, '写して登録する');
-  show(crumbs(['フォルダを取り込む']), h('h1', {}, '既存のフォルダを取り込む'),
-    h('p', { class: 'small muted' }, `元のフォルダは読むだけで変えません。写しは ${def.workBase}/<名前>（または指定した場所）に置き、役はその写しだけで作業します。登録すると、点検・小さな修正・リファクタリング・テスト追加・構成整理・診断を始められます。`),
-    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row field-row' }, src, chooseButton(src, { message: '取り込むフォルダを選んでください' }), check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', { class: 'check' }, inPlace, '写さずに、このフォルダで直接作業する（実行の前に git の状態を確かめ、今のブランチにコミットを積みます。登録したあと「実行する」で、実行ごとに専用のブランチを作る設定にもできます）'), h('label', {}, '写しを置く場所'), h('div', { class: 'row field-row' }, folder, chooseButton(folder, { message: '写しを置く空のフォルダを選んでください（新しく作ることもできます）' })), h('label', {}, '最初の点検で見てほしいこと'), req,
-      h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)), go, msg));
-  return 0;
-}
-
 // ---- VMs ----
 
 const vmLogsOpen = new Set();
