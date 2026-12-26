@@ -132,12 +132,15 @@ const helperStop = (name, what) => h('button', { class: 'quiet', onclick: async 
 const chatDrafts = {};
 /** Where the person had scrolled to in a project's chat, and how long it was then. */
 const chatPlace = {};
+const THINKING = '窓口役が考えています（数十秒。調べ物をするときは数分）… ';
+const ANSWER_COST = (pay) => (pay.chat === 'subscription' ? 'サブスクの枠で、最大 $0.60 相当です。' : ' API 利用分で最大 $0.60 です。');
 /** One message: who, when, the text (or `link` for a run), and its question as buttons that send the choice. */
 function chatBubble(e, send, link = null) {
   const who = e.from === 'person' ? 'あなた' : e.from === 'concierge' ? '窓口役' : '進行役';
   const body = h('div', { class: 'bubble b-' + e.from },
     h('div', { class: 'small muted' }, `${who} ・ ${new Date(e.at).toLocaleString('ja-JP')}${e.costUsd ? ` ・ ${usd(e.costUsd)}` : ''}${e.toRun ? ` ・ ${e.toRun} にも伝えた` : ''}`),
     link ?? h('div', { class: 'plain' }, e.text));
+  if (e.sources) body.append(h('div', { class: 'small sources' }, '調べたページ: ', e.sources.map((x, i) => [i ? '、' : '', h('a', { href: x.url, target: '_blank', rel: 'noreferrer noopener' }, x.title)])));
   if (e.question) body.append(h('div', { class: 'q' }, h('b', {}, e.question.q), h('div', { class: 'row' }, e.question.options.map((o) => h('button', { onclick: () => send(o) }, o)))));
   return body;
 }
@@ -147,11 +150,11 @@ async function chatCard(name, pay) {
   for (const [i, e] of c.entries.entries()) {
     const body = chatBubble(e, send, e.run ? h('a', { href: `#/r/${enc(name)}/${enc(e.run.id)}` }, e.text) : null);
     if (e.proposal) body.append(proposalCard(name, e.proposal, `chat|${i}`, pay, null, true));
-    if (e.problems) body.append(h('p', { class: 'small warn' }, '提案は使えませんでした: ' + e.problems.join(' / ')));
+    if (e.problems) body.append(h('p', { class: 'small warn' }, '返事の一部は使えませんでした: ' + e.problems.join(' / ')));
     list.append(body);
   }
   if (!c.entries.length) list.append(h('p', { class: 'muted small' }, 'まだ会話はありません。「次はこうしたい」「この指摘はどういう意味？」などを書くと、窓口役が今の状態を読んで答え、必要なら次の実行を提案します。'));
-  if (c.thinking) list.append(h('p', { class: 'small muted' }, '窓口役が考えています（数十秒）… ', helperStop(name, 'chat')));
+  if (c.thinking) list.append(h('p', { class: 'small muted' }, THINKING, c.looking ? `${c.looking} ` : null, helperStop(name, 'chat')));
   // The newest message is at the bottom: go there when something new came, otherwise stay where the person was reading.
   const size = c.entries.length + (c.thinking ? 1 : 0);
   requestAnimationFrame(() => { const at = chatPlace[name]; list.scrollTop = at && at.size === size ? at.top : list.scrollHeight; list.addEventListener('scroll', () => { chatPlace[name] = { size, top: list.scrollTop }; }); });
@@ -167,8 +170,8 @@ async function chatCard(name, pay) {
     msg.textContent = '送っています…';
     try { await api('POST', '/api/chat', { project: name, text: t, toRun: toRun.checked }); chatDrafts[name] = ''; render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   }
-  return h('div', { class: 'card' }, h('h2', {}, 'チャット（窓口役）'),
-    h('p', { class: 'small muted' }, '窓口役は安いモデルで、プロジェクトの状態の要約だけを読みます（コードは読まず、コマンドも動かしません）。1回の返事は' + (pay.chat === 'subscription' ? 'サブスクの枠で、最大 $0.30 相当です。' : ' API 利用分で最大 $0.30 です。') + '実行は提案カードから、あなたが2度押しで始めます。⌘+Enter で送れます。'),
+  return h('div', { class: 'card', 'data-thinking': c.thinking }, h('h2', {}, 'チャット（窓口役）'),
+    h('p', { class: 'small muted' }, '窓口役は安いモデルで、プロジェクトの状態の要約とウェブのページだけを読みます（コードは読まず、コマンドも動かしません。調べるときは、検索の言葉が外に出ます）。1回の返事は' + ANSWER_COST(pay) + '実行は提案カードから、あなたが2度押しで始めます。⌘+Enter で送れます。'),
     list, box,
     h('div', { class: 'row' }, h('button', { class: 'primary', disabled: c.thinking, onclick: () => send() }, '送る'),
       c.runningRun ? h('label', { class: 'check' }, toRun, `実行中の ${c.runningRun} にも伝える（次の役から仕様の一部として渡ります）`) : null, msg));

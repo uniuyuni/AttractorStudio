@@ -1,32 +1,26 @@
 /**
  * Talking a new project over before it exists. The same confined concierge as in the project chat, asked with another
  * prompt: it sees the talk and what stands in the fields of the page, and may answer with a draft of those fields. Only
- * the person's press puts a draft into the page. It may look things up: it runs in the web profile of the external
- * researcher (search and page reading, no shell, nothing outside its empty folder). When the project is made, the talk moves into its chat.
+ * the person's press puts a draft into the page. It may look things up
+ * (lookup.ts). When the project is made, the talk moves into its chat.
  *
  *   person's message + the page's fields -> <home>/cache/consult -> `studio consult` -> reply.json -> talk.jsonl
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { appendChat, askConcierge, MAX_MESSAGE, questionOf, unreadable, type ChatEntry, type ConciergeLaunch } from './chat.ts';
-import { parseClaudeLog } from './adapters/claude.ts';
 import { parseCriteria, renderCriteria, type CriterionItem } from './criteria.ts';
+import { checkSources, lookupRules } from './lookup.ts';
 import { cacheDir, writeJson } from './places.ts';
 import { NAME_RE } from './projects.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
-import { layout } from './runDir.ts';
 
 /** The fields of the page that a draft can fill. Only what is there is meant to change. */
 export interface Draft { name?: string; title?: string; wish?: string; spec?: string; criteria?: CriterionItem[] }
-export interface ConsultEntry extends Omit<ChatEntry, 'proposal' | 'run' | 'toRun'> { draft?: Draft; sources?: Source[] }
-/** A page the answer rests on. */
-export interface Source { title: string; url: string }
+export interface ConsultEntry extends Omit<ChatEntry, 'proposal' | 'run' | 'toRun'> { draft?: Draft }
 
 const LIMITS = { title: 60, wish: MAX_MESSAGE, spec: 20_000 } as const;
 const MAX_CRITERIA = 30;
-const MAX_SOURCES = 8;
-/** Reading pages costs more than talking. */
-export const CONSULT_BUDGET_USD = 0.6;
 
 export const consultDir = (home: string) => path.join(cacheDir(home), 'consult');
 export const consultGui = (home: string) => path.join(consultDir(home), 'gui.json');
@@ -51,27 +45,9 @@ export function clearTalk(home: string): void { for (const f of [talkFile(home),
 
 /** The talk goes into the chat of the project that came out of it. */
 export function handOver(home: string, runsRoot: string): void {
-  for (const { at, from, text, costUsd } of readTalk(home)) appendChat(runsRoot, { at, from, text, ...(costUsd === undefined ? {} : { costUsd }) });
+  for (const { at, from, text, sources, costUsd } of readTalk(home)) appendChat(runsRoot, { at, from, text, ...(sources ? { sources } : {}), ...(costUsd === undefined ? {} : { costUsd }) });
   clearTalk(home);
 }
-
-/** The web calls of an answer, from its log: what it searched for and the pages it really opened. */
-function webCalls(log: string): { opened: string[]; now: string | null } {
-  let text: string;
-  try { text = fs.readFileSync(log, 'utf8'); } catch { return { opened: [], now: null }; }
-  const calls = parseClaudeLog(text).toolCalls.filter((c) => c.name === 'WebSearch' || c.name === 'WebFetch');
-  const last = calls.at(-1);
-  const arg = String((last?.name === 'WebSearch' ? last.input.query : last?.input.url) ?? '').slice(0, 120);
-  return { opened: calls.filter((c) => c.name === 'WebFetch' && !c.isError && !c.permissionDenied).map((c) => String(c.input.url ?? '')), now: last ? `${last.name === 'WebSearch' ? '検索' : 'ページ'}: ${arg}` : null };
-}
-/** What the answer that is being written looks up right now. */
-export function lookingUp(home: string): string | null {
-  const runs = path.join(consultDir(home), 'runs');
-  let id: string | undefined;
-  try { id = fs.readdirSync(runs).sort().at(-1); } catch { return null; }
-  return id ? webCalls(layout.roundLog({ root: path.join(runs, id), id }, 1, 'concierge')).now : null;
-}
-const samePage = (u: string) => u.replace(/#.*$/, '').replace(/\/$/, '');
 
 /** What the page sent: taken as text, never refused (half-filled rows are normal while the person is still writing). */
 function readForm(raw: any): Draft {
@@ -88,7 +64,7 @@ export function consultPrompt(talk: ConsultEntry[], form: Draft, today: string):
     `- name: ${form.name || '(empty)'}`, `- title: ${form.title || '(empty)'}`, `\n### wish\n${form.wish || '(empty)'}`, `\n### spec\n${form.spec || '(empty)'}`,
     `\n### criteria\n${form.criteria?.length ? renderCriteria({ schema: 1, title: '', items: form.criteria }) : '(empty)'}`,
   ].join('\n');
-  return renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'consult.md'), 'utf8'), { talk: lines || '(empty)', form: fields, today });
+  return renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'consult.md'), 'utf8'), { talk: lines || '(empty)', form: fields, today, lookup: lookupRules() });
 }
 
 /** Checks reply.json: without "reply" it is unusable; a field of the draft that is wrong is dropped, with its reason; a source counts only when the page was opened. */
@@ -98,11 +74,9 @@ export function checkConsult(raw: unknown, opened: string[] = []): { entry: Omit
   const entry: Omit<ConsultEntry, 'at' | 'from'> = { text: o.reply.trim().slice(0, MAX_MESSAGE) };
   const problems: string[] = [];
   if (o.question !== undefined) { const q = questionOf(o.question); if (q) entry.question = q; else problems.push('質問の形が正しくありません'); }
-  const pages = new Set(opened.map(samePage));
-  const named = (Array.isArray(o.sources) ? o.sources : []).filter((x: any) => typeof x?.url === 'string' && /^https?:\/\//.test(x.url));
-  const sources = named.filter((x: any) => pages.has(samePage(x.url))).slice(0, MAX_SOURCES).map((x: any) => ({ title: String(x.title || x.url).slice(0, 120), url: x.url }));
+  const { sources, problem } = checkSources(o.sources, opened);
   if (sources.length) entry.sources = sources;
-  if (named.some((x: any) => !pages.has(samePage(x.url)))) problems.push('実際には開いていないページが出典に挙がっていたので、除きました');
+  if (problem) problems.push(problem);
   const d = o.draft;
   if (typeof d === 'object' && d !== null) {
     const draft: Draft = {};
@@ -133,11 +107,11 @@ export async function answerConsult(o: { home: string; model: string; launch: Co
   if (last?.from !== 'person') throw new Error('there is no message to answer');
   let form: Draft;
   try { form = JSON.parse(fs.readFileSync(formFile(o.home), 'utf8')) as Draft; } catch { form = {}; }
-  const asked = await askConcierge({ dir: consultDir(o.home), scratchIn: path.join(cacheDir(o.home), 'snapshots'), home: o.home, label: 'consult', at: now(), prompt: consultPrompt(talk, form, now().slice(0, 10)), model: o.model, launch: o.launch, web: true, budgetUsd: CONSULT_BUDGET_USD });
+  const asked = await askConcierge({ dir: consultDir(o.home), scratchIn: path.join(cacheDir(o.home), 'snapshots'), home: o.home, label: 'consult', at: now(), prompt: consultPrompt(talk, form, now().slice(0, 10)), model: o.model, launch: o.launch });
   let entry: ConsultEntry;
   if ('refused' in asked) entry = { at: now(), from: 'studio', text: asked.refused, ...(asked.costUsd === undefined ? {} : { costUsd: asked.costUsd }) };
   else {
-    const chk = checkConsult(asked.raw, webCalls(asked.recordPath.replace(/\.record\.json$/, '.jsonl')).opened);
+    const chk = checkConsult(asked.raw, asked.opened);
     entry = chk.entry ? { at: now(), from: 'concierge', ...chk.entry, costUsd: asked.costUsd } : { at: now(), from: 'studio', text: unreadable(chk.problems), costUsd: asked.costUsd };
   }
   if (readTalk(o.home).at(-1)?.at !== last.at) return null;

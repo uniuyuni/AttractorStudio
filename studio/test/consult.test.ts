@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { answerConsult, askConsult, checkConsult, clearTalk, consultDir, handOver, lookingUp, readTalk } from '../src/consult.ts';
+import { answerConsult, askConsult, checkConsult, clearTalk, consultDir, handOver, readTalk } from '../src/consult.ts';
+import { lookingUp } from '../src/lookup.ts';
 import { readChat, type ConciergeLaunch } from '../src/chat.ts';
 import { layout } from '../src/runDir.ts';
 import { createBlank } from '../src/projects.ts';
@@ -69,5 +70,5 @@ test('it may read the web; only pages it really opened stand as sources, and the
   } });
   assert.equal(seen.web, true);
   assert.deepEqual(e!.sources, [{ title: 'A', url: 'https://a.example/lib#use' }]); assert.match(e!.problems!.join(), /開いていない/);
-  assert.equal(lookingUp(dir), 'ページ: https://b.example/');
+  assert.equal(lookingUp(consultDir(dir)), 'ページ: https://b.example/');
 });

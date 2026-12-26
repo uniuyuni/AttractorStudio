@@ -22,9 +22,9 @@ const CRIT = { schema: 1, title: 't', items: [{ id: 'F1', text: 'prints hello', 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' });
 
 /** A stand-in for a confined role: writes the given files into its folder and reports a clean record. */
-function fakeLaunch(files: Record<string, string>, calls: { role: string; prompt: string; workdir: string; budget: number }[] = []): Launch {
+function fakeLaunch(files: Record<string, string>, calls: { role: string; prompt: string; workdir: string; budget: number; web?: boolean }[] = []): Launch {
   return async (o) => {
-    calls.push({ role: o.role, prompt: fs.readFileSync(o.promptFile, 'utf8'), workdir: o.workdir, budget: o.budgetUsd });
+    calls.push({ role: o.role, prompt: fs.readFileSync(o.promptFile, 'utf8'), workdir: o.workdir, budget: o.budgetUsd, web: o.web });
     for (const [n, t] of Object.entries(files)) fs.writeFileSync(path.join(o.workdir, n), t);
     return { status: 'done', record: { costUsd: 0.05, escapes: [], secretScan: { clean: true } }, recordPath: path.join(o.runsRoot, 'r.json'), reportText: 'ok' } as unknown as RunOutcome;
   };
@@ -37,7 +37,7 @@ test('the concierge answers from a digest, in an empty folder; its proposal pass
   const reply = { reply: '空入力の扱いを直す小さな修正を提案します。', question: { q: '空入力のときは?', options: ['何も出さない', 'エラー'] }, proposal: { playbook: 'quick-fix', title: '空入力で落ちないようにする', request: '空の入力で落ちる。何も出さずに終わるようにする。', maxCostUsd: 2 } };
   const e = await answerChat({ runsRoot: p.runsRoot, model: 'm', now: () => '2026-12-19T10:00:05Z', launch: fakeLaunch({ 'reply.json': JSON.stringify(reply) }, calls) });
   assert.equal(e.from, 'concierge'); assert.equal(e.proposal!.playbook, 'quick-fix'); assert.deepEqual(e.question!.options, ['何も出さない', 'エラー']);
-  assert.equal(calls[0]!.role, 'concierge'); assert.ok(calls[0]!.budget <= 0.3);
+  assert.equal(calls[0]!.role, 'concierge'); assert.ok(calls[0]!.budget <= 0.6); assert.equal(calls[0]!.web, true, 'it may look things up, without a shell');
   assert.match(calls[0]!.prompt, /Print hello/); assert.match(calls[0]!.prompt, /空入力のときに落ちる/);
   assert.ok(!fs.existsSync(calls[0]!.workdir), 'the scratch folder is removed');
   assert.equal(readChat(p.runsRoot).length, 2);
@@ -45,6 +45,9 @@ test('the concierge answers from a digest, in an empty folder; its proposal pass
   const bad = checkReply({ reply: 'はい', proposal: { playbook: 'build', title: 't', request: 'r', maxCostUsd: 500 } }, p);
   assert.equal(bad.entry!.proposal, undefined); assert.match(bad.entry!.problems!.join(), /費用の上限/);
   assert.equal(checkReply({ nope: 1 }, p).entry, null);
+  // a source counts only when the page was opened
+  const src = checkReply({ reply: 'はい', sources: [{ title: 'A', url: 'https://a.example/' }, { title: 'B', url: 'https://b.example/' }] }, p, ['https://a.example']).entry!;
+  assert.deepEqual(src.sources, [{ title: 'A', url: 'https://a.example/' }]); assert.equal(src.problems!.length, 1);
   // an unusable reply becomes a studio note, never silence
   const none = await answerChat({ runsRoot: p.runsRoot, model: 'm', launch: fakeLaunch({}) });
   assert.equal(none.from, 'studio'); assert.match(none.text, /読めませんでした/);

@@ -1,6 +1,6 @@
 /**
  * The project chat: the person writes, the concierge answers. The concierge is a cheap, confined role that sees only
- * a digest of the project's state (never the code, never a shell), answers, asks back with one choice card, and may
+ * a digest of the project's state and the web (never the code, never a shell), answers, asks back with one choice card, and may
  * propose the next run (nextRun.ts), which the person starts with two presses.
  *
  *   person's message -> project/chat.jsonl -> `studio chat` -> concierge in an empty folder -> reply.json -> chat.jsonl
@@ -15,13 +15,15 @@ import path from 'node:path';
 import { loadCatalog } from './catalog.ts';
 import { frame, loadFixedRules, loadInstructions } from './context.ts';
 import { explainRun } from './explain.ts';
+import { checkSources, lookupRules, openedPages, type Source } from './lookup.ts';
 import { checkNextRun, hasSpec, MAX_NEXT_CAP, nextSteps, openWork, startable, type NextRun } from './nextRun.ts';
 import { guiFile, inputsDir, readProject, readState, runBrief, type GuiRun, type Project } from './projects.ts';
 import { PROMPTS_DIR, renderTemplate } from './prompts.ts';
 import type { RunOutcome } from './run.ts';
 import { historyFile } from './transcripts.ts';
 
-export const CHAT_BUDGET_USD = 0.3;
+/** One answer, with a few pages read for it. */
+export const CHAT_BUDGET_USD = 0.6;
 export const MAX_MESSAGE = 4000;
 
 export interface ChatQuestion { q: string; options: string[] }
@@ -31,7 +33,9 @@ export interface ChatEntry {
   text: string;
   question?: ChatQuestion;
   proposal?: NextRun;
-  /** Why a proposal from the concierge was not usable (shown instead of a start button). */
+  /** The pages the answer rests on. */
+  sources?: Source[];
+  /** What of the answer was not usable: a proposal (no start button then), a question, a source. */
   problems?: string[];
   costUsd?: number;
   /** A run event in the timeline (not stored). */
@@ -119,12 +123,12 @@ export function projectDigest(p: Project): string {
   return out;
 }
 
-export function conciergePrompt(p: Project, chat: ChatEntry[]): string {
+export function conciergePrompt(p: Project, chat: ChatEntry[], today: string): string {
   const c = loadCatalog();
   const playbooks = startable(c, p).map((b) => `- ${b.id} (${b.name}): ${b.summary} When: ${b.when}${b.settings.needsRequest ? ' Needs a written request.' : ''}`).join('\n');
   const talk = chat.filter((e) => e.from !== 'studio' || e.run).slice(-20)
-    .map((e) => `[${e.at.slice(0, 16)}] ${e.from === 'person' ? 'Person' : e.from === 'concierge' ? 'You' : 'Studio'}: ${clip(e.text, 1500)}${e.proposal ? `\n  (you proposed: ${e.proposal.playbook} "${e.proposal.title}" cap $${e.proposal.maxCostUsd})` : ''}`).join('\n');
-  return renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'concierge.md'), 'utf8'), { digest: projectDigest(p), playbooks, chat: talk || '(empty)', maxCap: String(Math.min(MAX_NEXT_CAP, Math.max(p.options.maxCostUsd * 2, 5))) });
+    .map((e) => `[${e.at.slice(0, 16)}] ${e.from === 'person' ? 'Person' : e.from === 'concierge' ? 'You' : 'Studio'}: ${clip(e.text, 1500)}${e.sources ? `\n  (sources: ${e.sources.map((x) => x.url).join(' ')})` : ''}${e.proposal ? `\n  (you proposed: ${e.proposal.playbook} "${e.proposal.title}" cap $${e.proposal.maxCostUsd})` : ''}`).join('\n');
+  return renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'concierge.md'), 'utf8'), { digest: projectDigest(p), playbooks, chat: talk || '(empty)', today, lookup: lookupRules(), maxCap: String(Math.min(MAX_NEXT_CAP, Math.max(p.options.maxCostUsd * 2, 5))) });
 }
 
 /** A question with 2 to 4 choices, or null. */
@@ -134,7 +138,7 @@ export function questionOf(q: any): ChatQuestion | null {
 }
 
 /** Checks reply.json: problems make the reply unusable; a bad proposal is dropped with its reasons. */
-export function checkReply(raw: unknown, p: Project): { entry: Omit<ChatEntry, 'at' | 'from'> | null; problems: string[] } {
+export function checkReply(raw: unknown, p: Project, opened: string[] = []): { entry: Omit<ChatEntry, 'at' | 'from'> | null; problems: string[] } {
   const o = raw as Record<string, any> | null;
   if (typeof o !== 'object' || o === null || typeof o.reply !== 'string' || !o.reply.trim()) return { entry: null, problems: ['reply.json has no "reply" text'] };
   const entry: Omit<ChatEntry, 'at' | 'from'> = { text: o.reply.trim().slice(0, MAX_MESSAGE) };
@@ -143,6 +147,9 @@ export function checkReply(raw: unknown, p: Project): { entry: Omit<ChatEntry, '
     const q = questionOf(o.question);
     if (q) entry.question = q; else problems.push('the question was not usable (it needs "q" and 2 to 4 options)');
   }
+  const { sources, problem } = checkSources(o.sources, opened);
+  if (sources.length) entry.sources = sources;
+  if (problem) problems.push(problem);
   if (o.proposal !== undefined) {
     const chk = checkNextRun(o.proposal, loadCatalog(), p);
     if (chk.next) entry.proposal = chk.next; else problems.push(...chk.problems);
@@ -159,11 +166,11 @@ export interface ConciergeOptions {
   launch: ConciergeLaunch;
 }
 
-/** What came back: its reply.json (null = not readable) and the record of its work, or why nothing of it may be used. */
-export type Asked = { raw: unknown; costUsd: number; recordPath: string } | { refused: string; costUsd?: number };
+/** What came back: its reply.json (null = not readable) and the pages it opened, or why nothing of it may be used. */
+export type Asked = { raw: unknown; costUsd: number; opened: string[] } | { refused: string; costUsd?: number };
 
-/** One question to the concierge, in an empty folder: it reads nothing but its prompt, and the web where `web` is on. `dir` keeps the records. */
-export async function askConcierge(o: { dir: string; scratchIn: string; home: string; label: string; at: string; prompt: string; model: string; launch: ConciergeLaunch; web?: boolean; budgetUsd?: number }): Promise<Asked> {
+/** One question to the concierge, in an empty folder: it reads nothing but its prompt and the web. `dir` keeps the records. */
+export async function askConcierge(o: { dir: string; scratchIn: string; home: string; label: string; at: string; prompt: string; model: string; launch: ConciergeLaunch }): Promise<Asked> {
   const id = `${o.label}-${o.at.replace(/[^0-9]/g, '').slice(0, 14)}`;
   const scratch = path.join(o.scratchIn, id);
   fs.rmSync(scratch, { recursive: true, force: true });
@@ -172,13 +179,13 @@ export async function askConcierge(o: { dir: string; scratchIn: string; home: st
   try {
     const promptFile = path.join(o.dir, `${id}.prompt.txt`);
     fs.writeFileSync(promptFile, frame(o.prompt, { fixed: loadFixedRules(), person: loadInstructions(o.home), projectRules: null, skills: [] }));
-    const res = await o.launch({ workdir: scratch, runsRoot: o.dir, runId: id, role: 'concierge', promptFile, model: o.model, budgetUsd: o.budgetUsd ?? CHAT_BUDGET_USD, ...(o.web ? { web: true } : {}) });
+    const res = await o.launch({ workdir: scratch, runsRoot: o.dir, runId: id, role: 'concierge', promptFile, model: o.model, budgetUsd: CHAT_BUDGET_USD, web: true });
     if (res.status === 'preflight-failed') return { refused: '窓口役の事前確認（閉じ込めの確認）が通らなかったので、答えを作っていません。' };
     const costUsd = res.record.costUsd ?? 0;
     if (res.record.escapes.length || !res.record.secretScan.clean) return { refused: '窓口役が閉じ込めの外に触れたか、秘密を残したため、答えを使いません。', costUsd };
     let raw: unknown = null;
     try { raw = JSON.parse(fs.readFileSync(path.join(scratch, 'reply.json'), 'utf8')); } catch { /* the caller says that it was not readable */ }
-    return { raw, costUsd, recordPath: res.recordPath };
+    return { raw, costUsd, opened: openedPages(res.recordPath) };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 export const unreadable = (problems: string[]) => `窓口役の答えが読めませんでした（${problems.join('; ')}）。もう一度送ってください。`;
@@ -188,11 +195,11 @@ export async function answerChat(o: ConciergeOptions): Promise<ChatEntry> {
   const now = o.now ?? (() => new Date().toISOString());
   const p = readProject(o.runsRoot);
   if (!p) throw new Error(`not a GUI project: ${o.runsRoot}`);
-  const asked = await askConcierge({ dir: chatDir(o.runsRoot), scratchIn: snapshotsRootOf(p.runsRoot), home: homeOf(o.runsRoot), label: 'chat', at: now(), prompt: conciergePrompt(p, timeline(o.runsRoot)), model: o.model, launch: o.launch });
+  const asked = await askConcierge({ dir: chatDir(o.runsRoot), scratchIn: snapshotsRootOf(p.runsRoot), home: homeOf(o.runsRoot), label: 'chat', at: now(), prompt: conciergePrompt(p, timeline(o.runsRoot), now().slice(0, 10)), model: o.model, launch: o.launch });
   let entry: ChatEntry;
   if ('refused' in asked) entry = { at: now(), from: 'studio', text: asked.refused, ...(asked.costUsd === undefined ? {} : { costUsd: asked.costUsd }) };
   else {
-    const chk = checkReply(asked.raw, p);
+    const chk = checkReply(asked.raw, p, asked.opened);
     entry = chk.entry ? { at: now(), from: 'concierge', ...chk.entry, costUsd: asked.costUsd } : { at: now(), from: 'studio', text: unreadable(chk.problems), costUsd: asked.costUsd };
   }
   appendChat(o.runsRoot, entry);

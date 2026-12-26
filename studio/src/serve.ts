@@ -47,7 +47,8 @@ import { raisable, REOPENABLE, type LoopState } from './loopState.ts';
 import { builtOver, checkNextRun, isInspection, nextArgs, nextSteps, prepareNextRun, startable, takenFile } from './nextRun.ts';
 import { playbook } from './catalog.ts';
 import { REVIEWERS } from './review.ts';
-import { askConsult, clearTalk, consultDir, consultGui, handOver, lookingUp, readTalk } from './consult.ts';
+import { askConsult, clearTalk, consultDir, consultGui, handOver, readTalk } from './consult.ts';
+import { lookingUp } from './lookup.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
 import { approveDefinition, approveHistory, defineDir, defineDraft, givenDir } from './drafts.ts';
 import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, sourceOf } from './transcripts.ts';
@@ -654,7 +655,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     // ---- talking a new project over, before it exists ----
     'GET /api/consult': () => {
       const thinking = alive(consultGui(root));
-      return { entries: readTalk(root), thinking, looking: thinking ? lookingUp(root) : null };
+      return { entries: readTalk(root), thinking, looking: thinking ? lookingUp(consultDir(root)) : null };
     },
     'POST /api/consult': (_q, b) => {
       const text = messageText(b?.text);
@@ -757,7 +758,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runsRoot = runsRootOf(q.get('project'));
       // Offered only for a run whose later roles take the note: no role of an inspection or a review reads one.
       const going = runningIn(runsRoot);
-      return { entries: timeline(runsRoot), thinking: alive(chatGui(runsRoot)), runningRun: going && !noNotesReason(runsRoot, going) ? going : null };
+      const thinking = alive(chatGui(runsRoot));
+      return { entries: timeline(runsRoot), thinking, looking: thinking ? lookingUp(chatDir(runsRoot)) : null, runningRun: going && !noNotesReason(runsRoot, going) ? going : null };
     },
     'POST /api/chat': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);

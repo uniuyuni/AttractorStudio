@@ -45,7 +45,7 @@ export function attentionOf(p: ProjectBrief, look: Look, now = Date.now()): Atte
 
 export type Pay = 'subscription' | 'apiKey' | 'mixed';
 /** How the next work is paid, so that no button promises an API charge to a person on a subscription (or hides one). */
-export interface PayInfo { run: Pay; chat: Pay; dispatch: Pay; draft: Pay; consult: Pay }
+export interface PayInfo { run: Pay; chat: Pay; dispatch: Pay; draft: Pay }
 
 export function payInfo(roles: Roles, own: { buildModel?: string; coderModel?: string; auditModel?: string } = {}): PayInfo {
   const pay = (models: (string | undefined)[]): Pay => {
@@ -55,7 +55,6 @@ export function payInfo(roles: Roles, own: { buildModel?: string; coderModel?: s
   const build = own.buildModel || roles.build.model;
   return {
     run: pay([build, own.coderModel || roles.coder?.model, own.auditModel || (roles.review?.model ?? roles.audit.model), own.auditModel || roles.audit.model, ...councilModels(roles.council)]),
-    chat: pay([(roles.concierge ?? roles.dispatch ?? roles.build).model]), dispatch: pay([(roles.dispatch ?? roles.build).model]), draft: pay([roles.build.model]),
-    consult: pay([webCapable(roles.concierge ?? roles.dispatch ?? roles.build).model]),
+    chat: pay([webCapable(roles.concierge ?? roles.dispatch ?? roles.build).model]), dispatch: pay([(roles.dispatch ?? roles.build).model]), draft: pay([roles.build.model]),
   };
 }
