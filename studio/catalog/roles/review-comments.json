@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "review-comments",
+  "name": "コメント担当（全体）",
+  "status": "active",
+  "purpose": "実際のコードと食い違うコメントや説明を探す。何も変えない。",
+  "sees": null,
+  "prompts": [
+    "whole-review.md",
+    "../vendor/pr-review-toolkit/agents/comment-analyzer.md"
+  ],
+  "output": "指摘の一覧（重さ、場所、起きること、根拠、確信度）",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "報告に ## Findings の節がある（問題なしも可）",
+  "model": "build",
+  "runsAs": [
+    "review-comments"
+  ]
+}

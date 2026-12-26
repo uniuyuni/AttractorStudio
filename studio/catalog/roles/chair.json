@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "chair",
+  "name": "評議会の議長",
+  "status": "active",
+  "purpose": "委員の最終回答から決定を書く。",
+  "sees": "chair",
+  "prompts": [
+    "council-chair.md"
+  ],
+  "output": "決定（作る側への指示として渡る）",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "決定を書き終える",
+  "model": "chair",
+  "runsAs": [
+    "chair"
+  ]
+}

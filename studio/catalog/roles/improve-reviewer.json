@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "improve-reviewer",
+  "name": "改善の確認役",
+  "status": "active",
+  "purpose": "改善役の提案を別のセッションで読み、変更ごとに採否を付ける。",
+  "sees": null,
+  "prompts": [
+    "improve-reviewer.md"
+  ],
+  "output": "変更ごとの採否と理由",
+  "permissions": {
+    "files": "scratch",
+    "network": "none",
+    "vm": false
+  },
+  "done": "採否を書き終える",
+  "model": "audit",
+  "runsAs": []
+}

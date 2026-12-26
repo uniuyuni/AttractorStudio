@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "title": "restructure",
+  "items": [
+    {
+      "id": "R1",
+      "required": true,
+      "text": "The files and modules are arranged as the request asks",
+      "how": "Read the request, then check the change against each thing it asks."
+    },
+    {
+      "id": "T1",
+      "required": true,
+      "text": "Every test that passed on the starting version still passes",
+      "how": "Run the project's own test command on the starting version (.base) and on the current one, and compare the counts."
+    },
+    {
+      "id": "B1",
+      "required": true,
+      "text": "Behaviour is unchanged",
+      "how": "Build and run the tests on both versions; read the diff for any change other than moves, renames and the references to them."
+    },
+    {
+      "id": "G1",
+      "required": true,
+      "text": "The playbook's file rule holds",
+      "how": "Read the studio's file check in the prompt; each file it lists must be justified as the rule allows, or this fails."
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "inspect",
+  "name": "点検",
+  "status": "active",
+  "summary": "点検役が既存のコードを読んで指摘し、確認役が1件ずつ再現する。直す指摘は人が選ぶ。コードは変えない。",
+  "when": "The project already works and nobody reported a problem, but the person wants it checked: find real problems with evidence, without changing anything.",
+  "roles": [
+    "inspector",
+    "auditor"
+  ],
+  "settings": {
+    "council": false,
+    "maxRounds": 1,
+    "needsRequest": true,
+    "existing": true
+  },
+  "switches": []
+}

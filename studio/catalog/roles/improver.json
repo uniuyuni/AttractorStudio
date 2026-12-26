@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "improver",
+  "name": "改善役",
+  "status": "active",
+  "purpose": "台帳と記録から、指示文と決まりの小さな書き換えを提案する。",
+  "sees": null,
+  "prompts": [
+    "improver.md"
+  ],
+  "output": "書き換えの提案（採否は機械チェックと確認役、適用は人）",
+  "permissions": {
+    "files": "scratch",
+    "network": "none",
+    "vm": false
+  },
+  "done": "提案を書き終える",
+  "model": "audit",
+  "runsAs": []
+}
