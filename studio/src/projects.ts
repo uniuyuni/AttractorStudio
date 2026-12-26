@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { webCapable, type Effort } from './models.ts';
-import { atWork, isAlive, LOCK_NAME } from './runLock.ts';
+import { atWork, isAlive, LOCK_NAME, lockState } from './runLock.ts';
 import { PRESET_ID, presetPath, rolesArgs } from './roles.ts';
 import { parseCriteria, type Criteria } from './criteria.ts';
 import type { LoopState } from './loopState.ts';
@@ -281,6 +281,8 @@ export interface RunBrief {
   rounds: number;
   passHistory: number[];
   criteria: number | null;
+  /** At work, but too busy to say so for a while (runLock.ts). */
+  quiet: boolean;
   /** Newest activity in the run folder (ms since epoch). */
   lastActivity: number;
   /** The roles at work (or cut off), in the order they were started. */
@@ -383,7 +385,7 @@ export function runBrief(runRoot: string): RunBrief {
   return {
     id: path.basename(runRoot), status, costUsd: s?.costUsd ?? 0, maxCostUsd: s?.config.limits.maxCostUsd ?? null,
     rounds: s ? new Set(s.attempts.map((a) => a.round)).size : 0, passHistory: s?.passHistory ?? [], criteria,
-    lastActivity: newestMtime(runRoot), active, wait: running && s?.planWait ? s.planWait : null,
+    lastActivity: newestMtime(runRoot), active, wait: running && s?.planWait ? s.planWait : null, quiet: running && !!lockState(runRoot)?.quiet,
   };
 }
 

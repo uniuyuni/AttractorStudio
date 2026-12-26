@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pressView } from '../src/press.ts';
 import { runBrief } from '../src/projects.ts';
-import { atWork } from '../src/runLock.ts';
+import { atWork, lockState } from '../src/runLock.ts';
+import { scanDir } from '../src/secrets.ts';
 import { serve } from '../src/serve.ts';
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -74,4 +75,35 @@ test('a process number alone does not make a run look alive, and a run taken up 
     fs.writeFileSync(path.join(r, 'gui.json'), JSON.stringify({ pid: process.pid, startedAt: ago(5_000), log: '', action: 'resume' }));
     assert.equal(runBrief(r).status, 'running');
   } finally { e.end(); }
+});
+
+test('a loop too busy to touch its note still counts as at work; a later owner of its number does not', async () => {
+  const e = await setup();
+  try {
+    const r = e.run('a', {}); const f = path.join(r, 'running.json');
+    const note = (startedAt: string) => { fs.writeFileSync(f, JSON.stringify({ pid: process.pid, startedAt })); const old = new Date(Date.now() - 300_000); fs.utimesSync(f, old, old); };
+    note(new Date().toISOString());
+    assert.deepEqual([lockState(r)!.live, lockState(r)!.quiet], [true, true]);
+    assert.deepEqual([runBrief(r).status, runBrief(r).quiet], ['running', true]);
+    assert.deepEqual((await e.call('POST', 'api/resume', { project: 'p', id: 'a' })).data, { already: true });
+    note(ago(24 * 3_600_000)); // this process began long after that note
+    assert.equal(lockState(r)!.live, false);
+  } finally { e.end(); }
+});
+
+test('a folder scanned again is not read again, except for what changed', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'scan-')); const key = 'sk-' + 'ant-' + 'a'.repeat(30);
+  for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(d, `f${i}`), i ? 'text' : key);
+  await new Promise((r) => setTimeout(r, 2100)); // a file changed just now is always read anew
+  const real = fs.readFileSync; let reads = 0;
+  fs.readFileSync = ((...a: Parameters<typeof real>) => { reads++; return real(...a); }) as typeof real;
+  try {
+    const first = scanDir(d); const n = reads;
+    assert.deepEqual([first, scanDir(d), n, reads], [[{ file: 'f0', pattern: 'anthropic-key', count: 1 }], first, 20, 20]);
+    const old = fs.statSync(path.join(d, 'f3')); fs.writeFileSync(path.join(d, 'f3'), key); fs.utimesSync(path.join(d, 'f3'), old.atime, old.mtime);
+    assert.deepEqual(scanDir(d).map((f) => f.file).sort(), ['f0', 'f3']);
+    assert.equal(reads, 21);
+    assert.equal(scanDir(d, ['text']).filter((f) => f.pattern === 'exact-secret-value').length, 0, 'too short to look for');
+    assert.equal(scanDir(d, [key]).filter((f) => f.pattern === 'exact-secret-value').length, 2, 'another value to look for: read again');
+  } finally { fs.readFileSync = real; }
 });

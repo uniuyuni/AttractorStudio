@@ -2,6 +2,7 @@
  * Who is working on a run right now. The loop itself keeps this note (whether the GUI or a terminal started it), so a
  * run is never shown as stopped while it works, and the same run is never worked on twice.
  */
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +15,7 @@ const FRESH_MS = 45_000;
 const STARTING_MS = 60_000;
 
 interface Lock { pid: number; startedAt: string; endedAt?: string }
-export interface LockState { pid: number; live: boolean; /** When the note was last touched (ms). */ at: number; startedAt: string; endedAt?: string }
+export interface LockState { pid: number; live: boolean; /** When the note was last touched (ms). */ at: number; startedAt: string; endedAt?: string; /** At work, but too busy to touch the note (reading many files), or the Mac was asleep. */ quiet?: true }
 
 export function isAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
@@ -32,13 +33,25 @@ export function atWork(dir: string, started: { pid: number; startedAt: string } 
   return !lock || (at > lock.at && now - at < STARTING_MS) ? { pid: started.pid, startedAt: started.startedAt } : null;
 }
 
+/** Did the process with this number begin before `at` (ms)? Then it is the one that wrote a note at that time, not a later owner of the number. */
+export function beganBefore(pid: number, at: number, now = Date.now()): boolean {
+  try {
+    const t = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(execFileSync('ps', ['-p', String(pid), '-o', 'etime='], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    if (!t) return false;
+    const [d, h, m, s] = t.slice(1).map((x) => Number(x ?? 0)) as [number, number, number, number];
+    return now - (((d * 24 + h) * 60 + m) * 60 + s) * 1000 <= at + 2000; // whole seconds
+  } catch { return false; }
+}
+
 /** Null when no loop with this note has worked on the run (one from before it existed). */
 export function lockState(runRoot: string, now = Date.now()): LockState | null {
   const f = path.join(runRoot, LOCK_NAME);
   try {
     const at = fs.statSync(f).mtimeMs;
     const l = JSON.parse(fs.readFileSync(f, 'utf8')) as Lock;
-    return { pid: l.pid, at, startedAt: l.startedAt, ...(l.endedAt ? { endedAt: l.endedAt } : {}), live: !l.endedAt && now - at < FRESH_MS && isAlive(l.pid) };
+    const fresh = now - at < FRESH_MS;
+    const live = !l.endedAt && isAlive(l.pid) && (fresh || beganBefore(l.pid, Date.parse(l.startedAt), now));
+    return { pid: l.pid, at, startedAt: l.startedAt, ...(l.endedAt ? { endedAt: l.endedAt } : {}), live, ...(live && !fresh ? { quiet: true as const } : {}) };
   } catch { return null; }
 }
 
@@ -54,7 +67,7 @@ export function tryHold(file: string): (() => void) | null {
   if (old !== null) {
     let pid = 0; let at = 0;
     try { at = fs.statSync(file).mtimeMs; pid = (JSON.parse(old) as { pid: number }).pid; } catch { /* half written, or just let go */ }
-    if (Date.now() - at < FRESH_MS && (!pid || isAlive(pid))) return null;
+    if (pid ? isAlive(pid) && (Date.now() - at < FRESH_MS || beganBefore(pid, at)) : Date.now() - at < FRESH_MS) return null;
     // Moved aside, then looked at: if another process was faster, what was moved is its new note, and it goes back.
     const aside = `${file}.${randomUUID()}`;
     try { fs.renameSync(file, aside); } catch { return null; }

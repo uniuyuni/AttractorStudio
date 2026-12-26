@@ -415,6 +415,7 @@ async function runView(show, name, id, tab = '') {
     stopping.has(`${name}|${id}`) ? h('p', { class: 'small', role: 'status' }, '停止を伝えました。動いている役を終わらせ、ここまでの結果を保存しています（長いと1分半ほどかかります）。') : null,
     wrapping ? h('p', { class: 'small', role: 'status' }, '結果は決まりました。いま、この実行の学びをまとめています（1〜2分）。終わると、次の操作がここに出ます。') : null,
     running ? roleLine(b) : null,
+    b.quiet ? h('p', { class: 'small', role: 'status' }, 'しばらく記録が増えていませんが、動いています。役が残したファイルを調べているときは、数分かかることがあります。押すものはありません。') : null,
     d.press?.phase === 'working' ? pressCard(name, d.press) : null,
     !running && b.active.length ? h('p', { class: 'small warn' }, `${b.active.map((a) => `${seatName(a)}（${modelName(a.model)}）`).join('、')}の途中で止まりました。`) : null,
     costBar(b.costUsd, b.maxCostUsd), passes(b.passHistory, b.criteria),

@@ -47,19 +47,38 @@ function* walk(dir: string): Generator<string> {
   }
 }
 
-/** The text files under `root` that a scan reads. */
-function* texts(root: string): Generator<{ file: string; text: string }> {
+/** What a file held when it was last read: fingerprints of its key-shaped strings, and the exact values found in it. */
+interface Seen { stamp: string; keys: { pattern: string; print: string }[]; needles: string; exact: number[] }
+/**
+ * Files already read by this process. Every role is followed by scans of the whole folder, and a test suite can leave
+ * tens of thousands of files there. A file's ctime cannot be set back by a program, so one with the same stamp is unchanged.
+ */
+const seen = new Map<string, Seen>();
+/** A file changed this lately could change again within the same clock tick: it is read anew next time. */
+const SETTLED_MS = 2000;
+
+/** Key-shaped strings and exact values in every text file under `root`. */
+function* contents(root: string, needles: string[] = []): Generator<{ file: string; keys: Seen['keys']; exact: number[] }> {
+  const wanted = fingerprint(needles.join('\0'));
   for (const file of walk(root)) {
-    if (fs.statSync(file).size > MAX_BYTES) continue;
+    const st = fs.statSync(file, { bigint: true });
+    if (st.size > MAX_BYTES) continue;
+    const stamp = `${st.dev}:${st.ino}:${st.size}:${st.ctimeNs}`;
+    const old = seen.get(file);
+    if (old?.stamp === stamp && old.needles === wanted) { yield { file, ...old }; continue; }
     const buf = fs.readFileSync(file);
-    if (!buf.includes(0)) yield { file, text: buf.toString('utf8') };
+    const text = buf.includes(0) ? '' : buf.toString('utf8');
+    const keys = Object.entries(PATTERNS).flatMap(([pattern, re]) => (text.match(re) ?? []).map((k) => ({ pattern, print: fingerprint(k) })));
+    const now: Seen = { stamp, keys, needles: wanted, exact: needles.map((n) => (n.length >= 8 ? text.split(n).length - 1 : 0)) };
+    if (Date.now() - Number(st.ctimeMs) > SETTLED_MS) seen.set(file, now); else seen.delete(file);
+    yield { file, ...now };
   }
 }
 
 /** Fingerprints (kept in memory only) of the key-shaped strings already in the folder: a role that reads one leaks nothing new. */
 export function knownKeys(root: string): Set<string> {
   const known = new Set<string>();
-  for (const { text } of texts(root)) for (const re of Object.values(PATTERNS)) for (const k of text.match(re) ?? []) known.add(fingerprint(k));
+  for (const { keys } of contents(root)) for (const k of keys) known.add(k.print);
   return known;
 }
 
@@ -85,7 +104,14 @@ export function committedKeys(repo: string, commit = 'HEAD'): Set<string> {
 /** Scan files under `root` (text files up to 5 MB; .git included). Paths are reported relative to root. */
 export function scanDir(root: string, needles: string[] = [], known?: Set<string>): SecretFinding[] {
   const findings: SecretFinding[] = [];
-  for (const { file, text } of texts(root)) for (const h of scanText(text, needles, known)) findings.push({ file: path.relative(root, file), ...h });
+  for (const { file, keys, exact } of contents(root, needles)) {
+    const at = path.relative(root, file);
+    for (const pattern of Object.keys(PATTERNS)) {
+      const count = keys.filter((k) => k.pattern === pattern && !known?.has(k.print)).length;
+      if (count) findings.push({ file: at, pattern, count });
+    }
+    for (const count of exact) if (count) findings.push({ file: at, pattern: 'exact-secret-value', count });
+  }
   return findings;
 }
 

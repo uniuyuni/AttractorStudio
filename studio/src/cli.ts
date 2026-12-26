@@ -395,6 +395,7 @@ async function main(): Promise<number> {
       Object.assign(cfg, staff(single, playbook(loadCatalog(), cfg.playbook ?? 'build').settings.builderModel), { allowRead: [...common.extraReadable, ...skills] });
       if (cfg.council?.off !== true && roles.council) cfg.council = roles.council;
     })) console.log('taken up again where it stopped');
+    else if (loadState(dir)?.attempts.length) console.log('going on with this run');
     // The time for a role is a matter of the machine, not of the work: a resumed run takes the project's setting of now.
     const kept = v['timeout-min'] ? loadState(dir) : null;
     if (kept && !kept.final) {
