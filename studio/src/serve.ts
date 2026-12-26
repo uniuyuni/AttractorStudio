@@ -47,6 +47,7 @@ import { raisable, REOPENABLE, type LoopState } from './loopState.ts';
 import { builtOver, checkNextRun, isInspection, nextArgs, nextSteps, prepareNextRun, startable, takenFile } from './nextRun.ts';
 import { playbook } from './catalog.ts';
 import { REVIEWERS } from './review.ts';
+import { askConsult, clearTalk, consultDir, consultGui, handOver, readTalk } from './consult.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
 import { approveDefinition, approveHistory, defineDir, defineDraft, givenDir } from './drafts.ts';
 import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, sourceOf } from './transcripts.ts';
@@ -200,6 +201,16 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     const g: GuiRun = { pid, startedAt: new Date().toISOString(), log, action: 'start' };
     fs.writeFileSync(gui, JSON.stringify(g, null, 2) + '\n');
     return g;
+  };
+  const stopConsult = (): boolean => {
+    if (!alive(consultGui(root))) return false;
+    process.kill(readGui(consultGui(root))!.pid, 'SIGTERM');
+    return true;
+  };
+  const messageText = (v: unknown): string => {
+    const text = typeof v === 'string' ? v.trim() : '';
+    if (!text || text.length > MAX_MESSAGE) throw new HttpError(400, `1〜${MAX_MESSAGE}文字で書いてください`);
+    return text;
   };
   const defineGui = (runsRoot: string) => path.join(defineDir(runsRoot), 'gui.json');
   // A project in the person's own folder: before anything that may commit there, its git state must be safe, and what
@@ -636,8 +647,20 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
           if (typeof b?.rules === 'string' && b.rules.trim()) fs.writeFileSync(path.join(inputsDir(p.runsRoot), 'rules.md'), b.rules.trim() + '\n');
         }
       } catch (e) { throw new HttpError(400, (e as Error).message); }
+      // The talk that led to it goes on in the project's chat.
+      if (b?.consulted === true) { stopConsult(); handOver(root, p.runsRoot); }
       return { project: p, define: !!wish };
     },
+    // ---- talking a new project over, before it exists ----
+    'GET /api/consult': () => ({ entries: readTalk(root), thinking: alive(consultGui(root)) }),
+    'POST /api/consult': (_q, b) => {
+      const text = messageText(b?.text);
+      if (alive(consultGui(root))) throw new HttpError(409, '窓口役が前のメッセージに答えています');
+      askConsult(root, text, b?.form, new Date().toISOString());
+      return spawnTracked(consultGui(root), ['consult', '--root', root, ...rolesArgs(root)], path.join(consultDir(root), 'console.log'));
+    },
+    'POST /api/consult-stop': () => ({ stopped: stopConsult() }),
+    'POST /api/consult-clear': () => { stopConsult(); clearTalk(root); return { ok: true }; },
     'GET /api/git-check': (q) => {
       const runsRoot = runsRootOf(q.get('project'));
       const p = readProject(runsRoot);
@@ -736,8 +759,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/chat': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
       if (!readProject(runsRoot)) throw new HttpError(400, 'このプロジェクトは、この画面で作ったものではないため、ここからは操作できません');
-      const text = typeof b?.text === 'string' ? b.text.trim() : '';
-      if (!text || text.length > MAX_MESSAGE) throw new HttpError(400, `1〜${MAX_MESSAGE}文字で書いてください`);
+      const text = messageText(b?.text);
       if (alive(chatGui(runsRoot))) throw new HttpError(409, '窓口役が前のメッセージに答えています');
       const at = new Date().toISOString();
       let toRun: string | undefined;
@@ -867,7 +889,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app|icons|panels|create|setup|rules|watch|project|usage|archive|result|skilluse)\.js$|^\/style\.css$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|icons|panels|consult|create|setup|rules|watch|project|usage|archive|result|skilluse)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];

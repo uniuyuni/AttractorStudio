@@ -74,7 +74,7 @@ async function newView(show, tab = '') {
     const body = {
       name, title: f.title.value, folder: f.folder.value.trim(), wish, spec: f.spec.value, rules: f.rules.value,
       criteria: its.length ? JSON.stringify({ schema: 1, title: name || 'project', items: its }) : '',
-      options: options(),
+      options: options(), consulted: consult.talked(),
     };
     submit.disabled = true; err.textContent = '';
     try {
@@ -114,6 +114,15 @@ async function newView(show, tab = '') {
       h('p', { class: 'small muted' }, '「完了」の意味です。監査役が1項目ずつ、確かめ方に書いた方法で判定します。必須の項目がすべて合格すると完了です。要望を書いたときは空でも構いません（聞き取り役が書きます）。'),
       h('table', { class: 'crit' }, h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, '内容'), h('th', {}, '確かめ方'), h('th', {}, '必須'), h('th'))), rows),
       h('button', { onclick: () => addRow() }, '行を追加')));
+  const consult = await consultCard(def.pay, {
+    read: () => ({ name: f.name.value, title: f.title.value, wish: f.wish.value, spec: f.spec.value, criteria: items() }),
+    write: (d) => {
+      for (const k of ['name', 'title', 'wish', 'spec']) if (d[k] !== undefined) f[k].value = d[k];
+      if (d.criteria) { rows.replaceChildren(); for (const it of d.criteria.length ? d.criteria : [undefined]) addRow(it); }
+      plan();
+    },
+  });
+  fresh.prepend(consult.el);
   const nav = h('div');
   /** Only shows and hides: what is written in either tab stays when the person looks at the other. */
   const pick = (to) => {
@@ -134,7 +143,7 @@ async function newView(show, tab = '') {
 
   show(crumbs(['新しいプロジェクト']), h('h1', {}, '新しいプロジェクト'), nav, fresh, imp.el,
     h('div', { class: 'card' }, h('h2', {}, '名前'),
-      h('div', { class: 'two' }, h('div', {}, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), f.name), h('div', {}, h('label', {}, '表示名'), f.title))),
+      h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), f.name, h('label', {}, '表示名'), f.title),
     h('div', { class: 'card' }, h('h2', {}, 'プロジェクトの決まり'), f.rules,
       h('p', { class: 'small muted' }, '言語ごとの書き方やフォルダ構成は、', h('a', { href: '#/rules' }, 'ルールの画面'), 'で共通に決められます。作ったあと、プロジェクトの設定で変えることもできます。')),
     h('div', { class: 'card' }, h('h2', {}, '進め方'),

@@ -254,6 +254,15 @@ test('the screen starts a next run, talks in the project chat, changes settings,
     const tl = await call('GET', '/api/chat?project=app');
     assert.ok(tl.data.thinking); assert.ok(tl.data.entries.some((e: any) => e.from === 'person' && /テスト/.test(e.text)));
     assert.ok(tl.data.entries.some((e: any) => e.run?.id === 'app-refactor'));
+    // talking a new project over: one answer at a time; the project made from it takes the talk along
+    assert.equal((await call('POST', '/api/consult', { text: ' ' })).code, 400);
+    assert.equal((await call('POST', '/api/consult', { text: 'メモ帳がほしい', form: { wish: '軽いもの' } })).code, 200);
+    assert.deepEqual(calls.at(-1)!.args.slice(0, 3), ['consult', '--root', root]);
+    assert.equal((await call('POST', '/api/consult', { text: 'もう一つ' })).code, 409);
+    assert.equal((await call('GET', '/api/consult')).data.thinking, true);
+    assert.equal((await call('POST', '/api/projects-new', { name: 'talked', wish: 'メモ帳', consulted: true })).code, 200);
+    assert.deepEqual((await call('GET', '/api/consult')).data.entries, []);
+    assert.ok((await call('GET', '/api/chat?project=talked')).data.entries.some((e: any) => e.text === 'メモ帳がほしい'));
     // the run's page explains and offers next steps
     const run = await call('GET', '/api/run?project=app&id=app-refactor');
     assert.equal(run.code, 200); assert.ok('explain' in run.data);

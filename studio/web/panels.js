@@ -132,15 +132,20 @@ const helperStop = (name, what) => h('button', { class: 'quiet', onclick: async 
 const chatDrafts = {};
 /** Where the person had scrolled to in a project's chat, and how long it was then. */
 const chatPlace = {};
+/** One message: who, when, the text (or `link` for a run), and its question as buttons that send the choice. */
+function chatBubble(e, send, link = null) {
+  const who = e.from === 'person' ? 'あなた' : e.from === 'concierge' ? '窓口役' : '進行役';
+  const body = h('div', { class: 'bubble b-' + e.from },
+    h('div', { class: 'small muted' }, `${who} ・ ${new Date(e.at).toLocaleString('ja-JP')}${e.costUsd ? ` ・ ${usd(e.costUsd)}` : ''}${e.toRun ? ` ・ ${e.toRun} にも伝えた` : ''}`),
+    link ?? h('div', { class: 'plain' }, e.text));
+  if (e.question) body.append(h('div', { class: 'q' }, h('b', {}, e.question.q), h('div', { class: 'row' }, e.question.options.map((o) => h('button', { onclick: () => send(o) }, o)))));
+  return body;
+}
 async function chatCard(name, pay) {
   const c = await api('GET', `/api/chat?project=${enc(name)}`);
   const list = h('div', { class: 'chat' });
   for (const [i, e] of c.entries.entries()) {
-    const who = e.from === 'person' ? 'あなた' : e.from === 'concierge' ? '窓口役' : '進行役';
-    const body = h('div', { class: 'bubble b-' + e.from },
-      h('div', { class: 'small muted' }, `${who} ・ ${new Date(e.at).toLocaleString('ja-JP')}${e.costUsd ? ` ・ ${usd(e.costUsd)}` : ''}${e.toRun ? ` ・ ${e.toRun} にも伝えた` : ''}`),
-      e.run ? h('a', { href: `#/r/${enc(name)}/${enc(e.run.id)}` }, e.text) : h('div', { class: 'plain' }, e.text));
-    if (e.question) body.append(h('div', { class: 'q' }, h('b', {}, e.question.q), h('div', { class: 'row' }, e.question.options.map((o) => h('button', { onclick: () => send(o) }, o)))));
+    const body = chatBubble(e, send, e.run ? h('a', { href: `#/r/${enc(name)}/${enc(e.run.id)}` }, e.text) : null);
     if (e.proposal) body.append(proposalCard(name, e.proposal, `chat|${i}`, pay, null, true));
     if (e.problems) body.append(h('p', { class: 'small warn' }, '提案は使えませんでした: ' + e.problems.join(' / ')));
     list.append(body);

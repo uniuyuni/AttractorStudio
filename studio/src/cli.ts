@@ -53,6 +53,7 @@ import { commitAll, ensureRepo, headOf } from './gitOps.ts';
 import { builtOver, isInspection } from './nextRun.ts';
 import { reviewersOf } from './review.ts';
 import { answerChat } from './chat.ts';
+import { answerConsult } from './consult.ts';
 import { childStart, runChain } from './fixChain.ts';
 import { refreshGuidance } from './guidanceRefresh.ts';
 import { checkModels, modelNews, refreshModels, saveCheck } from './modelCheck.ts';
@@ -118,6 +119,8 @@ const USAGE = `usage:
               try it with DIR/.studio-vm/vm ACTION ..., the same helper the roles use)
   studio chat --project RUNS_ROOT [--model M]   (the concierge answers the newest message of the project chat, from a
               digest of the project's state; it may propose a next run, which the person starts in the GUI)
+  studio consult [--root DIR] [--model M]        (the same concierge, about a project that does not exist yet: answers the
+              newest message of the talk on the page for a new project, and may draft its fields)
   studio digest --project RUNS_ROOT              (the summarizer turns the copied conversations in RUNS_ROOT/history/raw
               into a history draft for the person to approve)
   studio define --project RUNS_ROOT --request F [--max-cost USD] (the interviewer drafts spec.md and criteria.json from a
@@ -580,12 +583,17 @@ async function main(): Promise<number> {
     console.log(`${r.cleared ? 'CLEARED' : 'KEPT'}: ${r.message}`);
     return r.cleared ? 0 : 3;
   }
-  if (cmd === 'chat' || cmd === 'digest' || cmd === 'define') {
+  if (cmd === 'chat' || cmd === 'consult' || cmd === 'digest' || cmd === 'define') {
     // The concierge, the summarizer and the interviewer: one cheap confined role each, in an empty scratch folder.
-    const runsRoot = path.resolve(need(v.project, 'project'));
     const roles = loadRoles(v.roles);
     const r = roles.concierge ?? roles.dispatch ?? roles.build;
     const launch = (o: Parameters<Launch>[0]) => runRole({ ...cliOf(o.model, r), exec: runProcess, ...o, timeoutMs: 20 * 60_000 });
+    if (cmd === 'consult') {
+      const e = await answerConsult({ home: homeDir(v.root), model: v.model ?? r.model, launch });
+      console.log(e ? `${e.from}: ${e.text.slice(0, 200)}` : 'the talk was closed meanwhile; the answer is not kept');
+      return e?.from === 'concierge' ? 0 : 3;
+    }
+    const runsRoot = path.resolve(need(v.project, 'project'));
     if (cmd === 'chat') {
       const e = await answerChat({ runsRoot, model: v.model ?? r.model, launch });
       console.log(`${e.from}: ${e.text.slice(0, 200)}${e.proposal ? `\nproposal: ${e.proposal.playbook} "${e.proposal.title}" $${e.proposal.maxCostUsd}` : ''}`);

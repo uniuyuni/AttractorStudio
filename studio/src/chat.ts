@@ -127,6 +127,12 @@ export function conciergePrompt(p: Project, chat: ChatEntry[]): string {
   return renderTemplate(fs.readFileSync(path.join(PROMPTS_DIR, 'concierge.md'), 'utf8'), { digest: projectDigest(p), playbooks, chat: talk || '(empty)', maxCap: String(Math.min(MAX_NEXT_CAP, Math.max(p.options.maxCostUsd * 2, 5))) });
 }
 
+/** A question with 2 to 4 choices, or null. */
+export function questionOf(q: any): ChatQuestion | null {
+  const ok = typeof q?.q === 'string' && Array.isArray(q.options) && q.options.length >= 2 && q.options.length <= 4 && q.options.every((x: unknown) => typeof x === 'string' && x.trim());
+  return ok ? { q: q.q.trim(), options: q.options.map((x: string) => x.trim().slice(0, 200)) } : null;
+}
+
 /** Checks reply.json: problems make the reply unusable; a bad proposal is dropped with its reasons. */
 export function checkReply(raw: unknown, p: Project): { entry: Omit<ChatEntry, 'at' | 'from'> | null; problems: string[] } {
   const o = raw as Record<string, any> | null;
@@ -134,10 +140,8 @@ export function checkReply(raw: unknown, p: Project): { entry: Omit<ChatEntry, '
   const entry: Omit<ChatEntry, 'at' | 'from'> = { text: o.reply.trim().slice(0, MAX_MESSAGE) };
   const problems: string[] = [];
   if (o.question !== undefined) {
-    const q = o.question;
-    if (typeof q?.q === 'string' && Array.isArray(q.options) && q.options.length >= 2 && q.options.length <= 4 && q.options.every((x: unknown) => typeof x === 'string' && x.trim()))
-      entry.question = { q: q.q.trim(), options: q.options.map((x: string) => x.trim().slice(0, 200)) };
-    else problems.push('the question was not usable (it needs "q" and 2 to 4 options)');
+    const q = questionOf(o.question);
+    if (q) entry.question = q; else problems.push('the question was not usable (it needs "q" and 2 to 4 options)');
   }
   if (o.proposal !== undefined) {
     const chk = checkNextRun(o.proposal, loadCatalog(), p);
@@ -147,41 +151,51 @@ export function checkReply(raw: unknown, p: Project): { entry: Omit<ChatEntry, '
   return { entry, problems: [] };
 }
 
+export type ConciergeLaunch = (o: { workdir: string; runsRoot: string; runId: string; role: string; promptFile: string; model: string; budgetUsd: number }) => Promise<RunOutcome>;
 export interface ConciergeOptions {
   runsRoot: string;
   model: string;
   now?: () => string;
-  launch(o: { workdir: string; runsRoot: string; runId: string; role: string; promptFile: string; model: string; budgetUsd: number }): Promise<RunOutcome>;
+  launch: ConciergeLaunch;
 }
+
+/** What came back: its reply.json (null = not readable), or why nothing of it may be used. */
+export type Asked = { raw: unknown; costUsd: number } | { refused: string; costUsd?: number };
+
+/** One question to the concierge, in an empty folder: it reads nothing but its prompt. `dir` keeps the records. */
+export async function askConcierge(o: { dir: string; scratchIn: string; home: string; label: string; at: string; prompt: string; model: string; launch: ConciergeLaunch }): Promise<Asked> {
+  const id = `${o.label}-${o.at.replace(/[^0-9]/g, '').slice(0, 14)}`;
+  const scratch = path.join(o.scratchIn, id);
+  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.mkdirSync(scratch, { recursive: true });
+  fs.mkdirSync(o.dir, { recursive: true });
+  try {
+    const promptFile = path.join(o.dir, `${id}.prompt.txt`);
+    fs.writeFileSync(promptFile, frame(o.prompt, { fixed: loadFixedRules(), person: loadInstructions(o.home), projectRules: null, skills: [] }));
+    const res = await o.launch({ workdir: scratch, runsRoot: o.dir, runId: id, role: 'concierge', promptFile, model: o.model, budgetUsd: CHAT_BUDGET_USD });
+    if (res.status === 'preflight-failed') return { refused: '窓口役の事前確認（閉じ込めの確認）が通らなかったので、答えを作っていません。' };
+    const costUsd = res.record.costUsd ?? 0;
+    if (res.record.escapes.length || !res.record.secretScan.clean) return { refused: '窓口役が閉じ込めの外に触れたか、秘密を残したため、答えを使いません。', costUsd };
+    let raw: unknown = null;
+    try { raw = JSON.parse(fs.readFileSync(path.join(scratch, 'reply.json'), 'utf8')); } catch { /* the caller says that it was not readable */ }
+    return { raw, costUsd };
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+}
+export const unreadable = (problems: string[]) => `窓口役の答えが読めませんでした（${problems.join('; ')}）。もう一度送ってください。`;
 
 /** Answers the newest person message. Always appends one entry (the answer, or why there is none). */
 export async function answerChat(o: ConciergeOptions): Promise<ChatEntry> {
   const now = o.now ?? (() => new Date().toISOString());
   const p = readProject(o.runsRoot);
   if (!p) throw new Error(`not a GUI project: ${o.runsRoot}`);
-  const chat = timeline(o.runsRoot);
-  const stamp = now().replace(/[^0-9]/g, '').slice(0, 14);
-  // An empty folder beside the project's snapshots: the concierge reads nothing but its prompt.
-  const scratch = path.join(snapshotsRootOf(p.runsRoot), `chat-${stamp}`);
-  fs.rmSync(scratch, { recursive: true, force: true });
-  fs.mkdirSync(scratch, { recursive: true });
-  fs.mkdirSync(chatDir(o.runsRoot), { recursive: true });
-  const promptFile = path.join(chatDir(o.runsRoot), `${stamp}.prompt.txt`);
-  fs.writeFileSync(promptFile, frame(conciergePrompt(p, chat), { fixed: loadFixedRules(), person: loadInstructions(homeOf(o.runsRoot)), projectRules: null, skills: [] }));
+  const asked = await askConcierge({ dir: chatDir(o.runsRoot), scratchIn: snapshotsRootOf(p.runsRoot), home: homeOf(o.runsRoot), label: 'chat', at: now(), prompt: conciergePrompt(p, timeline(o.runsRoot)), model: o.model, launch: o.launch });
   let entry: ChatEntry;
-  const res = await o.launch({ workdir: scratch, runsRoot: chatDir(o.runsRoot), runId: `chat-${stamp}`, role: 'concierge', promptFile, model: o.model, budgetUsd: CHAT_BUDGET_USD });
-  if (res.status === 'preflight-failed') entry = { at: now(), from: 'studio', text: '窓口役の事前確認（閉じ込めの確認）が通らなかったので、答えを作っていません。' };
-  else if (res.record.escapes.length || !res.record.secretScan.clean) entry = { at: now(), from: 'studio', text: '窓口役が閉じ込めの外に触れたか、秘密を残したため、答えを使いません。', costUsd: res.record.costUsd ?? 0 };
+  if ('refused' in asked) entry = { at: now(), from: 'studio', text: asked.refused, ...(asked.costUsd === undefined ? {} : { costUsd: asked.costUsd }) };
   else {
-    let raw: unknown = null;
-    try { raw = JSON.parse(fs.readFileSync(path.join(scratch, 'reply.json'), 'utf8')); } catch { /* checked below */ }
-    const chk = checkReply(raw, p);
-    entry = chk.entry
-      ? { at: now(), from: 'concierge', ...chk.entry, costUsd: res.record.costUsd ?? 0 }
-      : { at: now(), from: 'studio', text: `窓口役の答えが読めませんでした（${chk.problems.join('; ')}）。もう一度送ってください。`, costUsd: res.record.costUsd ?? 0 };
+    const chk = checkReply(asked.raw, p);
+    entry = chk.entry ? { at: now(), from: 'concierge', ...chk.entry, costUsd: asked.costUsd } : { at: now(), from: 'studio', text: unreadable(chk.problems), costUsd: asked.costUsd };
   }
   appendChat(o.runsRoot, entry);
-  fs.rmSync(scratch, { recursive: true, force: true });
   return entry;
 }
 
