@@ -6,7 +6,7 @@ const sizeText = (c) => `${c.files} ファイル、追加 ${c.added} 行、削�
 function reportCard(r, status, explain) {
   const list = (title, rows, cls = '') => (rows.length ? h('div', {}, h('h3', {}, title), h('ul', { class: cls }, rows.map((x) => h('li', {}, x)))) : null);
   const whole = r.passed === r.total;
-  const head = explain ? explain.title + '。' : status === 'done' ? `完了しました。必須の ${r.total} 項目がすべて合格です。` : `まだ完了していません。必須の ${r.total} 項目のうち、合格は ${r.passed} 項目です。`;
+  const head = explain ? explain.title + '。' : status === 'done' ? `必須の ${r.total} 項目がすべて合格です。` : `まだ完了していません。必須の ${r.total} 項目のうち、合格は ${r.passed} 項目です。`;
   return h('div', { class: 'card report' }, h('h2', {}, '結果レポート'),
     h('p', {}, h('b', { class: status === 'done' ? 'ok' : 'warn' }, status === 'done' || !whole ? head : `必須の ${r.total} 項目は合格していますが、まだ完了していません。`)),
     r.upToDate ? null : h('p', { class: 'warn' }, 'このレポートは、最後に監査した版のものです。そのあとの変更は、まだ誰も確かめていません。'),
@@ -17,7 +17,7 @@ function reportCard(r, status, explain) {
     list('前の指摘のうち、直ったもの', r.fixed), list('残っている指摘', r.left), list('確かめられなかったこと', r.unchecked),
     list('最後まで進まなかった工程', r.gaps, 'warn'),
     r.plain ? null : h('p', { class: 'small muted' }, 'この実行は、日本語のレポートに対応する前のものなので、指摘が英語のままです。次の実行からは日本語で出ます。'),
-    h('p', { class: 'small muted' }, [r.change ? `変更: ${sizeText(r.change)}（コミット ${r.change.commit.slice(0, 8)}）` : null, `費用 ${usd(r.costUsd)}`, `${r.rounds} 巡`, `役が動いた時間 ${r.minutes} 分`, `元の記録は「記録」の ${r.auditFile}`].filter(Boolean).join(' ・ ')));
+    h('p', { class: 'small muted' }, [r.change ? `変更: ${sizeText(r.change)}（コミット ${r.change.commit.slice(0, 8)}）` : null, `費用 ${usd(r.costUsd)}`, `${r.rounds} 巡`, `役が動いた時間 ${r.minutes} 分`, `元の記録は「くわしい記録」の ${r.auditFile}`].filter(Boolean).join(' ・ ')));
 }
 
 /** Changes to protected files: none of them is in the work; what the roles wanted is on record. */

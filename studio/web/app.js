@@ -65,19 +65,16 @@ async function api(method, url, body) {
 }
 
 const usd = (n) => (n === null || n === undefined ? '-' : '$' + Number(n).toFixed(2));
-const mins = (ms) => (ms ? (ms / 60000).toFixed(1) + '分' : '-');
+const mins = (ms) => (!ms ? '-' : ms < 60_000 ? '1分未満' : ms < 5_400_000 ? `${Math.round(ms / 60_000)}分` : `${Math.floor(ms / 3_600_000)}時間${Math.round((ms % 3_600_000) / 60_000)}分`);
 const ago = (t) => {
   if (!t) return '-';
   const s = (Date.now() - t) / 1000;
   return s < 90 ? `${Math.round(s)}秒前` : s < 5400 ? `${Math.round(s / 60)}分前` : s < 172800 ? `${Math.round(s / 3600)}時間前` : new Date(t).toLocaleString('ja-JP');
 };
-const STATUS = { check: '直しは終わり、確認待ち', done: '完了', running: '実行中', stopped: '途中で停止', waiting: '質問の答え待ち', new: '未開始' };
-const REASON = { limit: '上限に到達', regression: '後退', stalled: '行き詰まり', safety: '安全のため停止', 'preflight-failed': '事前確認で停止', 'workdir-changed': 'ブランチが変わって停止', 'audit-invalid': '監査が終わらず停止', 'inspection-failed': '点検が終わらず停止', 'plan-window': 'サブスクの枠待ちで停止' };
-function badge(status) {
-  const [k, r] = status.split(':');
-  const cls = k === 'check' ? 's-waiting' : k === 'aborted' ? (r === 'safety' ? 's-safety' : 's-aborted') : 's-' + k;
-  return h('span', { class: 'badge ' + cls }, k === 'aborted' ? `未完了（${REASON[r] || r}）` : STATUS[k] || k);
-}
+/** The word for what a run is doing (src/situation.ts): the same one in the sidebar, the lists and on its page. */
+const stateWord = (x) => h('span', { class: `state t-${x.tone}` }, h('i', { class: 'state-dot' }), x.word);
+/** How one group's run of a fix chain ended; the chain keeps only the bare status. */
+const statusWord = (status) => stateWord(status === 'done' ? { tone: 'ok', word: '完了' } : status === 'running' ? { tone: 'work', word: '実行中' } : status === 'waiting' ? { tone: 'you', word: '答え待ち' } : status === 'new' ? { tone: 'idle', word: '未開始' } : { tone: 'stop', word: '停止' });
 const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', dissent: '反証役', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び',
   'review-code': 'レビュー: コード全般', 'review-errors': 'レビュー: エラー処理', 'review-tests': 'レビュー: テスト', 'review-types': 'レビュー: 型の設計', 'review-comments': 'レビュー: コメント' };
 const roleName = (r) => ROLE[r] || r;
@@ -93,15 +90,18 @@ const isInspect = (s) => ['inspect', 'review', 'diagnose'].includes(s && s.confi
 /** How a role's process ended, for the table of roles. */
 const END = { completed: '終了', end_turn: '終了', success: '終了', timeout: '時間切れ', 'no-result': '途中で切れた', budget_exceeded: '費用の上限', budget_exhausted: '費用の上限', error_max_budget_usd: '費用の上限', error_max_turns: '手数の上限', max_turns: '手数の上限' };
 
-function costBar(cost, cap) {
-  const bar = h('div', { class: 'bar' }, h('span'));
+/** Money against its cap; on a subscription it is only a yardstick. */
+function costBar(cost, cap, plan = false) {
+  const bar = h('span', { class: 'bar' }, h('span'));
   bar.firstChild.style.width = cap ? Math.min(100, (100 * cost) / cap) + '%' : '0';
-  return h('div', { class: 'row' }, h('span', { class: 'small' }, `${usd(cost)} / ${usd(cap)}`), bar);
+  return h('span', { class: 'cost', title: plan ? 'API ならいくらかの目安です。サブスクなので請求はありません' : '' }, `${usd(cost)} / ${usd(cap)}`, bar);
 }
+/** How many of the criteria pass, one mark each; earlier rounds in words. */
 function passes(history, total) {
-  const box = h('div', { class: 'passes', title: '巡ごとの合格数' });
-  for (const n of history) { const s = h('span', { title: `${n}/${total ?? '?'}` }); s.style.height = total ? Math.max(4, (40 * n) / total) + 'px' : '4px'; box.append(s); }
-  return h('div', { class: 'row' }, box, h('span', { class: 'small muted' }, history.length ? history.map((n) => `${n}`).join(' → ') + (total ? ` / ${total}` : '') : 'まだ採点なし'));
+  if (!history.length) return h('span', { class: 'muted' }, 'まだ採点前');
+  const n = history[history.length - 1];
+  return h('span', { class: 'passes', title: '監査で合格した項目の数' }, total && total <= 24 ? h('span', { class: 'pass-marks', 'aria-hidden': 'true' }, Array.from({ length: total }, (_, i) => h('i', { class: i < n ? 'on' : null }))) : null,
+    `${n}${total ? ` / ${total}` : ''}`, history.length > 1 ? h('span', { class: 'muted' }, `（${history.join(' → ')}）`) : null);
 }
 
 // A small Markdown subset (headings, lists, paragraphs, **bold**, `code`), built as DOM.
@@ -129,23 +129,13 @@ function markdown(src) {
 
 // ---- views -------------------------------------------------------------------------------------------------------
 
-const KIND = { say: '💬', read: '📖', write: '✏️', run: '▶', vm: '🖥', search: '🔎', agent: '👥', other: '・', error: '⚠', done: '✓' };
-/** The plain-language kinds of work (see summarizeActivity in src/activity.ts): icon, word, colour class. */
+const KIND = { say: 'say', read: 'look', write: 'edit', run: 'cmd', vm: 'screen', search: 'look', agent: 'helper', other: 'dot', error: 'trouble', done: 'check' };
+/** The plain-language kinds of work (see summarizeActivity in src/activity.ts): icon and word. */
 const GROUP = {
-  look: ['📖', '調べる'], edit: ['✏️', '書く'], test: ['🧪', 'テスト'], cmd: ['▶', 'コマンド'], screen: ['🖥', '画面確認'], web: ['🌐', 'ウェブ'],
-  helper: ['👥', '手伝い'], trouble: ['⚠', 'つまずき'], plan: ['📝', '整理'], think: ['💭', '考え中'], done: ['✓', '終了'],
+  look: ['look', '調べる'], edit: ['edit', '書く'], test: ['test', 'テスト'], cmd: ['cmd', 'コマンド'], screen: ['screen', '画面確認'], web: ['web', 'ウェブ'],
+  helper: ['helper', '手伝い'], trouble: ['trouble', 'つまずき'], plan: ['plan', '整理'], think: ['think', '考え中'], done: ['check', '終了'],
 };
-const g = (k) => GROUP[k] || ['・', k];
-
-/** The share of each kind of work as one coloured bar with a legend. */
-function mixBar(mix) {
-  const total = Object.values(mix).reduce((a, b) => a + b, 0);
-  if (!total) return null;
-  const order = ['look', 'edit', 'test', 'cmd', 'screen', 'web', 'helper', 'trouble'];
-  const bar = h('div', { class: 'mix' }, order.filter((k) => mix[k]).map((k) => { const s = h('span', { class: 'g-' + k, title: `${g(k)[1]} ${mix[k]}回` }); s.style.flex = String(mix[k]); return s; }));
-  const legend = h('div', { class: 'legend small muted' }, order.filter((k) => mix[k]).map((k) => h('span', {}, h('i', { class: 'g-' + k }), `${g(k)[1]} ${Math.round((100 * mix[k]) / total)}%`)));
-  return h('div', {}, bar, legend);
-}
+const g = (k) => GROUP[k] || ['dot', k];
 
 function activityCard(name, id, act, seat, several, skills) {
   if (!act.log) return null; // the head says what is going on
@@ -162,7 +152,7 @@ function activityCard(name, id, act, seat, several, skills) {
       `つまずき ${sm.errors - sm.refused} ・ 止められた操作 ${sm.refused}`) : null);
   // 2. What it is doing now, in one line, and what it last said.
   // The role's own words for what it is doing and why come first; the line built from its tool calls goes under them.
-  const nowLine = sm.now || sm.intent ? h('div', { class: 'now g-' + (sm.now ? sm.now.group : 'think') + (live ? ' live' : '') }, h('span', { class: 'big' }, g(sm.now ? sm.now.group : 'think')[0]),
+  const nowLine = sm.now || sm.intent ? h('div', { class: 'now g-' + (sm.now ? sm.now.group : 'think') + (live ? ' live' : '') }, icon(g(sm.now ? sm.now.group : 'think')[0]),
     h('div', {}, h('div', {}, (live ? '' : '最後: ') + (sm.intent || sm.now.text)), sm.intent && sm.now ? h('div', { class: 'small muted plain' }, sm.now.text) : null)) : null;
   const said = sm.said ? h('div', { class: 'said' }, sm.said) : null;
   const mins = `${Math.floor(quiet / 60)} 分`;
@@ -170,11 +160,11 @@ function activityCard(name, id, act, seat, several, skills) {
     : h('p', { class: 'small muted' }, `${mins}ほど新しい動きがありません。役が考えている間は、表示が増えません。`);
   // 3. Its own to-do list.
   const todos = sm.todos.length ? h('div', {}, h('h3', {}, `この役のやること（${sm.todos.filter((t) => t.state === 'done').length}/${sm.todos.length}）`),
-    h('ul', { class: 'todos' }, sm.todos.map((t) => h('li', { class: 't-' + t.state }, h('span', { class: 'icon' }, t.state === 'done' ? '✓' : t.state === 'now' ? '▶' : '○'), t.text)))) : null;
+    h('ul', { class: 'todos' }, sm.todos.map((t) => h('li', { class: 't-' + t.state }, t.state === 'done' ? icon('check') : h('i', { class: 'todo-mark' }), t.text)))) : null;
   // 4. The flow of its work: consecutive steps of one kind folded into a block.
   const flow = sm.steps.length ? h('div', {}, h('h3', {}, '作業の流れ（古い → 新しい）'),
     h('div', { class: 'flow' }, sm.steps.map((st, i) => h('div', { class: 'step g-' + st.group + (st.failed ? ' failed' : '') + (st.refusedOnly ? ' refused' : '') + (live && i === sm.steps.length - 1 ? ' current' : ''), title: st.first },
-      h('div', {}, h('span', { class: 'icon' }, st.refusedOnly ? '🛡' : g(st.group)[0]), h('b', {}, st.refusedOnly ? '外への操作を拒否' : g(st.group)[1]), st.count > 1 ? h('span', { class: 'n' }, `×${st.count}`) : null),
+      h('div', {}, icon(st.refusedOnly ? 'refused' : g(st.group)[0]), h('b', {}, st.refusedOnly ? '外への操作を拒否' : g(st.group)[1]), st.count > 1 ? h('span', { class: 'n' }, `×${st.count}`) : null),
       st.targets.length ? h('div', { class: 'targets' }, st.targets.join('、')) : null)))) : null;
   const files = sm.files.length ? h('div', {}, h('h3', {}, '書いたファイル'), h('div', { class: 'chips' }, sm.files.map((f) => h('span', { class: 'chip', title: f.file }, f.file.split('/').pop(), f.times > 1 ? h('span', { class: 'n' }, ` ×${f.times}`) : null)))) : null;
   // 5. Everything, for when the person wants the detail.
@@ -192,7 +182,7 @@ function activityCard(name, id, act, seat, several, skills) {
     };
     const can = !!(it.full || it.ref);
     const li = h('li', { class: 'k-' + it.kind + (it.sub ? ' sub' : '') + (can ? ' can-open' : ''), title: can ? 'クリックで全文' : '' },
-      h('div', { class: 'line' }, h('span', { class: 'icon' }, KIND[it.kind] || '・'), h('span', {}, it.text)), more);
+      h('div', { class: 'line' }, icon(KIND[it.kind] || 'dot'), h('span', {}, it.text)), more);
     if (can) {
       if (openSteps.has(key)) fill(); else more.hidden = true;
       li.firstChild.addEventListener('click', () => {
@@ -205,8 +195,8 @@ function activityCard(name, id, act, seat, several, skills) {
   const details = h('details', { class: 'raw', 'data-key': several ? `raw|${id}|${act.log}` : `raw|${id}` }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件。行をクリックで全文）`), list);
   const shotUrl = act.shot ? `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` : null;
   const shot = shotUrl ? h('div', {}, h('h3', {}, 'アプリの最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'アプリの最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
-  const main = h('div', {}, skills ? skillLine(skills) : null, nowLine, said, slow, flow, mixBar(sm.mix), files);
-  return h('div', { class: 'card' }, h('h2', {}, live ? 'いましていること' : '最後に動いた役'), head,
+  const main = h('div', {}, skills ? skillLine(skills) : null, nowLine, said, slow, flow, files);
+  return h('div', { class: 'card' }, h('h2', {}, live ? 'いまの作業' : '最後に動いた役'), head,
     todos || shot ? h('div', { class: 'two' }, main, h('div', {}, todos, shot)) : main, details);
 }
 
@@ -281,7 +271,7 @@ function questionsCard(name, id, qs, inspect) {
     const group = `q-${id}-${q.id}`;
     const radios = q.options.map((o, i) => h('label', { class: 'option' + (o.chosen ? ' recommended' : '') },
       h('input', { type: 'radio', name: group, 'data-keep': `${group}|${i}`, value: String(i), ...(o.chosen ? { checked: true } : {}) }),
-      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag' }, inspect ? 'おすすめ' : '役のおすすめ（いまの選択）') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
+      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag' }, inspect ? 'おすすめ' : 'おすすめ') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
     const own = h('textarea', { class: 'short', 'data-keep': `${group}|own`, 'aria-label': `${q.id} の答え`, placeholder: q.options.length ? '任意。選択肢にない答えや補足' : '答えを書いてください（空なら役の読み方で進みます）' });
     const card = h('div', { class: 'question' }, h('h3', {}, `${q.id}. ${q.text}`), q.detail ? h('p', { class: 'small muted' }, q.detail) : null, ...radios, own);
     return { q, card, own, group };
@@ -295,11 +285,11 @@ function questionsCard(name, id, qs, inspect) {
     try { await api('POST', '/api/answer', { project: name, id, answers }); dropKept(`q-${id}-`); msg.textContent = '答えを渡しました'; render(); }
     catch (e) { msg.textContent = e.message; msg.className = 'err'; render(); }
   };
-  return h('div', { class: 'card ask' }, h('h2', {}, inspect ? '直す指摘を選んでください（答えると点検を終えます）' : '役からの質問（答えると続きから再開します）'),
+  return h('div', { class: 'card ask' }, h('h2', {}, inspect ? '直す指摘を選んでください（答えると点検を終えます）' : '質問'),
     h('p', { class: 'small muted' }, inspect ? '確認役が再現できた指摘だけを出しています。「直す」を選んだものが、次の小さな修正の依頼（loop/fix-request.md）になります。'
-      : '仕様の読み方に関わる点だけを聞いています。選んだ答えはこの先の全ての役に仕様の一部として渡ります。分からない質問は、印のついた「おすすめ」のままで構いません。'),
-    inspect ? null : h('div', { class: 'row' }, h('button', { onclick: () => send(false) }, '全部おまかせで再開'), h('span', { class: 'small muted' }, 'どの質問も、役のおすすめのまま進めます。')),
-    ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => send(true) }, inspect ? '選んで点検を終える' : '答えて再開'), msg));
+      : '選んだ答えは、このあとの作業すべてに伝わります。'),
+    inspect ? null : h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => send(false) }, '全部おまかせで再開'), h('span', { class: 'small muted' }, 'どの質問も、おすすめのまま進めます。')),
+    ...picks.map((p) => p.card), h('div', { class: 'row' }, h('button', { class: inspect ? 'primary' : '', onclick: () => send(true) }, inspect ? '選んで点検を終える' : '選んだ答えで再開'), msg));
 }
 
 /** One group of findings, as its titles. */
@@ -333,7 +323,7 @@ function fixProgressCard(name, id, d, ins) {
   const rows = c.batches.map((b, i) => {
     const open = b.fixed ? b.ids.filter((x) => !b.fixed.includes(x)) : [];
     return h('tr', {}, h('td', {}, `${i + 1}`), h('td', { class: 'small' }, groupTitles(b.ids, ins).map((t) => h('div', {}, t))),
-      h('td', {}, b.status ? h('a', { href: `#/r/${enc(name)}/${enc(b.runId)}` }, badge(b.status)) : h('span', { class: 'small muted' }, 'まだ')),
+      h('td', {}, b.status ? h('a', { href: `#/r/${enc(name)}/${enc(b.runId)}` }, statusWord(b.status)) : h('span', { class: 'small muted' }, 'まだ')),
       h('td', { class: 'small' }, b.fixed === null ? '' : open.length ? `直った ${b.fixed.length} 件、残り ${open.join('、')}` : `${b.fixed.length} 件とも直った`), h('td', { class: 'num' }, b.status ? usd(b.costUsd) : ''));
   });
   return h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, '選んだ指摘の修正'), c.running ? h('button', { class: 'danger', onclick: stop }, '修正を止める') : null),
@@ -370,9 +360,6 @@ function inspectionCard(ins, title = '点検の結果') {
     ins.merged && ins.merged.length ? h('p', { class: 'small muted' }, `同じ問題だったので1件にまとめた指摘: ${ins.merged.map((m) => `${m.id} → ${m.into}`).join('、')}`) : null);
 }
 
-/** Runs the person has told to stop: the role at work ends first, so the button says so until it has. */
-const stopping = new Set();
-
 async function runView(show, name, id, tab = '') {
   const d = await api('GET', `/api/run?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`);
   const live = await api('GET', `/api/activity?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null);
@@ -399,31 +386,34 @@ async function runView(show, name, id, tab = '') {
     msg.textContent = '事前確認を始めています…';
     try { await api('POST', '/api/preflight', { project: name }); msg.textContent = '事前確認を始めました。結果はプロジェクトの「設定と取り込み」に出ます。'; } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   };
-  if (!d.stoppable) stopping.delete(`${name}|${id}`);
   const running = b.status === 'running';
   const wrapping = !running && d.stoppable; // the result stands; the learning step (or the clean-up) is still at work
-  const stop = () => { stopping.add(`${name}|${id}`); return act('stop', '停止を伝え').then(() => { if (msg.className === 'err') { stopping.delete(`${name}|${id}`); render(); } }); };
+  const stop = () => act('stop', '停止を伝え');
   const starting = d.press?.phase === 'starting';
-  const after = d.stoppable || starting ? null : await afterRunCard(name, id, d, { recheck, resume: () => act('resume', '再開'), preflight, msg });
+  const at = d.situation;
+  const after = at.tone === 'work' ? null : await afterRunCard(name, id, d, { recheck, resume: () => act('resume', '再開'), preflight, msg });
   // The buttons of a stopped run are in the card that says why it stopped; here only "stop", and the run's own state.
   const looks = { name, look: d.look, project: d.project };
   const paid = s && s.config.build.auth === 'subscription';
   const toCheck = !!d.explain?.actions.some((a) => a.kind === 'audit-again'); // done, but for something nobody could look at
-  const head = h('div', { class: 'card' },
-    h('div', { class: 'row' }, tile(looks, 'big'), h('div', { class: 'grow' }, h('a', { href: `#/p/${enc(name)}` }, titleOf(looks)), h('h1', {}, id)), badge(toCheck ? 'check' : b.status),
-      d.stoppable ? stopping.has(`${name}|${id}`) ? h('button', { class: 'danger', disabled: true }, '止めています…') : h('button', { class: wrapping ? 'quiet' : 'danger', onclick: stop }, wrapping ? '後片付けを止める' : '停止') : null),
-    stopping.has(`${name}|${id}`) ? h('p', { class: 'small', role: 'status' }, '停止を伝えました。動いている役を終わらせ、ここまでの結果を保存しています（長いと1分半ほどかかります）。') : null,
-    wrapping ? h('p', { class: 'small', role: 'status' }, '結果は決まりました。いま、この実行の学びをまとめています（1〜2分）。終わると、次の操作がここに出ます。') : null,
-    running ? roleLine(b) : null,
-    b.quiet ? h('p', { class: 'small', role: 'status' }, 'しばらく記録が増えていませんが、動いています。役が残したファイルを調べているときは、数分かかることがあります。押すものはありません。') : null,
-    d.press?.phase === 'working' ? pressCard(name, d.press) : null,
-    !running && b.active.length ? h('p', { class: 'small warn' }, `${b.active.map((a) => `${seatName(a)}（${modelName(a.model)}）`).join('、')}の途中で止まりました。`) : null,
-    costBar(b.costUsd, b.maxCostUsd), passes(b.passHistory, b.criteria),
-    h('div', { class: 'small muted' }, [s?.config ? pbName(s.config.playbook || 'build') : null, s ? `役が動いた時間 ${mins(s.elapsedMs)}` : null, `最終更新 ${ago(b.lastActivity)}`, paid ? '費用は、API ならいくらかの目安です（サブスクなので請求はありません）' : null].filter(Boolean).join(' ・ ')),
-    d.rules?.length ? h('div', { class: 'small muted' }, `この実行に渡したルール: ${d.rules.map((r) => r.split('@')[0]).join('、')}`) : null,
+  // The top of the page answers three things in order: what is going on, what the person does, and how far it is.
+  const nowDoing = running && live && live.roles.length === 1 && live.roles[0].summary ? live.roles[0].summary.intent || live.roles[0].summary.now?.text : null;
+  const fact = (k, v) => h('div', {}, h('dt', {}, k), h('dd', {}, v));
+  const head = h('section', { class: `situation t-${at.tone}` },
+    h('div', { class: 'crumbs' }, tile(looks), h('a', { href: `#/p/${enc(name)}` }, titleOf(looks)), icon('chevron'), h('span', {}, id)),
+    h('div', { class: 'row spread' }, h('div', { class: 'row', role: 'status' }, stateWord(at), at.since ? h('span', { class: 'small muted' }, at.tone === 'work' ? `${mins(Date.now() - at.since)}経過` : ago(at.since)) : null),
+      d.stoppable && at.word !== '停止中' ? h('button', { class: 'quiet', onclick: stop }, wrapping ? '後片付けを止める' : '停止する') : null),
+    h('h1', {}, at.title),
+    nowDoing ? h('p', { class: 'doing' }, nowDoing) : null,
+    h('p', { class: 'next' }, at.next),
+    after?.act ?? null,
+    b.quiet ? h('p', { class: 'small muted' }, 'しばらく記録が増えていませんが、動いています。役が残したファイルを調べているときは、数分かかることがあります。') : null,
+    running ? roleLines(b) : null,
+    at.tone === 'work' ? null : pressCard(name, d.press),
+    h('dl', { class: 'facts' }, fact('合格', passes(b.passHistory, b.criteria)), fact('費用', costBar(b.costUsd, b.maxCostUsd, paid)), fact('作業時間', mins(s?.elapsedMs)), s?.config ? fact('進め方', pbName(s.config.playbook || 'build')) : null),
     s?.kept?.length ? h('p', { class: 'small warn' }, `作業フォルダを戻す前に、そのときの中身を残しました（あなたが途中で直したものも入っています）: ${s.kept.map((k) => k.ref).join('、')}（git checkout <名前> -- . で取り出せます）`) : null,
     s?.skipped?.length ? h('p', { class: 'small warn' }, `事前確認が通らず、外した役があります: ${s.skipped.map((k) => `${roleName(k.role)}（${modelName(k.model)}、${k.round ? k.round + '巡' : '開始前'}）`).join('、')}。ほかの役はそのまま進めました。`) : null,
-    after ? null : msg);
+    msg);
   // Opening the newest finished run is seeing it: it stops asking for attention.
   const mine = lastProjects.find((p) => p.name === name);
   if (b.status === 'done' && mine && mine.runs[0]?.id === id && mine.look.seen !== id) setLook(name, { seen: id }).catch(() => null);
@@ -452,18 +442,20 @@ async function runView(show, name, id, tab = '') {
   } }, f)));
 
   const base = `#/r/${enc(name)}/${enc(id)}`;
-  const top = [head, tabs(base, [['', '状況'], ['log', '記録']], tab)];
+  const top = [head, tabs(base, [['', '状況'], ['log', 'くわしい記録']], tab)];
   if (tab !== 'log') {
     const roles = live ? live.roles : [];
     const lastRun = runs.length ? runs[runs.length - 1][1] : null;
     /** Who a log belongs to: a role at work, else the one that ended last. */
     const seatOf = (act) => b.active.find((a) => a.log === act.log) || { role: act.role, model: lastRun ? model(lastRun.role, lastRun) : null };
-    show(top, d.press?.phase === 'working' ? null : pressCard(name, d.press), chainNote(name, d.chainOf), heldCard(s?.held), d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, toCheck ? after : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable ? branchCard(name, id, d.work, toCheck) : null,
-      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, d.stoppable || !d.project ? null : await nodeCard(name), toCheck ? null : after, d.questions && d.questions.length && !d.stoppable && !starting ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
-      isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))));
+    show(top, chainNote(name, d.chainOf), heldCard(s?.held), after?.why, d.work && !d.stoppable && (b.status === 'done' || toCheck) ? branchCard(name, id, d.work, toCheck) : null, d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable && b.status !== 'done' && !toCheck ? branchCard(name, id, d.work) : null,
+      d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, d.stoppable || !d.project ? null : await nodeCard(name), d.questions && d.questions.length && !d.stoppable && !starting ? questionsCard(name, id, d.questions, isInspect(s)) : null, pipeline(s, b.active, running, d.models, d.efforts), ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
+      isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, liveCouncil ? councilCard(liveCouncil) : null, ...roles.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))), after?.steps);
     return running || d.stoppable || starting || d.fixes?.chain?.running ? 4000 : 15000;
   }
   show(top,
+    d.rules?.length ? h('p', { class: 'small muted' }, `この実行に渡したルール: ${d.rules.map((r) => r.split('@')[0]).join('、')}`) : null,
+    s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? h('div', {}, runTable, thrownNote) : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
       switches.length ? h('div', {}, h('h3', {}, '進め方の切り替え'), h('ul', {}, switches)) : null,
       (s?.learned ?? []).length ? h('div', {}, h('h3', {}, 'この実行に渡した学び'), h('ul', {}, s.learned.map((i) => h('li', { class: 'small' }, `${i.id}（確信度 ${i.confidence}）${i.when} → ${i.do}`)))) : null,

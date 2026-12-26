@@ -37,7 +37,7 @@ async function setLook(name, change) {
 const pinned = (p) => !!(p.look && p.look.pinned);
 function pinButton(p, small = false) {
   const on = pinned(p);
-  return h('button', { class: 'quiet pin' + (on ? ' on' : ''), 'aria-pressed': String(on), title: on ? 'ピン留めを外す' : '一覧の上にピン留めする', 'aria-label': on ? 'ピン留めを外す' : 'ピン留めする', onclick: async (e) => { e.preventDefault(); await setLook(p.name, { pinned: !on }); render(); } }, '📌', small ? '' : on ? ' 固定中' : ' 固定');
+  return h('button', { class: 'quiet pin' + (on ? ' on' : ''), 'aria-pressed': String(on), title: on ? 'ピン留めを外す' : '一覧の上にピン留めする', 'aria-label': on ? 'ピン留めを外す' : 'ピン留めする', onclick: async (e) => { e.preventDefault(); await setLook(p.name, { pinned: !on }); render(); } }, icon('pin'), small ? null : on ? '固定中' : '固定');
 }
 
 let lookOpen = null;
@@ -49,80 +49,80 @@ function lookEditor(p) {
   const look = p.look || {};
   return h('div', { class: 'card look' },
     h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, '色とアイコン'), h('button', { class: 'quiet', onclick: () => { lookOpen = null; render(); } }, '閉じる')),
-    h('div', { class: 'row swatches' }, Object.entries(LOOK_COLORS).map(([c, ja]) => h('button', { class: `swatch c-${c}`, title: ja, 'aria-label': ja, 'aria-pressed': String(look.color === c), onclick: set({ color: c }) }, look.color === c ? '✓' : ''))),
+    h('div', { class: 'row swatches' }, Object.entries(LOOK_COLORS).map(([c, ja]) => h('button', { class: `swatch c-${c}`, title: ja, 'aria-label': ja, 'aria-pressed': String(look.color === c), onclick: set({ color: c }) }, look.color === c ? icon('check') : ''))),
     h('div', { class: 'row icons' }, LOOK_ICONS.map((i) => h('button', { class: 'quiet icon-pick', 'aria-pressed': String(look.icon === i), onclick: set({ icon: i }) }, i)), own, h('button', { class: 'quiet', onclick: () => set({ icon: own.value.trim() })() }, 'この文字にする')),
     h('div', { class: 'row' }, look.color || look.icon ? h('button', { class: 'quiet', onclick: set({ color: null, icon: null }) }, '元に戻す') : null, msg));
 }
 
 // ---- what waits for the person ----
 
-const ATTENTION = { question: ['?', '質問に答える', 'a-ask'], draft: ['?', '草案を見る', 'a-ask'], history: ['?', '要約を見る', 'a-ask'], stopped: ['!', '理由を見る', 'a-stop'], done: ['✓', '結果を見る', 'a-done'] };
+const ATTENTION = { question: ['質問に答える', 'you'], draft: ['草案を見る', 'you'], history: ['要約を見る', 'you'], stopped: ['続け方を見る', 'stop'], done: ['結果を見る', 'ok'] };
+const WAIT_WORD = { question: '答え待ち', draft: '草案あり', history: '要約あり' };
 const attentionHref = (p, a) => a.run ? `#/r/${enc(p.name)}/${enc(a.run)}` : a.kind === 'history' ? `#/p/${enc(p.name)}/settings` : `#/p/${enc(p.name)}`;
-function attentionRow(p, a, withProject = true) {
-  const [mark, go, cls] = ATTENTION[a.kind];
-  return h('div', { class: `attention ${cls}` }, withProject ? tile(p) : h('span', { class: 'mark' }, mark),
-    h('div', { class: 'grow' }, withProject ? h('b', {}, titleOf(p)) : null, h('div', {}, a.title), a.run ? h('div', { class: 'small muted' }, a.run) : null),
+/** One thing that waits for the person: which project, what it is, and the button that leads there. */
+function attentionRow(p, a, withProject = true, first = false) {
+  const [go, tone] = ATTENTION[a.kind];
+  const sit = p.runs.find((r) => r.id === a.run)?.situation || { tone, word: WAIT_WORD[a.kind] };
+  return h('div', { class: 'line-row' }, withProject ? tile(p) : null,
+    h('div', { class: 'grow' }, h('div', { class: 'row tight' }, withProject ? h('b', {}, titleOf(p)) : null, stateWord(sit), sit.since ? h('span', { class: 'small muted' }, ago(sit.since)) : null), h('div', { class: 'muted' }, a.run && sit.title ? sit.title : a.title)),
     a.dismissable ? h('button', { class: 'quiet', onclick: async () => { await setLook(p.name, { seen: a.run }); render(); } }, '確認済みにする') : null,
-    h('a', { href: attentionHref(p, a), class: a.dismissable ? 'button' : 'primary' }, go));
+    h('a', { href: attentionHref(p, a), class: first ? 'primary' : 'button' }, go));
 }
 
-/** The running role in one line: who, on which model, for how long, and when it last moved. */
 /** What came of the last press of "go on": it stays on the page until the next one. */
 function pressCard(name, p) {
   if (!p) return null;
   const at = new Date(p.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
-  if (p.phase === 'working') return h('p', { class: 'small muted', role: 'status' }, `${at} に再開して、いま動いています。`);
+  if (p.phase === 'working' || p.phase === 'starting') return null; // the top of the page says so
   const ran = p.ranMs < 90_000 ? `${Math.round(p.ranMs / 1000)}秒` : `${Math.round(p.ranMs / 60_000)}分`;
   const [title, text] = {
     refused: [`${at} の再開は、できませんでした`, p.refused],
-    starting: [`${at} に再開を受け付けました`, '準備をしています。役が動き始めると「実行中」に変わります。'],
-    ended: [`${at} に再開しましたが、${ran}動いて止まりました`, 'いまは動いていません。理由と次の操作は、このページの下のカードにあります。'],
-    'never-started': [`${at} の再開は、始まる前に止まりました`, `いまは動いていません。${p.reason ? `理由: ${p.reason}` : '「記録」の「進行役のログ」の最後に手がかりがあります。'}`],
+    ended: [`${at} に再開しましたが、${ran}動いて止まりました`, 'いまは動いていません。続けるときは、上のボタンを押してください。'],
+    'never-started': [`${at} の再開は、始まる前に止まりました`, `いまは動いていません。${p.reason ? `理由: ${p.reason}` : '「くわしい記録」の「進行役のログ」の最後に手がかりがあります。'}`],
   }[p.phase];
-  return h('div', { class: 'card press', role: 'status' }, h('h2', {}, title), h('p', {}, text, p.other ? [' ', h('a', { href: `#/r/${enc(name)}/${enc(p.other)}` }, 'その実行を開く')] : null));
+  return h('div', { class: 'press', role: 'status' }, h('b', {}, title), h('p', {}, text, p.other ? [' ', h('a', { href: `#/r/${enc(name)}/${enc(p.other)}` }, 'その実行を開く')] : null));
 }
-function roleLine(r) {
-  if (r.wait) return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip' }, '枠が戻るのを待っています'), h('span', { class: 'small muted' }, `${r.wait.why}。${resetText(r.wait.until)} ごろに自動で続けます`));
-  if (r.active.length > 1) return h('div', { class: 'role-lines' }, h('div', { class: 'small muted' }, `${teamName(r.active)}が同時に作業中`), r.active.map(oneRole));
-  if (!r.active.length) return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip live' }, '次の役の準備中'), h('span', { class: 'small muted' }, '閉じ込めの確認や、前の結果の判定をしています'));
-  return oneRole(r.active[0]);
-}
-function oneRole(a) {
-  const quiet = (Date.now() - a.lastAt) / 60000;
-  return h('div', { class: 'row role-line' }, h('span', { class: 'role-chip live' }, seatName(a)), modelChip(a.model),
-    h('span', { class: 'small muted' }, `始まって ${mins(Date.now() - a.startedAt)} ・ ${a.checking ? '閉じ込めの確認中' : `最後の動き ${ago(a.lastAt)}`}`),
-    quiet > 10 ? h('span', { class: 'small warn' }, `${Math.round(quiet)}分 動きがありません`) : null);
+/** Who is at work: the role, its model, for how long, and when it last moved. */
+function roleLines(r) {
+  if (r.wait) return h('p', { class: 'small muted' }, `${resetText(r.wait.until)} ごろに自動で続けます`);
+  if (!r.active.length) return h('p', { class: 'small muted' }, '閉じ込めの確認や、前の結果の判定をしています');
+  return h('ul', { class: 'role-lines' }, r.active.map((a) => {
+    const quiet = (Date.now() - a.lastAt) / 60000;
+    return h('li', {}, h('b', {}, seatName(a)), modelChip(a.model), h('span', { class: 'muted' }, a.checking ? '閉じ込めの確認中' : `最後の動き ${ago(a.lastAt)}`),
+      quiet > 10 ? h('span', { class: 'warn' }, `${Math.round(quiet)}分 動きがありません`) : null);
+  }));
 }
 
-function runningCard(p, r) {
-  return h('a', { class: 'card running-card', href: `#/r/${enc(p.name)}/${enc(r.id)}` },
-    h('div', { class: 'row' }, tile(p), h('b', { class: 'grow' }, titleOf(p)), h('span', { class: 'small muted' }, r.id)),
-    roleLine(r), p.now ? h('div', { class: 'now-line' }, p.now) : null,
-    costBar(r.costUsd, r.maxCostUsd), r.passHistory.length ? passes(r.passHistory, r.criteria) : null);
+/** A run at work, in the same words as its own page. */
+function runningRow(p, r) {
+  return h('a', { class: 'line-row', href: `#/r/${enc(p.name)}/${enc(r.id)}` }, tile(p),
+    h('div', { class: 'grow' }, h('div', { class: 'row tight' }, h('b', {}, titleOf(p)), stateWord(r.situation), r.situation.since ? h('span', { class: 'small muted' }, `${mins(Date.now() - r.situation.since)}経過`) : null),
+      h('div', { class: 'muted' }, r.situation.title, p.now ? `：${p.now}` : '')),
+    h('div', { class: 'row-facts' }, passes(r.passHistory, r.criteria), costBar(r.costUsd, r.maxCostUsd)), icon('chevron', 'faint'));
 }
 
-function projectCard(p) {
+const atWork = (r) => r.situation.tone === 'work';
+const lastAt = (r) => r.situation.since || r.lastActivity;
+function projectRow(p) {
   const r = p.runs[0];
-  return h('div', { class: 'card project-card' },
-    h('div', { class: 'row' }, tile(p), h('a', { class: 'grow', href: `#/p/${enc(p.name)}` }, h('strong', {}, titleOf(p))), pinButton(p, true)),
-    h('div', { class: 'row small muted' }, r ? badge(r.left ? 'check' : r.status) : null, h('span', {}, p.managed ? '' : 'コマンドで実行した記録 ・ ', `実行 ${p.runs.length} 回`, r ? ` ・ 最終更新 ${ago(r.lastActivity)}` : '')),
-    r ? passes(r.passHistory, r.criteria) : null, r ? costBar(r.costUsd, r.maxCostUsd) : null);
+  return h('div', { class: 'line-row one' }, tile(p),
+    h('a', { class: 'grow plain-link', href: `#/p/${enc(p.name)}` }, h('b', {}, titleOf(p)), p.managed ? null : h('span', { class: 'small muted' }, ' コマンドで実行した記録')),
+    r ? stateWord(r.situation) : h('span', { class: 'small muted' }, '実行なし'), h('span', { class: 'small muted when' }, r ? ago(lastAt(r)) : ''), pinButton(p, true));
 }
 
 async function projectsView(show) {
-  const { root, projects } = await api('GET', '/api/projects');
+  const { projects } = await api('GET', '/api/projects');
   const waiting = projects.flatMap((p) => p.attention.map((a) => ({ p, a })));
   const order = { question: 0, draft: 1, history: 2, stopped: 3, done: 4 };
   waiting.sort((x, y) => order[x.a.kind] - order[y.a.kind]);
-  const going = projects.flatMap((p) => p.runs.filter((r) => r.status === 'running').map((r) => runningCard(p, r)));
-  const pins = projects.filter(pinned); const rest = projects.filter((p) => !pinned(p));
-  const grid = (list) => h('div', { class: 'grid' }, list.map(projectCard));
-  show(h('div', { class: 'row spread' }, h('h1', {}, 'プロジェクト'), h('div', { class: 'row' }, notifyButton(), h('span', { class: 'muted small' }, root))),
-    projects.length ? null : h('p', { class: 'muted' }, 'まだありません。「新しいプロジェクト」から作成できます。'),
-    waiting.length ? h('section', {}, h('h2', {}, `あなたの番（${waiting.length}）`), h('div', { class: 'card list' }, waiting.map(({ p, a }) => attentionRow(p, a)))) : projects.length ? h('p', { class: 'small muted' }, 'あなたを待っているものはありません。') : null,
-    going.length ? h('section', {}, h('h2', {}, `いま動いている（${going.length}）`), h('div', { class: 'grid wide' }, going)) : null,
-    pins.length ? h('section', {}, h('h2', {}, '📌 ピン留め'), grid(pins)) : null,
-    rest.length ? h('section', {}, h('h2', {}, pins.length ? 'そのほか' : 'すべてのプロジェクト'), grid(rest)) : null);
+  const going = projects.flatMap((p) => p.runs.filter(atWork).filter((r, _i, l) => l.length === 1 || r.situation.word !== '修正中').map((r) => runningRow(p, r))); // a review's fixes show as the run of the group at work
+  const all = [...projects.filter(pinned), ...projects.filter((p) => !pinned(p))];
+  const list = (title, rows) => (rows.length ? h('section', {}, h('h2', {}, title, h('span', { class: 'count' }, String(rows.length))), h('div', { class: 'lines' }, rows)) : null);
+  // One sentence first: does anything need the person, and is anything at work?
+  const say = !projects.length ? 'まだプロジェクトがありません' : waiting.length ? `あなたを待っているものが ${waiting.length} 件あります` : going.length ? 'すべて順調に動いています' : '動いているものはありません';
+  show(h('div', { class: 'row spread' }, h('div', {}, h('h1', {}, say),
+      h('p', { class: 'next' }, !projects.length ? '作りたいものを書いて始めるか、手元のフォルダを取り込んでください。' : waiting.length ? 'いちばん上から見ていけば大丈夫です。' : going.length ? 'いま、あなたがすることはありません。' : '続きは、プロジェクトを開いて「次を始める」から始められます。')), h('div', { class: 'row' }, notifyButton(), h('a', { class: projects.length ? 'button' : 'primary', href: '#/new' }, icon('plus'), '新しいプロジェクト'))),
+    list('あなたの番', waiting.map(({ p, a }, i) => attentionRow(p, a, true, i === 0))), list('動いている', going), list('すべてのプロジェクト', all.map(projectRow)));
   return going.length ? 5000 : 10000;
 }
 
@@ -138,7 +138,7 @@ function notifyButton() {
     if (on) localStorage.setItem(NOTIFY_KEY, 'off');
     else if (await Notification.requestPermission() === 'granted') localStorage.setItem(NOTIFY_KEY, 'on');
     render();
-  } }, on ? '🔔 通知オン' : '🔕 通知オフ');
+  } }, icon('bell'), on ? '通知オン' : '通知オフ');
 }
 /** What was already waiting at the last look; null until the first look, so opening the page announces nothing. */
 let toldKeys = null;
@@ -150,7 +150,7 @@ function announce(projects) {
     n.onclick = () => { window.focus(); location.hash = attentionHref(p, a); n.close(); };
   }
   toldKeys = new Set(all.map((x) => x.key));
-  const going = projects.some((p) => p.runs.some((r) => r.status === 'running'));
+  const going = projects.some((p) => p.runs.some(atWork));
   document.title = `${all.length ? `(${all.length}) ` : ''}${going ? '● ' : ''}AttractorStudio`;
 }
 
@@ -164,18 +164,14 @@ function setSide(open, remember = true) {
   document.getElementById('side-toggle').setAttribute('aria-expanded', String(open));
 }
 const titleOf = (p) => (p.project && p.project.title) || p.name;
-/** The mark that matters when switching: running, waiting for the person, stopped, done. What waits comes first. */
-function sideMark(p) {
-  const r = p.runs.find((x) => x.status === 'running') || p.runs[0];
-  const ask = p.attention.find((a) => a.kind === 'question' || a.kind === 'draft' || a.kind === 'history');
-  if (r && r.status === 'running') return ['●', 's-running', r.wait ? '枠が戻るのを待っています' : r.active.length > 1 ? `${teamName(r.active)}が作業中` : r.active.length ? `${seatName(r.active[0])}${r.active[0].model ? `（${modelName(r.active[0].model)}）` : ''}` : '次の役の準備中'];
-  if (p.define === 'running') return ['●', 's-running', '案件定義の草案を作成中'];
-  if (ask) return ['?', 's-waiting', ask.kind === 'question' ? '質問の答え待ち' : ask.kind === 'draft' ? '草案の承認待ち' : '要約の承認待ち'];
-  if (!r) return ['○', 's-new', '実行なし'];
-  if (r.status === 'done') return ['✓', 's-done', '完了'];
-  if (r.left) return ['…', 's-waiting', STATUS.check];
-  if (r.status.startsWith('aborted:')) { const why = r.status.slice(8); return ['!', why === 'safety' ? 's-safety' : 's-aborted', REASON[why] || '未完了']; }
-  return ['○', 's-stopped', STATUS[r.status] || r.status];
+/** What matters when switching: the run at work, else what waits for the person, else how the newest run stands. */
+function sideState(p) {
+  const r = p.runs.find(atWork);
+  if (r) return { ...r.situation, detail: r.active.length > 1 ? `${teamName(r.active)}が作業中` : r.active.length ? seatName(r.active[0]) : '' };
+  if (p.define === 'running') return { tone: 'work', word: '草案を作成中' };
+  const ask = p.attention.find((a) => WAIT_WORD[a.kind]);
+  if (ask) return { tone: 'you', word: WAIT_WORD[ask.kind] };
+  return p.runs[0]?.situation || { tone: 'idle', word: '実行なし' };
 }
 let lastProjects = [];
 async function renderSide() {
@@ -188,23 +184,25 @@ async function renderSide() {
   const current = m ? decodeURIComponent(m[1]) : null;
   list.sort((a, b) => titleOf(a).localeCompare(titleOf(b), 'ja'));
   const row = (p) => {
-    const [mark, cls, text] = sideMark(p);
+    const s = sideState(p);
     return h('a', { href: `#/p/${enc(p.name)}`, class: p.name === current ? 'cur' : null, title: p.workdir },
-      tile(p), h('span', { class: 'side-name' }, titleOf(p), h('span', { class: 'side-sub' }, h('span', { class: `mark ${cls}` }, mark), ' ', text)));
+      tile(p), h('span', { class: 'side-name' }, titleOf(p), h('span', { class: 'side-sub' }, stateWord(s), s.detail || null)));
   };
   const pins = list.filter(pinned); const rest = list.filter((p) => !pinned(p));
   const place = side.scrollTop;
+  const here = location.hash || '#/';
+  const nav = (href, label) => h('a', { href, class: here === href ? 'cur' : null, 'aria-current': here === href ? 'page' : null }, label);
   side.replaceChildren(
-    h('div', { class: 'side-head' }, h('a', { href: '#/' }, 'すべてのプロジェクト'), h('a', { href: '#/new', title: '新しいプロジェクト' }, '＋ 新規')),
-    h('nav', { class: 'side-list' }, list.length ? null : h('p', { class: 'small muted' }, 'まだありません'),
-      pins.length ? h('div', { class: 'side-group' }, '📌 ピン留め') : null, pins.map(row),
-      pins.length && rest.length ? h('div', { class: 'side-group' }, 'そのほか') : null, rest.map(row)),
-    h('div', { class: 'side-foot' }, h('a', { href: '#/import' }, 'フォルダを取り込む'), h('a', { href: '#/ai' }, 'AI とモデル'), h('a', { href: '#/rules' }, 'ルール'), h('a', { href: '#/skills' }, 'スキル'), h('a', { href: '#/vms' }, 'VM'), h('a', { href: '#/archive' }, 'アーカイブ')));
+    h('div', { class: 'side-head' }, h('a', { href: '#/', class: 'brand' }, 'AttractorStudio'), h('button', { class: 'icon-button', type: 'button', 'aria-label': '一覧を閉じる', title: '一覧を閉じる', onclick: () => setSide(false, !narrow()) }, icon('menu'))),
+    h('nav', { class: 'side-list', 'aria-label': 'プロジェクト' }, nav('#/', 'ホーム'), h('div', { class: 'side-group row spread' }, pins.length ? 'ピン留め' : 'プロジェクト', h('a', { class: 'icon-button', href: '#/new', title: '新しいプロジェクト', 'aria-label': '新しいプロジェクト' }, icon('plus'))),
+      list.length ? null : h('p', { class: 'small muted' }, 'まだありません'), pins.map(row), pins.length && rest.length ? h('div', { class: 'side-group' }, 'そのほか') : null, rest.map(row)),
+    h('nav', { class: 'side-foot', 'aria-label': '共通の設定' }, h('div', { class: 'side-group' }, '共通の設定'), nav('#/ai', 'AI とモデル'), nav('#/rules', 'ルール'), nav('#/skills', 'スキル'), nav('#/vms', 'VM'), nav('#/import', 'フォルダを取り込む'), nav('#/archive', 'アーカイブ')));
   side.scrollTop = place;
 }
 function initSide() {
   const saved = localStorage.getItem(SIDE_KEY);
   setSide(narrow() ? false : saved ? saved === 'open' : true, false);
+  document.getElementById('side-toggle').append(icon('menu'));
   document.getElementById('side-toggle').addEventListener('click', () => setSide(document.body.classList.contains('side-closed'), !narrow()));
   document.getElementById('side').addEventListener('click', (e) => { if (narrow() && e.target.closest('a')) setSide(false, false); });
   setInterval(renderSide, 10000);

@@ -33,6 +33,7 @@ import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
 import { archiveProject, deleteArchive, deleteProject, listArchives, projectParts, restoreProject } from './archive.ts';
 import { pressView, savePress } from './press.ts';
+import { saveStop, situationOf } from './situation.ts';
 import { chainAlive, chainGui, chainLog, chainOf, chainPid, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, recallHead, saveChain } from './fixChain.ts';
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
@@ -326,8 +327,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       return {
         projects: listProjects(root).map((p) => {
           const look = readLook(p.runsRoot);
+          const runs = p.runs.map((r) => ({ ...r, situation: situationOf(path.join(p.runsRoot, 'runs', r.id), r) }));
+          const busy = (id?: string) => runs.some((r) => r.id === id && r.situation.tone === 'work'); // it goes on by itself: nothing for the person yet
           return {
-            ...p, runs: p.runs.map((r) => { const root = path.join(p.runsRoot, 'runs', r.id); return /^aborted:(limit|stalled)$/.test(r.status) && leftToCheck(root, readState(root)) ? { ...r, left: true } : r; }), look, attention: attentionOf(p, look), pay: payOf(p.project), now: nowOf(p),
+            ...p, runs, look, attention: attentionOf(p, look).filter((a) => !busy(a.run)), pay: payOf(p.project), now: nowOf(p),
             define: alive(defineGui(p.runsRoot)) ? 'running' : fs.existsSync(path.join(defineDraft(p.runsRoot), 'spec.md')) ? 'ready' : null,
           };
         }),
@@ -346,7 +349,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(q.get('project'), q.get('id'));
       const g = readGui(guiFile(runRoot));
       return {
-        brief: runBrief(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), efforts: roleEfforts(readState(runRoot)), pay: payOf(readProject(runsRootOf(q.get('project')))), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
+        brief: runBrief(runRoot), situation: situationOf(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), efforts: roleEfforts(readState(runRoot)), pay: payOf(readProject(runsRootOf(q.get('project')))), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
         status: fs.existsSync(path.join(runRoot, 'STATUS.md')) ? fs.readFileSync(path.join(runRoot, 'STATUS.md'), 'utf8') : null,
         log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
@@ -834,6 +837,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runRoot = runRootOf(b?.project, b?.id);
       const pid = runningPid(runRoot);
       if (pid === null) throw new HttpError(409, 'この実行は、もう動いていません');
+      saveStop(runRoot, pid);
       process.kill(pid, 'SIGTERM'); // the loop stops its CLI too and saves its state; the same run can be resumed
       return { stopped: pid };
     },
@@ -852,7 +856,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         res.setHeader('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");
         return send(200, html, 'text/html; charset=utf-8');
       }
-      if (req.method === 'GET' && /^\/(app|panels|setup|rules|watch|project|usage|archive|result|skilluse)\.js$|^\/style\.css$/.test(url.pathname)) {
+      if (req.method === 'GET' && /^\/(app|icons|panels|setup|rules|watch|project|usage|archive|result|skilluse)\.js$|^\/style\.css$/.test(url.pathname)) {
         return send(200, fs.readFileSync(path.join(WEB_DIR, url.pathname.slice(1)), 'utf8'), url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
       }
       const h = api[`${req.method} ${url.pathname}`];

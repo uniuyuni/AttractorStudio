@@ -33,7 +33,7 @@ function runNameField(name, d, playbook) {
 }
 
 /** One proposed next run: the person can edit the request and the cap, then starts it with two presses. */
-function proposalCard(name, n, key, pay, note) {
+function proposalCard(name, n, key, pay, note, open = false) {
   const k = `${name}|${key}`;
   const d = nextDrafts[k] || (nextDrafts[k] = { request: n.request, cap: String(n.maxCostUsd) });
   const req = h('textarea', { rows: String(Math.min(12, d.request.split('\n').length + 2)) }); req.value = d.request;
@@ -47,14 +47,13 @@ function proposalCard(name, n, key, pay, note) {
     if (r.define) { msg.textContent = '聞き取り役が草案を書いています'; location.hash = `#/p/${enc(name)}`; render(); }
     else location.hash = `#/r/${enc(name)}/${enc(r.id)}`;
   });
-  return h('div', { class: 'proposal' },
-    h('div', { class: 'row spread' }, h('b', {}, n.title), h('span', { class: 'tag' }, pbName(n.playbook))),
-    n.why ? h('p', { class: 'small muted' }, n.why) : null, note ? h('p', { class: 'small warn' }, note) : null,
+  return h('details', { class: 'proposal', 'data-key': `proposal|${k}`, open: open || null },
+    h('summary', {}, h('span', { class: 'grow' }, h('b', {}, n.title), n.why ? h('span', { class: 'small muted' }, n.why) : null), h('span', { class: 'tag' }, pbName(n.playbook))), note ? h('p', { class: 'small warn' }, note) : null,
     h('label', { class: 'small' }, '役に渡す依頼（直してから始められます）'), req, n.playbook === 'define' ? null : nameField.el,
     h('div', { class: 'row' }, h('span', {}, '上限 $'), cap, start));
 }
 
-/** Why the run stopped (in Japanese) and what could come next. */
+/** What the person can do after a run, in three parts: the one step that helps most, why it stopped, and other ways on. */
 async function afterRunCard(name, id, d, actions) {
   const ex = d.explain;
   const steps = d.state && d.state.final ? (await api('GET', `/api/next-steps?project=${enc(name)}&id=${enc(id)}`).catch(() => ({ steps: [] }))).steps : [];
@@ -63,24 +62,24 @@ async function afterRunCard(name, id, d, actions) {
   // Everything is made, something could not be looked at: only the audit again.
   const again = ex && ex.actions.some((a) => a.kind === 'audit-again') ? (() => {
     const cap = h('input', { type: 'number', class: 'narrow', min: '1', max: '30', step: '0.5', value: '4', 'aria-label': '確認の上限（ドル）', 'data-keep': `again|${name}|${id}` });
-    return h('div', { class: 'row' }, h('span', {}, '確認に使う上限 $'), cap,
-      twoPress('確認だけやり直す', () => payAsk(d.pay.run, cap.value, 'やり直す'), async () => { try { await api('POST', '/api/audit-again', { project: name, id, usd: Number(cap.value) }); } finally { render(); } }));
+    return h('div', { class: 'row step-now' }, twoPress('確認だけやり直す', () => payAsk(d.pay.run, cap.value, 'やり直す'), async () => { try { await api('POST', '/api/audit-again', { project: name, id, usd: Number(cap.value) }); } finally { render(); } }),
+      h('label', { class: 'inline' }, '上限 $', cap));
   })() : null;
   // More money for a run that ended at its cap: the two presses with the amount are the go-ahead, like any start.
   const more = ex && ex.actions.some((a) => a.kind === 'raise') ? (() => {
     const spent = d.state.costUsd;
     const cap = h('input', { type: 'number', class: 'narrow', min: String(Math.ceil(spent + 0.5)), max: '100', step: '0.5', value: String(Math.ceil(spent + 8)), 'aria-label': '新しい上限（ドル）', 'data-keep': `raise|${name}|${id}|${spent.toFixed(2)}` });
-    return h('div', { class: 'row' }, h('span', {}, `新しい上限 $（使った $${spent.toFixed(2)} を含む）`), cap,
-      twoPress('上限を上げて続ける', () => payAsk(d.pay.run, (Number(cap.value) - spent).toFixed(2), '続ける'), async () => { try { await api('POST', '/api/resume', { project: name, id, maxCostUsd: Number(cap.value) }); } finally { render(); } }));
+    return h('div', { class: 'row step-now' }, twoPress('上限を上げて続ける', () => payAsk(d.pay.run, (Number(cap.value) - spent).toFixed(2), '続ける'), async () => { try { await api('POST', '/api/resume', { project: name, id, maxCostUsd: Number(cap.value) }); } finally { render(); } }),
+      h('label', { class: 'inline' }, '新しい上限 $', cap), h('span', { class: 'small muted' }, `使った $${spent.toFixed(2)} を含みます`));
   })() : null;
-  const buttons = ex ? ex.actions.filter((a) => btn[a.kind]).map((a) => h('button', { onclick: btn[a.kind] }, a.label)) : [];
-  return h('div', { class: 'card explain t-' + (ex ? ex.tone : 'ok') },
-    ex ? h('h2', {}, ex.title) : h('h2', {}, '続きの候補'),
-    ex ? h('ul', {}, ex.lines.map((l) => h('li', {}, l))) : null,
-    again, more, buttons.length ? h('div', { class: 'row' }, buttons, actions.msg) : null,
-    d.state && d.state.final ? h('p', { class: 'small muted' }, `記録の文: ${d.state.final.reason}: ${d.state.final.detail}`) : null,
-    steps.length && !again ? h('div', {}, h('h3', {}, '続きの候補'), h('p', { class: 'small muted' }, 'どれも新しい実行です。依頼と上限を直してから、2度押しで始めます。始めない候補はそのままで構いません。'),
-      steps.map((n, i) => proposalCard(name, n, `${id}|${i}`, d.pay))) : null);
+  const buttons = ex ? ex.actions.filter((a) => btn[a.kind]).map((a, i) => h('button', { class: i || again || more ? '' : 'primary', onclick: btn[a.kind] }, a.label)) : [];
+  const act = again || more || buttons.length ? h('div', {}, again, more, buttons.length ? h('div', { class: 'row step-now' }, buttons) : null) : null;
+  const done = d.state?.final?.kind === 'done';
+  const why = !ex || done || ex.tone === 'wait' && !again ? null : h('details', { class: 'card fold', 'data-key': `why|${id}`, open: true }, h('summary', {}, again ? '残っている項目' : '止まった理由と、いまの状態'), h('ul', {}, ex.lines.map((l) => h('li', {}, l))),
+    d.state?.final && !again ? h('p', { class: 'small muted' }, `記録の文: ${d.state.final.reason}: ${d.state.final.detail}`) : null);
+  const others = steps.length && !again ? h('section', { class: 'card' }, h('h2', {}, done ? 'さらに続けるなら' : act ? 'ほかの続け方' : '続け方を選ぶ'), h('p', { class: 'small muted' }, '選ぶと、依頼と上限を直してから始められます。'),
+    steps.map((n, i) => proposalCard(name, n, `${id}|${i}`, d.pay))) : null;
+  return { act, why, steps: others };
 }
 
 /** The person's own next run: pick a playbook, write the request, set the cap. */
@@ -135,7 +134,7 @@ async function chatCard(name, pay) {
       h('div', { class: 'small muted' }, `${who} ・ ${new Date(e.at).toLocaleString('ja-JP')}${e.costUsd ? ` ・ ${usd(e.costUsd)}` : ''}${e.toRun ? ` ・ ${e.toRun} にも伝えた` : ''}`),
       e.run ? h('a', { href: `#/r/${enc(name)}/${enc(e.run.id)}` }, e.text) : h('div', { class: 'plain' }, e.text));
     if (e.question) body.append(h('div', { class: 'q' }, h('b', {}, e.question.q), h('div', { class: 'row' }, e.question.options.map((o) => h('button', { onclick: () => send(o) }, o)))));
-    if (e.proposal) body.append(proposalCard(name, e.proposal, `chat|${i}`, pay));
+    if (e.proposal) body.append(proposalCard(name, e.proposal, `chat|${i}`, pay, null, true));
     if (e.problems) body.append(h('p', { class: 'small warn' }, '提案は使えませんでした: ' + e.problems.join(' / ')));
     list.append(body);
   }

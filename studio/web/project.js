@@ -19,14 +19,14 @@ async function projectView(show, name, tab = '') {
   const base = `#/p/${enc(name)}`;
   const head = [
     h('div', { class: 'row spread' }, h('div', { class: 'row grow' }, tile(p, 'big'), titleBox(name, p)),
-      h('div', { class: 'row' }, h('button', { class: 'quiet', 'aria-expanded': String(lookOpen === name), onclick: () => { lookOpen = lookOpen === name ? null : name; render(); } }, '🎨 色とアイコン'), pinButton(p))),
+      h('div', { class: 'row' }, h('button', { class: 'quiet', 'aria-expanded': String(lookOpen === name), onclick: () => { lookOpen = lookOpen === name ? null : name; render(); } }, icon('palette'), '色とアイコン'), pinButton(p))),
     h('div', { class: 'small muted path' }, p.workdir),
     lookOpen === name ? lookEditor(p) : null,
     p.managed ? tabs(base, PROJECT_TABS.map(([id, label]) => [id, label, id === '' ? p.attention.length : 0]), tab) : null,
     flash ? h('p', { class: 'warn' }, flash) : null,
   ];
   flash = null;
-  const running = p.runs.find((r) => r.status === 'running');
+  const running = p.runs.find(atWork);
   const body = !p.managed || tab === '' ? await projectNow(name, p, running) : tab === 'start' ? await projectStart(name, p, !!running) : [await settingsCard(name, p, !!running), await projectRulesCard(name), await historyCard(name), leaveCard(name)];
   if (!p.managed) body.push(leaveCard(name)); // started from the command line: it has no settings page
   show(head, body);
@@ -39,11 +39,11 @@ async function projectNow(name, p, running) {
   const table = h('table', {},
     h('tr', {}, h('th', {}, '実行'), h('th', {}, '状態'), h('th', {}, '合格数の推移'), h('th', { class: 'num' }, '費用'), h('th', {}, '最終更新')),
     p.runs.map((r) => h('tr', {},
-      h('td', {}, h('a', { href: `#/r/${enc(name)}/${enc(r.id)}` }, r.id)), h('td', {}, badge(r.left ? 'check' : r.status)),
+      h('td', {}, h('a', { href: `#/r/${enc(name)}/${enc(r.id)}` }, r.id)), h('td', {}, stateWord(r.situation)),
       h('td', {}, r.passHistory.join(' → ') + (r.criteria ? ` / ${r.criteria}` : '')), h('td', { class: 'num' }, `${usd(r.costUsd)} / ${usd(r.maxCostUsd)}`), h('td', {}, ago(r.lastActivity)))));
   return [
-    waiting.length ? h('div', { class: 'card list' }, waiting.map((a) => attentionRow(p, a, false))) : null,
-    running ? runningCard(p, running) : p.managed && p.define !== 'running' ? h('div', { class: 'card row spread' }, h('span', { class: 'muted' }, 'いま動いている実行はありません。'), h('a', { class: 'primary', href: `#/p/${enc(name)}/start` }, '次を始める')) : null,
+    waiting.length ? h('div', { class: 'lines' }, waiting.map((a, i) => attentionRow(p, a, false, i === 0))) : null,
+    running ? h('div', { class: 'lines' }, runningRow(p, running)) : p.managed && p.define !== 'running' ? h('div', { class: 'row spread idle' }, h('span', { class: 'muted' }, 'いま動いている実行はありません。'), h('a', { class: waiting.length ? 'button' : 'primary', href: `#/p/${enc(name)}/start` }, '次を始める')) : null,
     nodeBox, gitBox, defineBox, chatBox,
     h('div', { class: 'card' }, h('h2', {}, '実行の履歴'), p.runs.length ? table : h('p', { class: 'muted' }, 'まだ実行していません。')),
   ];
