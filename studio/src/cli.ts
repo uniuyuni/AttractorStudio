@@ -50,7 +50,7 @@ import { clearLeftovers, clearScratch } from './scratch.ts';
 import { escalation, loadCatalog, playbook } from './catalog.ts';
 import { dispatchTeam } from './dispatchRun.ts';
 import { commitAll, ensureRepo, headOf } from './gitOps.ts';
-import { isInspection } from './nextRun.ts';
+import { builtOver, isInspection } from './nextRun.ts';
 import { reviewersOf } from './review.ts';
 import { answerChat } from './chat.ts';
 import { childStart, runChain } from './fixChain.ts';
@@ -378,6 +378,9 @@ async function main(): Promise<number> {
       ...(!single && (v['coder-model'] || roles.coder) ? { coder: role(v['coder-model'], v['build-auth'], roles.coder ?? roles.build) } : {}),
       requireCmds: common.requireCmds, ...(common.toolkits.length ? { toolkits: common.toolkits } : {}),
     });
+    const older = loadState(dir);
+    const later = older && builtOver(dir.root, older); // the screen refuses this too
+    if (later) throw new Error(`a later run (${later}) has worked on the same folder: this one cannot go on; start a new one`);
     if (v['audit-again']) {
       if (!leftToCheck(dir.root, loadState(dir)) || !auditAgain(dir, Number(v['audit-again']))) throw new Error('this run has nothing that only a second look could settle');
       console.log(`only the audit is made again, for up to $${v['audit-again']}`);
