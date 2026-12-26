@@ -39,6 +39,7 @@ import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
 import { branchWork, goBack, mainBranch, push, takeIn, type Taken } from './branchWork.ts';
 import { explainRun, probeJa } from './explain.ts';
+import { choose, macChooser, type Chooser } from './choose.ts';
 import { protectedFiles, unmatched } from './protect.ts';
 import { buildable, readProduct } from './product.ts';
 import { leftToCheck, runReport } from './report.ts';
@@ -79,7 +80,7 @@ export const realSpawner: Spawner = (args, logFile) => {
   return child.pid;
 };
 
-export interface ServeOptions { root: string; port: number; token?: string; spawner?: Spawner; scriptSpawner?: ScriptSpawner; host?: string; /** Test seam. */ cliStatus?: () => Promise<CliStatus[]>; /** Test seam. */ askUsage?: Asker }
+export interface ServeOptions { root: string; port: number; token?: string; spawner?: Spawner; scriptSpawner?: ScriptSpawner; host?: string; /** Test seam. */ cliStatus?: () => Promise<CliStatus[]>; /** Test seam. */ askUsage?: Asker; /** Test seam. */ chooser?: Chooser }
 
 /** Starts a script (not the studio CLI) detached, output appended to `logFile`; returns the process id. */
 export type ScriptSpawner = (cmd: string, args: string[], env: Record<string, string>, logFile: string) => number;
@@ -596,6 +597,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const p = readProject(runsRoot); const dir = p && missingNode(p);
       if (!p || !dir) throw new HttpError(409, 'Node は、もう使えるようになっています');
       return updateOptions(runsRoot, { allowRead: [...p.options.allowRead, dir], requireCmds: [...new Set([...p.options.requireCmds, 'node'])] });
+    },
+    /** The Mac's own panel for a folder or a file: the person picks, and only the path comes back. */
+    'POST /api/choose': async (_q, b) => {
+      try { return (await choose(o.chooser ?? macChooser, b?.kind, b?.start, b?.message)) ?? { path: null }; } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
     'GET /api/import-check': async (q) => {
       try { return await describeSource(q.get('source') ?? '', root); } catch (e) { throw new HttpError(400, (e as Error).message); }

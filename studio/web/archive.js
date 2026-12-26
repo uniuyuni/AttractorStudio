@@ -40,7 +40,7 @@ async function archiveView(show) {
     h('td', { class: 'small' }, new Date(a.archivedAt).toLocaleString('ja-JP')), h('td', { class: 'num' }, String(a.runs)), h('td', { class: 'num' }, mb(a.bytes)),
     h('td', {}, twoPress('元に戻す', '一覧に戻す', async () => { const r = await api('POST', '/api/archive-restore', { id: a.id }); location.hash = `#/p/${enc(r.project)}`; }, ''),
       twoPress('ごみ箱へ', 'このアーカイブをごみ箱へ移す', async () => { const r = await api('POST', '/api/archive-delete', { id: a.id }); flashArchive = `ごみ箱へ移しました: ${r.trash}`; render(); }, 'quiet')));
-  show(h('h1', {}, 'アーカイブ'), said ? h('p', { class: 'ok path', role: 'status' }, said) : null,
+  show(crumbs(['アーカイブ']), h('h1', {}, 'アーカイブ'), said ? h('p', { class: 'ok path', role: 'status' }, said) : null,
     h('div', { class: 'card' }, h('p', { class: 'small muted' }, 'プロジェクトの画面の「設定と取り込み」のいちばん下にある「プロジェクトを片付ける」で、ここに移せます。本体のフォルダは動きません。'),
       archives.length ? h('table', {}, h('tr', {}, h('th', {}, 'プロジェクト'), h('th', {}, 'アーカイブした日時'), h('th', { class: 'num' }, '実行'), h('th', { class: 'num' }, '大きさ'), h('th', {}, '')), archives.map(row)) : h('p', { class: 'muted' }, 'アーカイブしたプロジェクトはありません。')));
   return 0;

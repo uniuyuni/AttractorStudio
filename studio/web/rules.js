@@ -51,7 +51,7 @@ async function instructionsView(show) {
   const prompt = (p, many) => h('div', {}, many ? h('h4', {}, NAMES[p.file] || p.file) : null,
     p.summary ? [p.summary.current ? null : h('p', { class: 'warn small' }, 'この要点を書いたあとに原文が変わりました。違うところは原文が正しいです。'), list(p.summary.points)] : null, original(p.file, h('pre', {}, p.text)));
   const box = (key, title, ...body) => h('details', { class: 'card', 'data-key': `sys|${key}` }, h('summary', {}, title), body);
-  show(h('p', { class: 'small' }, h('a', { href: '#/rules' }, '← ルール')), h('h1', {}, 'studio が役に渡している指示'),
+  show(crumbs(['ルール', '#/rules'], ['studio が役に渡している指示']), h('h1', {}, 'studio が役に渡している指示'),
     h('p', { class: 'muted small' }, 'この画面は読むだけです。作業フォルダの外に出られないことや通信の制限は、この文章ではなく別の仕組みで守っています。一方、判定の正直さと、結果をプログラムが読み取るための書式は、この文章に頼っています。変えたいことは、ルールの画面の「全体の指示」に書いてください。'),
     h('div', { class: 'card' }, h('h3', { class: 'flat' }, '役が受け取る順番'), h('ol', { class: 'small' }, ['固定のルール', '全体の指示（自分で書いたもの）', 'ルール（共通とプロジェクト）', 'スキル', '学び', '環境の説明と、途中経過の書き方', '役への指示', '最後の念押し'].map((x) => h('li', {}, x))),
       h('p', { class: 'small muted' }, '役によっては、ルール、スキル、学びが入りません。公式ページを調べる役と学びをまとめる役には、役への指示だけを渡します。')),
@@ -78,7 +78,7 @@ async function rulesView(show) {
         h('button', { onclick: () => editRule({ name: r.name, text: r.text, replace: false, title: `ひな形「${r.name}」を直して共通のルールに加える（ひな形は変わりません）` }) }, '直してから加える')],
       h('button', { onclick: () => editRule({ library: true, name: r.name, text: r.text, replace: true, title: `ひな形「${r.name}」を直す` }) }, 'ひな形を直す'),
       r.origin === 'changed' ? twoPress('元に戻す', '直した内容を捨てて、元のひな形に戻す', drop(r), 'danger') : r.origin === 'own' ? twoPress('消す', 'このひな形を消す（元に戻せません）', drop(r), 'danger') : null));
-  show(h('h1', {}, 'ルール'),
+  show(crumbs(['ルール']), h('h1', {}, 'ルール'),
     h('p', { class: 'muted small' }, 'コードの書き方やフォルダ構成の決まりを、言語ごとに書いておく場所です。ここにあるルールは全プロジェクト共通で、作業フォルダに対象のファイルがあると、役への指示に自動で入ります。プロジェクトごとの変更や追加は、各プロジェクトの「設定と取り込み」でできます。変更は、次に始める実行から効きます。'),
     instructionsCard(d.instructions),
     ruleEditor(''),

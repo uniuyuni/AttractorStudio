@@ -1,8 +1,8 @@
-// AttractorStudio GUI, part 5: one project's page, in three tabs. "いま" is what a person watching needs, "次を始める"
+// AttractorStudio GUI, part 5: one project's page, in three tabs. "状態" is what a person watching needs, "実行する"
 // holds every way to start a run, "設定" the rest. Uses the helpers of the other files. No innerHTML.
 'use strict';
 
-const PROJECT_TABS = [['', 'いま'], ['start', '次を始める'], ['settings', '設定と取り込み']];
+const PROJECT_TABS = [['', '状態'], ['start', '実行する'], ['settings', '設定と取り込み']];
 /** What the person typed for the next build, kept across the page's automatic refresh. */
 const buildRequests = {};
 const caps = {};
@@ -17,7 +17,7 @@ async function projectView(show, name, tab = '') {
   const p = projects.find((x) => x.name === name);
   if (!p) return show(h('p', {}, 'このプロジェクトは、いまの一覧にありません。アーカイブしたものは ', h('a', { href: '#/archive' }, 'アーカイブの画面'), ' にあります。'));
   const base = `#/p/${enc(name)}`;
-  const head = [
+  const head = [crumbs([titleOf(p), null, p]),
     h('div', { class: 'row spread' }, h('div', { class: 'row grow' }, tile(p, 'big'), titleBox(name, p)),
       h('div', { class: 'row' }, h('button', { class: 'quiet', 'aria-expanded': String(lookOpen === name), onclick: () => { lookOpen = lookOpen === name ? null : name; render(); } }, icon('palette'), '色とアイコン'), pinButton(p))),
     h('div', { class: 'small muted path' }, p.workdir),
@@ -43,7 +43,7 @@ async function projectNow(name, p, running) {
       h('td', {}, r.passHistory.join(' → ') + (r.criteria ? ` / ${r.criteria}` : '')), h('td', { class: 'num' }, `${usd(r.costUsd)} / ${usd(r.maxCostUsd)}`), h('td', {}, ago(r.lastActivity)))));
   return [
     waiting.length ? h('div', { class: 'lines' }, waiting.map((a, i) => attentionRow(p, a, false, i === 0))) : null,
-    running ? h('div', { class: 'lines' }, runningRow(p, running)) : p.managed && p.define !== 'running' ? h('div', { class: 'row spread idle' }, h('span', { class: 'muted' }, 'いま動いている実行はありません。'), h('a', { class: waiting.length ? 'button' : 'primary', href: `#/p/${enc(name)}/start` }, '次を始める')) : null,
+    running ? h('div', { class: 'lines' }, runningRow(p, running)) : p.managed && p.define !== 'running' ? h('p', { class: 'muted idle' }, 'いま動いている実行はありません。') : null,
     nodeBox, gitBox, defineBox, chatBox,
     h('div', { class: 'card' }, h('h2', {}, '実行の履歴'), p.runs.length ? table : h('p', { class: 'muted' }, 'まだ実行していません。')),
   ];

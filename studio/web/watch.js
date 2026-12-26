@@ -121,7 +121,7 @@ async function projectsView(show) {
   // One sentence first: does anything need the person, and is anything at work?
   const say = !projects.length ? 'まだプロジェクトがありません' : waiting.length ? `あなたを待っているものが ${waiting.length} 件あります` : going.length ? 'すべて順調に動いています' : '動いているものはありません';
   show(h('div', { class: 'row spread' }, h('div', {}, h('h1', {}, say),
-      h('p', { class: 'next' }, !projects.length ? '作りたいものを書いて始めるか、手元のフォルダを取り込んでください。' : waiting.length ? 'いちばん上から見ていけば大丈夫です。' : going.length ? 'いま、あなたがすることはありません。' : '続きは、プロジェクトを開いて「次を始める」から始められます。')), h('div', { class: 'row' }, notifyButton(), h('a', { class: projects.length ? 'button' : 'primary', href: '#/new' }, icon('plus'), '新しいプロジェクト'))),
+      h('p', { class: 'next' }, !projects.length ? '作りたいものを書いて始めるか、手元のフォルダを取り込んでください。' : waiting.length ? 'いちばん上から見ていけば大丈夫です。' : going.length ? 'いま、あなたがすることはありません。' : '続きは、プロジェクトを開いて「実行する」から始められます。')), h('div', { class: 'row' }, notifyButton(), h('a', { class: projects.length ? 'button' : 'primary', href: '#/new' }, icon('plus'), '新しいプロジェクト'))),
     list('あなたの番', waiting.map(({ p, a }, i) => attentionRow(p, a, true, i === 0))), list('動いている', going), list('すべてのプロジェクト', all.map(projectRow)));
   return going.length ? 5000 : 10000;
 }

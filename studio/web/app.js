@@ -64,6 +64,36 @@ async function api(method, url, body) {
   return data;
 }
 
+/** Where this page is, from the home page down: [words, address, what it looks like]. The last one is the page itself. */
+const crumbs = (...way) => h('nav', { class: 'crumbs', 'aria-label': 'いまの場所' }, h('a', { href: '#/' }, 'ホーム'),
+  way.map(([label, href, looks]) => [icon('chevron'), looks ? tile(looks) : null, href ? h('a', { href }, label) : h('span', { 'aria-current': 'page' }, label)]));
+
+/** A button that opens the Mac's own panel and hands over the chosen path. The page may have been redrawn meanwhile: a field is found again by its data-keep. */
+function chooseButton(el, { kind = 'folder', message, start, put }) {
+  const label = kind === 'folder' ? 'フォルダを選ぶ' : kind === 'file' ? 'ファイルを選ぶ' : '選んで足す';
+  const said = h('span', { class: 'small err', role: 'status' });
+  const b = h('button', { type: 'button', onclick: async () => {
+    b.disabled = true; said.textContent = '';
+    try {
+      const r = await api('POST', '/api/choose', { kind, message, start: start || el.value.trim() });
+      const now = el.isConnected || !el.dataset.keep ? el : view.querySelector(`[data-keep="${CSS.escape(el.dataset.keep)}"]`) || el;
+      if (r.path) { now.value = put ? put(r, now.value) : r.path; now.dispatchEvent(new Event('input', { bubbles: true })); }
+    } catch (e) { said.textContent = e.message; }
+    b.disabled = false;
+  } }, icon('folder'), label);
+  return h('span', { class: 'row choose' }, b, said);
+}
+/** The chosen path as another line of a list. */
+const addLine = (r, value) => [...value.split('\n').filter((x) => x.trim() && x.trim() !== r.path), r.path].join('\n');
+/** The chosen path as seen from the work folder. */
+const inside = (workdir, r) => { if (!r.path.startsWith(workdir + '/')) throw new Error('作業フォルダの中から選んでください'); return r.path.slice(workdir.length + 1) + (r.folder ? '/' : ''); };
+/** A file whose text is read into the page: our own button in front of the browser's. */
+function readButton(accept, read) {
+  const input = h('input', { type: 'file', accept, hidden: true });
+  input.addEventListener('change', async () => { const file = input.files[0]; if (file) read(await file.text()); input.value = ''; });
+  return h('span', {}, input, h('button', { type: 'button', class: 'quiet', onclick: () => input.click() }, icon('folder'), 'ファイルから読み込む'));
+}
+
 const usd = (n) => (n === null || n === undefined ? '-' : '$' + Number(n).toFixed(2));
 const mins = (ms) => (!ms ? '-' : ms < 60_000 ? '1分未満' : ms < 5_400_000 ? `${Math.round(ms / 60_000)}分` : `${Math.floor(ms / 3_600_000)}時間${Math.round((ms % 3_600_000) / 60_000)}分`);
 const ago = (t) => {
@@ -271,7 +301,7 @@ function questionsCard(name, id, qs, inspect) {
     const group = `q-${id}-${q.id}`;
     const radios = q.options.map((o, i) => h('label', { class: 'option' + (o.chosen ? ' recommended' : '') },
       h('input', { type: 'radio', name: group, 'data-keep': `${group}|${i}`, value: String(i), ...(o.chosen ? { checked: true } : {}) }),
-      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag' }, inspect ? 'おすすめ' : 'おすすめ') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
+      h('span', {}, h('b', {}, o.label), o.chosen ? h('span', { class: 'tag reco' }, 'おすすめ') : null, o.note ? h('div', { class: 'small muted' }, o.note) : null)));
     const own = h('textarea', { class: 'short', 'data-keep': `${group}|own`, 'aria-label': `${q.id} の答え`, placeholder: q.options.length ? '任意。選択肢にない答えや補足' : '答えを書いてください（空なら役の読み方で進みます）' });
     const card = h('div', { class: 'question' }, h('h3', {}, `${q.id}. ${q.text}`), q.detail ? h('p', { class: 'small muted' }, q.detail) : null, ...radios, own);
     return { q, card, own, group };
@@ -307,7 +337,7 @@ function fixCard(name, id, s, d, ins, pay) {
     h('p', { class: 'small' }, many ? `「直す」を選んだ ${groups.flat().length} 件を ${groups.length} 組に分け、重いものから1組ずつ順に、最後まで自動で直します。同じファイルの指摘は、できるだけ同じ組にしています。` : `「直す」を選んだ ${groups.flat().length} 件を直します。`),
     many ? h('ol', { class: 'small' }, groups.map((g) => h('li', {}, groupTitles(g, ins).join(' ／ ')))) : null,
     h('p', { class: 'small muted' }, `${many ? '組ごとに、' : ''}指摘を再現してから最小の変更で直し、直す前は落ちて直したあとは通るテストを足します。別の役がレビューし、監査役が、再現しなくなったか、前に通っていたテストが通るか、ほかが変わっていないかを確かめます。変更が広がったときは新規構築の進め方へ自動で移ります。${many ? '直しきれない指摘があっても、直った分を残して次の組へ進みます。' : ''}作業フォルダが点検した版のままでないと始められません。` + payNote(pay)),
-    d.project.inPlace ? h('p', { class: 'small' }, d.project.options.ownBranch ? `専用のブランチを1本作って、${many ? '全部の組を' : ''}そこで直します。` : '今のブランチに直接コミットします。専用のブランチで直したいときは、プロジェクトの「次を始める」の「作業フォルダの git」で選べます。') : null,
+    d.project.inPlace ? h('p', { class: 'small' }, d.project.options.ownBranch ? `専用のブランチを1本作って、${many ? '全部の組を' : ''}そこで直します。` : '今のブランチに直接コミットします。専用のブランチで直したいときは、プロジェクトの「実行する」の「作業フォルダの git」で選べます。') : null,
     h('div', { class: 'row' }, h('span', {}, many ? '全部の組の合計の上限 $' : '上限 $'), cap, go));
 }
 
@@ -400,7 +430,7 @@ async function runView(show, name, id, tab = '') {
   const nowDoing = running && live && live.roles.length === 1 && live.roles[0].summary ? live.roles[0].summary.intent || live.roles[0].summary.now?.text : null;
   const fact = (k, v) => h('div', {}, h('dt', {}, k), h('dd', {}, v));
   const head = h('section', { class: `situation t-${at.tone}` },
-    h('div', { class: 'crumbs' }, tile(looks), h('a', { href: `#/p/${enc(name)}` }, titleOf(looks)), icon('chevron'), h('span', {}, id)),
+    crumbs([titleOf(looks), `#/p/${enc(name)}`, looks], [id]),
     h('div', { class: 'row spread' }, h('div', { class: 'row', role: 'status' }, stateWord(at), at.since ? h('span', { class: 'small muted' }, at.tone === 'work' ? `${mins(Date.now() - at.since)}経過` : ago(at.since)) : null),
       d.stoppable && at.word !== '停止中' ? h('button', { class: 'quiet', onclick: stop }, wrapping ? '後片付けを止める' : '停止する') : null),
     h('h1', {}, at.title),
@@ -499,11 +529,9 @@ async function newView(show) {
     rows.append(tr);
   };
   addRow();
-  const readFile = (input, cb) => input.addEventListener('change', async () => { const file = input.files[0]; if (file) cb(await file.text()); });
-  const specFile = h('input', { type: 'file', accept: '.md,.txt' }); readFile(specFile, (t) => { f.spec.value = t; plan(); });
-  const critFile = h('input', { type: 'file', accept: '.json' });
+  const specFile = readButton('.md,.txt', (t) => { f.spec.value = t; plan(); });
   const err = h('p', { class: 'err' });
-  readFile(critFile, (t) => {
+  const critFile = readButton('.json', (t) => {
     try { const c = JSON.parse(t); rows.replaceChildren(); for (const it of c.items || []) addRow(it); err.textContent = ''; plan(); } catch (e) { err.textContent = 'criteria.json を読めません: ' + e.message; }
   });
   const items = () => [...rows.children].map((tr) => { const i = tr.querySelectorAll('input'); return { id: i[0].value.trim(), text: i[1].value.trim(), how: i[2].value.trim(), required: i[3].checked }; }).filter((x) => x.id || x.text);
@@ -519,7 +547,7 @@ async function newView(show) {
     if (wish && spec && crit) { what.textContent = '仕様と合格基準でプロジェクトを作り、聞き取り役が要望をもとに仕様を詰めた草案を書きます。草案を承認するまでは、書いた仕様のまま作ることもできます。'; submit.textContent = '作成して草案を作る'; }
     else if (wish && spec) { what.textContent = '書きかけの仕様と要望から、聞き取り役が仕様と合格基準の草案を書きます。直して承認すると作れるようになります。'; submit.textContent = '作成して草案を作る'; }
     else if (wish) { what.textContent = '要望から、聞き取り役が仕様と合格基準の草案を書きます。直して承認すると作れるようになります。'; submit.textContent = '作成して草案を作る'; }
-    else if (spec && crit) { what.textContent = '仕様と合格基準でプロジェクトを作ります。すぐに「次を始める」で作れます。'; submit.textContent = 'プロジェクトを作成'; }
+    else if (spec && crit) { what.textContent = '仕様と合格基準でプロジェクトを作ります。すぐに「実行する」で作れます。'; submit.textContent = 'プロジェクトを作成'; }
     else if (spec) { what.textContent = '合格基準が無いときは、要望も書いてください（聞き取り役が合格基準を作ります）。'; what.className = 'small warn'; submit.textContent = 'プロジェクトを作成'; }
     else { what.textContent = '要望か仕様のどちらか（両方でも）を書いてください。'; what.className = 'small muted'; submit.textContent = 'プロジェクトを作成'; }
   };
@@ -547,26 +575,26 @@ async function newView(show) {
       const r = await api('POST', '/api/projects-new', body);
       if (r.define) {
         try { await api('POST', '/api/next', { project: name, proposal: { playbook: 'define', title: '案件定義', request: wish, maxCostUsd: 1 } }); }
-        catch (e) { flash = `プロジェクトは作りましたが、草案の作成を始められませんでした: ${e.message}（「次を始める」で案件定義を選ぶと始められます）`; }
+        catch (e) { flash = `プロジェクトは作りましたが、草案の作成を始められませんでした: ${e.message}（「実行する」で案件定義を選ぶと始められます）`; }
       }
       location.hash = `#/p/${encodeURIComponent(name)}`;
       renderSide();
     } catch (e) { err.textContent = e.message; submit.disabled = false; plan(); }
   });
 
-  show(h('h1', {}, '新しいプロジェクト'),
+  show(crumbs(['新しいプロジェクト']), h('h1', {}, '新しいプロジェクト'),
     h('p', { class: 'small muted' }, '要望と仕様は両方書けます。仕様と合格基準がそろっていれば、すぐ作れるプロジェクトになります。要望を書くと、聞き取り役が（仕様があればそれをもとに）草案を書き、あなたが直して承認します。手元に既にあるフォルダは ', h('a', { href: '#/import' }, '「フォルダを取り込む」'), ' から写して登録します。'),
-    h('div', { class: 'card' },
+    h('div', { class: 'card' }, h('h2', {}, '名前と場所'),
       h('div', { class: 'two' }, h('div', {}, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), f.name), h('div', {}, h('label', {}, '表示名'), f.title)),
-      h('label', {}, '作業フォルダ'), f.folder,
+      h('label', {}, '作業フォルダ'), h('div', { class: 'row field-row' }, f.folder, chooseButton(f.folder, { message: '作業フォルダを選んでください（新しく作ることもできます）' })),
       h('p', { class: 'small muted' }, `既にファイルがあるフォルダを指定すると、写さずにそのまま使います（実行の前に git の状態を確かめ、今のブランチにコミットを積みます）。記録は ${def.workBase}/<名前>-studio-runs に入ります。`)),
-    h('div', { class: 'card' }, h('label', {}, '要望'), f.wish,
-      h('label', {}, '仕様', h('span', { class: 'small muted' }, '（ファイルから読み込む: '), specFile, h('span', { class: 'small muted' }, '）')), f.spec),
-    h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h2', {}, '合格基準'), h('span', { class: 'small' }, 'criteria.json から読み込む: ', critFile)),
+    h('div', { class: 'card' }, h('h2', {}, '作りたいもの'), h('label', {}, '要望'), f.wish,
+      h('div', { class: 'row spread' }, h('label', {}, '仕様'), specFile), f.spec),
+    h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h2', {}, '合格基準'), critFile),
       h('p', { class: 'small muted' }, '「完了」の意味です。監査役が1項目ずつ、確かめ方に書いた方法で判定します。必須の項目がすべて合格すると完了です。要望を書いたときは空でも構いません（聞き取り役が書きます）。'),
       h('table', { class: 'crit' }, h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, '内容'), h('th', {}, '確かめ方'), h('th', {}, '必須'), h('th'))), rows),
       h('button', { onclick: () => addRow() }, '行を追加')),
-    h('div', { class: 'card' }, h('label', {}, 'プロジェクトの決まり'), f.rules,
+    h('div', { class: 'card' }, h('h2', {}, 'プロジェクトの決まり'), f.rules,
       h('p', { class: 'small muted' }, '言語ごとの書き方やフォルダ構成は、', h('a', { href: '#/rules' }, 'ルール'), 'の画面で共通に決められます。作ったあと、プロジェクトの設定で変えることもできます。')),
     h('div', { class: 'card' }, h('h2', {}, '進め方'),
       h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
@@ -577,7 +605,7 @@ async function newView(show) {
       h('label', { class: 'check' }, f.specReview, '開始前に仕様レビュー（EGM、1回 約2ドル）'),
       h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー（ponytail、1回 約0.3ドル）'),
       h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds),
-      h('label', {}, '読み取り専用で見せるフォルダ（道具の置き場。1行に1つ）'), f.allowRead,
+      h('label', {}, '読み取り専用で見せるフォルダ（道具の置き場。1行に1つ）'), f.allowRead, chooseButton(f.allowRead, { kind: 'any', message: '役に読み取り専用で見せるフォルダを選んでください', start: ' ', put: addLine }),
       h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
       h('label', {}, '道具の組（選んだ道具に要る場所とライブラリの取得先だけを開けます。ホームフォルダは読めないまま、API キーは役のコマンドから見えません）'),
       ...f.kits.map((k) => h('label', { class: 'check' }, k.box, k.detail))),

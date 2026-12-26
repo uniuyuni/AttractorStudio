@@ -243,41 +243,52 @@ async function settingsCard(name, p, running) {
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
   });
   const pf = await api('GET', `/api/preflight?project=${enc(name)}`).catch(() => null);
-  const pfBox = h('div', {}, h('h3', {}, '事前確認（閉じ込めの確認）だけ行う'),
+  const pfBox = [h('h2', {}, '事前確認（閉じ込めの確認）'),
     h('p', { class: 'small muted' }, '今の設定で、役が作業フォルダの外を読めないこと、中では書けること、道具の組でビルドできることを、本番の役を動かさずに確かめます。Haiku で数セント、道具の組があると数分かかります。'),
     twoPress('事前確認だけ行う', p.pay.run === 'subscription' ? 'サブスクの枠を少し使って確かめる' : 'API 利用分で数セント使って確かめる', async (m) => { await api('POST', '/api/preflight', { project: name }); m.textContent = '始めました'; render(); }),
     pf && pf.running ? h('p', { class: 'small' }, '確かめています… ', helperStop(name, 'preflight')) : null,
     pf && pf.ok === true ? h('p', { class: 'ok' }, '通りました（PREFLIGHT OK）') : null,
     pf && pf.failed && pf.failed.length ? h('ul', { class: 'warn' }, pf.failed.map((x) => h('li', {}, x.ja))) : null,
-    pf && pf.log ? h('details', { 'data-key': `pf|${name}` }, h('summary', { class: 'small' }, '確認の出力'), h('pre', {}, pf.log)) : null);
-  return h('div', { class: 'card' }, h('h2', {}, 'プロジェクトの設定'),
+    pf && pf.log ? h('details', { 'data-key': `pf|${name}` }, h('summary', { class: 'small' }, '確認の出力'), h('pre', {}, pf.log)) : null];
+  return h('div', { class: 'settings' },
     running ? h('p', { class: 'small warn' }, '実行中は保存できません（実行中の回は始めたときの設定で動きます）。') : null,
-    inspect ? null : h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
+    h('div', { class: 'card' }, h('h2', {}, 'モデル'),
     h('label', {}, 'モデルの組み合わせ'), f.preset,
     h('p', { class: 'small muted' }, '組み合わせは', h('a', { href: '#/ai' }, '「AI とモデル」'), 'で保存できます。支払い方も組み合わせに従います。下で役のモデルを選ぶと、その役だけ組み合わせより優先します。'),
     h('div', { class: 'two' }, h('div', {}, h('label', {}, inspect ? '点検役のモデル' : '設計（作る役）のモデル'), f.build), h('div', {}, h('label', {}, 'コーディングのモデル'), f.coder)),
-    h('label', {}, inspect ? '確認役・監査のモデル' : '監査のモデル'), f.audit,
+    h('label', {}, inspect ? '確認役・監査のモデル' : '監査のモデル'), f.audit),
+    h('div', { class: 'card' }, h('h2', {}, '進め方'),
+    inspect ? null : h('label', { class: 'check' }, f.single, '1人で作る（オフ: 設計 → コーディング → 独立レビュー → 修正）'),
     inspect ? null : h('label', { class: 'check' }, f.council, '行き詰まったら評議会を開く'),
     inspect ? null : h('label', { class: 'check' }, f.specReview, '開始前に仕様レビュー'), inspect ? null : h('label', { class: 'check' }, f.codeReview, '監査のあとにもコードレビュー（1人で作るときは監査の前）'),
-    h('label', { class: 'check' }, f.learn, '実行のあとで学びをまとめる（ほかのプロジェクトの実行にも使われます。試しの実行ではオフに）'),
+    h('label', { class: 'check' }, f.learn, '実行のあとで学びをまとめる（ほかのプロジェクトの実行にも使われます。試しの実行ではオフに）')),
+    h('div', { class: 'card' }, h('h2', {}, '上限'),
     h('div', { class: 'row' }, h('span', {}, '費用の上限（既定）$'), f.cap, h('span', {}, '巡数の上限'), f.rounds, h('span', {}, '役の持ち時間（分）'), f.minutes),
-    h('p', { class: 'small muted' }, '持ち時間は、役が1回に動ける長さです。時間切れになった役は、次は2倍の時間で動きます。テストやビルドに10分以上かかるなら、90分ほどに延ばしてください。再開した実行にも、今の値を使います。'),
-    h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)),
-    h('label', {}, 'スキル'), skills.length && !on.build.length && !on.audit.length ? h('p', { class: 'small warn' }, 'いまは、どのスキルも渡していません。使わせたいスキルに、役ごとに印を付けてください。') : null, skills.length
+    h('p', { class: 'small muted' }, '持ち時間は、役が1回に動ける長さです。時間切れになった役は、次は2倍の時間で動きます。テストやビルドに10分以上かかるなら、90分ほどに延ばしてください。再開した実行にも、今の値を使います。')),
+    h('div', { class: 'card' }, h('h2', {}, '道具の組'),
+    ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail))),
+    h('div', { class: 'card' }, h('h2', {}, 'スキル'),
+    skills.length && !on.build.length && !on.audit.length ? h('p', { class: 'small warn' }, 'いまは、どのスキルも渡していません。使わせたいスキルに、役ごとに印を付けてください。') : null, skills.length
       ? h('table', {}, h('tr', {}, h('th', {}, '名前'), h('th', {}, '作る役'), h('th', {}, '監査役')), skills.map((s) => h('tr', {}, h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted clamp' }, s.description)), h('td', {}, s.build), h('td', {}, s.audit))))
-      : h('p', { class: 'small muted' }, '使えるスキルはまだありません。', h('a', { href: '#/skills' }, 'スキルの画面'), 'で取り込んで承認すると、ここで選べます。'),
-    h('label', {}, '守るファイル（役に変えさせないもの。1行に1つ）'), f.protect, misses,
+      : h('p', { class: 'small muted' }, '使えるスキルはまだありません。', h('a', { href: '#/skills' }, 'スキルの画面'), 'で取り込んで承認すると、ここで選べます。')),
+    h('div', { class: 'card' }, h('h2', {}, 'ファイルの守り'),
+    h('label', {}, '守るファイル（役に変えさせないもの。1行に1つ）'), f.protect, chooseButton(f.protect, { kind: 'any', message: '役に変えさせないファイルかフォルダを選んでください', start: p.workdir, put: (r, v) => addLine({ path: inside(p.workdir, r) }, v) }), misses,
     guard.builtIn ? h('p', { class: 'small' }, 'studio の写しなので、閉じ込め・事前確認・判定・監査に関わるファイルを、はじめから入れてあります。') : null,
     h('p', { class: 'small muted' }, '作業フォルダからの場所で書きます。フォルダを書くと、その中の全部です。* と ** も使えます。役がここを変えても、コミットの前に必ず元へ戻し、変えようとした内容は実行の画面に出します。採用するかは、あなたが決められます。git が無視しているファイルには効きません。'),
-    h('label', {}, '読み取り専用で見せるフォルダ（1行に1つ）'), f.allowRead, h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds,
-    h('div', { class: 'two' }, h('div', {}, h('label', {}, 'VM（画面とテストの確認用、「VM」の画面で作れます）'), f.vm), h('div', {}, h('label', {}, 'テストのコマンド'), f.testCmd)),
+    h('label', {}, '読み取り専用で見せるフォルダ（1行に1つ）'), f.allowRead, chooseButton(f.allowRead, { kind: 'any', message: '役に読み取り専用で見せるフォルダを選んでください', start: ' ', put: addLine })),
+    h('div', { class: 'card' }, h('h2', {}, 'テストとアプリ'),
+    h('label', {}, 'テストのコマンド'), f.testCmd,
     h('label', { class: 'check' }, f.hostTests, 'studio がこの Mac でテストを流し、結果を役に渡す（役の閉じ込めの中では動かないテストがあるとき。ネットと、あなたのファイルは閉じたまま、空のホームで動きます）'),
-    h('label', {}, 'アプリを作るコマンド'), f.buildCmd,
+    h('label', {}, 'アプリを作るコマンド'), h('div', { class: 'row field-row' }, f.buildCmd, chooseButton(f.buildCmd, { kind: 'file', message: 'アプリを作るスクリプトを選んでください', start: p.workdir, put: (r) => inside(p.workdir, r) })),
     h('p', { class: 'small muted' }, '書いておくと、実行が終わったあと、採用した版の写しで studio がこのコマンドを動かし、できたアプリの場所を実行の画面に出します。ネットと、あなたのファイルは閉じたままです。/Applications には入れません。'),
-    h('label', {}, 'VM の説明'), f.vmNote,
+    h('label', {}, '事前確認で動くことを確かめるコマンド（カンマ区切り）'), f.cmds),
+    h('div', { class: 'card' }, h('h2', {}, '画面の確認'),
     h('label', {}, 'アプリの画面を確かめる場所'), f.screen,
     h('p', { class: 'small muted' }, 'Agent Screen は、この Mac の仮想の画面にアプリを出します。マウスは取りません。画面がロックされている間は使えません。Kivy やゲームなど、自前で描くアプリは VM を選んでください。'),
-    h('div', { class: 'row' }, save, unsaved, msg), pfBox);
+    h('label', {}, 'VM（画面とテストの確認用、「VM」の画面で作れます）'), f.vm,
+    h('label', {}, 'VM の説明'), f.vmNote),
+    h('div', { class: 'row save-bar' }, save, unsaved, msg),
+    h('div', { class: 'card' }, pfBox));
 }
 
 // ---- earlier conversations (Claude Code / Codex) and the interviewer's draft ----
@@ -305,7 +316,7 @@ async function historyCard(name) {
   const meta = hs.meta ? JSON.parse(hs.meta) : null;
   return h('details', { class: 'card', 'data-key': `history|${name}`, ...(hs.running || hs.draft && !hs.approved ? { open: true } : {}) }, h('summary', {}, `以前の会話の取り込み（Claude Code / Codex）${hs.approved ? ' ・ 経緯あり' : ''}`),
     h('p', { class: 'small muted' }, '選んだ会話だけを、進行役が文字だけ写し（道具の操作と出力は除き、鍵らしい文字は伏せます）、要約役が「決まったこと・好み・未決・つまずき」を引用つきで抜き出します。あなたが直して承認したものだけが、窓口役と次の実行に渡ります。元の会話ファイルは読むだけで変えません。'),
-    h('div', { class: 'row' }, srcIn, find), table, boxes.length ? go : null,
+    h('div', { class: 'row field-row' }, srcIn, chooseButton(srcIn, { message: '会話をした元のフォルダを選んでください' }), find), table, boxes.length ? go : null,
     hs.running ? h('p', { class: 'small' }, '要約役が読んでいます… ', helperStop(name, 'history')) : null,
     meta && meta.problems && meta.problems.length ? h('p', { class: 'warn small' }, meta.problems.join(' / ')) : null,
     hs.draft ? h('div', {}, h('h3', {}, '要約の草案（直してから承認できます）'), draft, h('div', { class: 'row' }, approve, alertMsg)) : null,
@@ -363,9 +374,9 @@ async function importView(show) {
       location.hash = `#/p/${enc(r.project.name)}`;
     } catch (e) { msg.textContent = e.message; msg.className = 'err'; go.disabled = false; }
   } }, '写して登録する');
-  show(h('h1', {}, '既存のフォルダを取り込む'),
+  show(crumbs(['フォルダを取り込む']), h('h1', {}, '既存のフォルダを取り込む'),
     h('p', { class: 'small muted' }, `元のフォルダは読むだけで変えません。写しは ${def.workBase}/<名前>（または指定した場所）に置き、役はその写しだけで作業します。登録すると、点検・小さな修正・リファクタリング・テスト追加・構成整理・診断を始められます。`),
-    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row' }, src, check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', { class: 'check' }, inPlace, '写さずに、このフォルダで直接作業する（実行の前に git の状態を確かめ、今のブランチにコミットを積みます。登録したあと「次を始める」で、実行ごとに専用のブランチを作る設定にもできます）'), h('label', {}, '写しを置く場所'), folder, h('label', {}, '最初の点検で見てほしいこと'), req,
+    h('div', { class: 'card' }, h('label', {}, '元のフォルダ'), h('div', { class: 'row field-row' }, src, chooseButton(src, { message: '取り込むフォルダを選んでください' }), check), info, h('label', {}, '名前（フォルダと記録の名前。あとから変えられません）'), name, h('label', {}, '表示名'), title, h('label', { class: 'check' }, inPlace, '写さずに、このフォルダで直接作業する（実行の前に git の状態を確かめ、今のブランチにコミットを積みます。登録したあと「実行する」で、実行ごとに専用のブランチを作る設定にもできます）'), h('label', {}, '写しを置く場所'), h('div', { class: 'row field-row' }, folder, chooseButton(folder, { message: '写しを置く空のフォルダを選んでください（新しく作ることもできます）' })), h('label', {}, '最初の点検で見てほしいこと'), req,
       h('label', {}, '道具の組'), ...kits.map((k) => h('label', { class: 'check' }, k.box, k.detail)), go, msg));
   return 0;
 }
@@ -377,7 +388,7 @@ async function vmsView(show) {
   const v = await api('GET', '/api/vms');
   const KIND_JA = { golden: '元の VM', project: 'プロジェクト用', leftover: '消し残り', temp: '実行中の使い捨て', other: 'その他' };
   if (!v.available) {
-    show(h('h1', {}, 'VM'), h('div', { class: 'card' }, h('p', {}, 'Tart がまだ入っていません。最初の1回だけ、ターミナルで scripts/vm-setup.sh を実行してください（元の VM も作ります）。')));
+    show(crumbs(['VM']), h('h1', {}, 'VM'), h('div', { class: 'card' }, h('p', {}, 'Tart がまだ入っていません。最初の1回だけ、ターミナルで scripts/vm-setup.sh を実行してください（元の VM も作ります）。')));
     return 0;
   }
   const rows = v.vms.map((r) => h('tr', {},
@@ -397,7 +408,7 @@ async function vmsView(show) {
     const l = await api('GET', `/api/vm-log?name=${enc(n)}`).catch(() => null);
     if (l && l.log !== null) logs.push(h('div', {}, h('h3', {}, `${n} の準備${l.running ? '（実行中）' : ''}`), h('pre', {}, l.log)));
   }
-  show(h('h1', {}, 'VM'),
+  show(crumbs(['VM']), h('h1', {}, 'VM'),
     h('div', { class: 'card' }, h('h2', {}, '今ある VM'), v.error ? h('p', { class: 'err' }, v.error) : null,
       h('table', {}, h('tr', {}, h('th', {}, '名前'), h('th', {}, '種類'), h('th', {}, '状態'), h('th', { class: 'num' }, '大きさ'), h('th')), rows),
       h('p', { class: 'small muted' }, `消せるのは、実行が途中で切れて残った使い捨ての写し（tmp-studio-…、停止中）だけです。${v.anyRunGoing ? '今は実行中の回があるため消せません。' : ''}`)),

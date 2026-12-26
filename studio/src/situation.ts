@@ -63,14 +63,14 @@ export function situationOf(runRoot: string, b: RunBrief = runBrief(runRoot)): S
   if (chain && s?.final && chainAlive(chain.reviewRoot)) return { tone: 'work', word: '続行中', title: `${chain.total} 組のうち ${chain.n} 組目が終わりました。続きを自動で進めています`, next: NOTHING, since: null };
   if (s?.final && chainAlive(runRoot)) return { tone: 'work', word: '修正中', title: '選んだ指摘を、組ごとに順に直しています', next: NOTHING, since: null };
   if (b.status === 'done') return { tone: 'ok', word: '完了', title: '完了しました', next: '結果を見て、できた変更をどうするか決めてください。', since: Date.parse(s!.final!.at) };
-  if (b.status === 'new') return { tone: 'idle', word: '未開始', title: 'まだ始めていません', next: '「次を始める」から始められます。', since: null };
+  if (b.status === 'new') return { tone: 'idle', word: '未開始', title: 'まだ始めていません', next: '「実行する」から始められます。', since: null };
   const left = leftToCheck(runRoot, s);
   const g = readGui(guiFile(runRoot));
   const ex = explainRun(s, b.status, g ? tail(g.log, 60) : null, left);
   const lock = lockState(runRoot);
   return {
     tone: left ? 'you' : 'stop', word: left ? '確認待ち' : STOP_WORD[s?.final?.reason ?? ''] ?? '停止', title: ex?.title ?? '止まりました',
-    next: ex?.actions[0] ? NEXT[ex.actions[0].kind] ?? '' : '「次を始める」から、新しい実行を始められます。',
+    next: ex?.actions[0] ? NEXT[ex.actions[0].kind] ?? '' : '「実行する」から、新しい実行を始められます。',
     since: s?.final ? Date.parse(s.final.at) : lock ? lock.endedAt ? Date.parse(lock.endedAt) : lock.at : null,
   };
 }

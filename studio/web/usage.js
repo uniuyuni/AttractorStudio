@@ -49,7 +49,7 @@ async function usageView(show, vendor) {
   const mine = ai.models.filter((m) => m.vendor === vendor);
   const used = (id) => u.models.find((m) => m.model === id);
   const rows = [...mine.map((m) => [m.id, m.label, m.price]), ...u.models.filter((m) => !mine.some((x) => x.id === m.model)).map((m) => [m.model, m.model, null])];
-  show(h('h1', {}, `${VENDOR_JA[vendor]} の残り`),
+  show(crumbs([`${VENDOR_JA[vendor]} の残り`]), h('h1', {}, `${VENDOR_JA[vendor]} の残り`),
     h('nav', { class: 'row small' }, d.vendors.map((x) => (x.vendor === vendor ? h('b', {}, SHORT[x.vendor]) : h('a', { href: `#/usage/${x.vendor}` }, SHORT[x.vendor])))),
     h('div', { class: 'card' }, h('div', { class: 'row spread' }, h('h2', {}, 'サブスクの枠'), h('span', { class: 'small muted' }, u.plan.at ? `${ago(Date.parse(u.plan.at))}の数字` : '')),
       u.plan.windows.length ? h('table', {}, h('tr', {}, h('th', {}, '枠'), h('th', {}, '対象'), h('th', {}, '残り'), h('th', {}, '戻る時刻')), u.plan.windows.map((w) => h('tr', {},

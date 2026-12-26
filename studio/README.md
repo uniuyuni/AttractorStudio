@@ -129,7 +129,7 @@ Samples the person changed or added are in `settings/rule-library/`; the reposit
 
 **Roles side by side** (`together` in `src/loop.ts`): work that needs nothing from each other starts at once, with no limit on the number: the reviewers, the verifier's batches, the council's first and second answers. A role alone is a group of one and takes the same path. Each has its own number, settings, preflight and prompt (`<run>/seats/NN/`) and its own copy; its cap is set aside when it starts, so the total holds for any number. Results come back in the order given. `state.running` lists who is at work. A role that broke out of its confinement stops the ones beside it; any other failure lets them end first. Roles that write in the work folder never run beside others.
 
-**A branch of its own** (`--own-branch`, off by default; the GUI has it under 「次を始める」 for a folder used in place): a run that changes files makes `studio/<run id>` from the current branch before its first commit and leaves the folder there. The studio never deletes a branch, and no role ever merges or pushes.
+**A branch of its own** (`--own-branch`, off by default; the GUI has it under 「実行する」 for a folder used in place): a run that changes files makes `studio/<run id>` from the current branch before its first commit and leaves the folder there. The studio never deletes a branch, and no role ever merges or pushes.
 
 **Work done, something not checked** (`leftToCheck` in `src/report.ts`): a run that stopped at a limit with nothing wrong, only required items the auditor could not look at (a locked screen, for one), says so instead of "not finished". One button audits the same version again, only for those items, with its own cap (`auditAgain`, `--audit-again USD`); no role builds.
 

@@ -194,7 +194,7 @@ function newsCard(n) {
 
 async function aiView(show) {
   const [d, g, n] = await Promise.all([api('GET', '/api/ai'), api('GET', '/api/guidance'), api('GET', '/api/models-news')]);
-  show(h('h1', {}, 'AI とモデル'), newsCard(n), assignCard(d),
+  show(crumbs(['AI とモデル']), h('h1', {}, 'AI とモデル'), newsCard(n), assignCard(d),
     h('h2', {}, 'つなぐ AI'), h('p', { class: 'small muted' }, '動作確認では、役が作業フォルダの外を読み書きできないことを本物の CLI で確かめます。同じ確認は、毎回の実行の前にも自動で行います。'),
     d.clis.map(cliCard),
     h('h2', {}, '各社の運用のてびき'), h('p', { class: 'small muted' }, '各社の公式ページから、エージェントをうまく働かせる要点だけを抜き出したものです。そのモデルで動く役の指示に自動で入ります。'),
@@ -353,7 +353,7 @@ async function skillsView(show) {
   const text = bind(h('textarea', { rows: '8', placeholder: '---\nname: my-skill\ndescription: どんなときに使うか\n---\n\n手順をここに書きます。' }), 'text');
   const m1 = h('span', { class: 'small' }); const m2 = h('span', { class: 'small' }); const m3 = h('span', { class: 'small' }); const m4 = h('span', { class: 'small' });
   const act = (msg, f) => async () => { msg.className = 'small'; msg.textContent = ''; try { await f(); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; } };
-  show(h('h1', {}, 'スキル'),
+  show(crumbs(['スキル']), h('h1', {}, 'スキル'),
     h('p', { class: 'muted small' }, 'スキルは、役に渡す手順書です（SKILL.md のある公開の形式。Claude Code や Codex のスキルと同じ形です）。取り込んで、中身を読んで承認すると、プロジェクトの設定で役ごとに選べます。中身が少しでも変わると、承認し直すまで使われません。'),
     scannerCard(d.scanner, d.skills), bulkNote(), pendingCard(d.skills, d.scanner),
     d.skills.length ? d.skills.map((s) => skillCard(s, d.scanner)) : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'まだありません。下から取り込めます。')),
@@ -363,7 +363,7 @@ async function skillsView(show) {
     h('div', { class: 'card' }, h('h3', { class: 'flat' }, 'GitHub から'), h('p', { class: 'small muted' }, '公開リポジトリの最新版を取得して、中にあるスキルを並べます。中のプログラムは動かしません。'),
       h('div', { class: 'row field-row' }, url, h('button', { onclick: () => fetchFrom(url.value, m2) }, '探す')), m2,
       d.fetched ? h('div', {}, h('p', { class: 'small muted' }, `${d.fetched.url}（${dateOf(d.fetched.at)} に取得）`), foundTable(d.fetched.found, d.fetched.url)) : null),
-    h('div', { class: 'card' }, h('h3', { class: 'flat' }, 'フォルダから'), h('div', { class: 'row field-row' }, dir, h('button', { onclick: act(m3, async () => { await api('POST', '/api/skills-import-path', { path: dir.value }); skillForm.path = ''; }) }, '取り込む')), m3),
+    h('div', { class: 'card' }, h('h3', { class: 'flat' }, 'フォルダから'), h('div', { class: 'row field-row' }, dir, chooseButton(dir, { message: 'SKILL.md のあるフォルダを選んでください' }), h('button', { onclick: act(m3, async () => { await api('POST', '/api/skills-import-path', { path: dir.value }); skillForm.path = ''; }) }, '取り込む')), m3),
     h('div', { class: 'card' }, h('h3', { class: 'flat' }, '自分で書く'), text, h('div', { class: 'row' }, h('button', { onclick: act(m4, async () => { await api('POST', '/api/skills-write', { text: text.value }); skillForm.text = ''; }) }, '追加する'), m4)));
   return d.scanner.installing || d.scanner.scanning ? 4000 : 0;
 }
