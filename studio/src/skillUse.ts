@@ -31,7 +31,7 @@ export function skillsInPrompt(prompt: string): { name: string; file: string | n
 }
 
 /** The role's `スキル: <name> — <why>` lines; the name `なし` when none fitted. */
-function saidLines(text: string): { name: string; why: string }[] {
+export function saidLines(text: string): { name: string; why: string }[] {
   return text.split('\n').flatMap((l) => {
     const m = /^\s*[*_>-]*\s*スキル\s*[:：]\s*[`*_]*([a-z0-9][a-z0-9-]*|なし)[`*_]*\s*(?:[—–:：-]+\s*)?(.*?)\s*[*_]*$/.exec(l);
     return m ? [{ name: m[1]!, why: maskSecrets(m[2]!).slice(0, 200) }] : [];

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonLog } from './logFormat.ts';
 import { maskSecrets } from './secrets.ts';
+import { saidLines } from './skillUse.ts';
 
 export interface ActivityItem {
   kind: 'say' | 'read' | 'write' | 'run' | 'vm' | 'search' | 'agent' | 'other' | 'error' | 'done';
@@ -30,12 +31,14 @@ export interface ActivityItem {
   ref?: string;
   /** A tool call that has not come back yet. */
   pending?: boolean;
+  /** Skills the message says it follows (its `スキル:` lines). */
+  skills?: string[];
   /** The whole of a message that `text` cut short. */
   full?: string;
 }
 
 /** The plain-language kinds of work the summary groups steps into. */
-export type Group = 'look' | 'edit' | 'test' | 'cmd' | 'screen' | 'web' | 'helper' | 'trouble' | 'plan' | 'think' | 'done';
+export type Group = 'look' | 'edit' | 'test' | 'cmd' | 'screen' | 'web' | 'helper' | 'trouble' | 'plan' | 'think' | 'done' | 'skill';
 export interface Todo { text: string; state: 'done' | 'now' | 'todo' }
 
 /** One block of the summary: consecutive steps of the same kind, folded into one. */
@@ -165,10 +168,13 @@ export function parseActivity(text: string, workdir: string | null, max = 40): A
         if (c.type === 'text' && String(c.text ?? '').trim()) {
           const st = statusLine(String(c.text));
           const said = oneLine(c.text);
-          items.push({ kind: 'say', text: cut(said, 300), sub, group: 'think', ...(st ? { status: st } : {}), ...(said.length > 300 ? { full: cut(String(c.text).trim(), 8000) } : {}) });
+          const skills = saidLines(String(c.text)).map((l) => l.name).filter((n) => n !== 'なし');
+          items.push({ kind: 'say', text: cut(said, 300), sub, group: 'think', ...(st ? { status: st } : {}), ...(skills.length ? { skills } : {}), ...(said.length > 300 ? { full: cut(String(c.text).trim(), 8000) } : {}) });
         }
         else if (c.type === 'tool_use') {
           const it: ActivityItem = { ...describeTool(String(c.name), c.input ?? {}, workdir), sub, ...(c.id ? { ref: String(c.id), pending: true } : {}) };
+          const skill = c.name === 'Read' ? /\/([a-z0-9][a-z0-9-]*)\/SKILL\.md$/.exec(String(c.input?.file_path ?? ''))?.[1] : null;
+          if (skill) Object.assign(it, { group: 'skill', target: skill, text: `スキルを読む ${skill}` });
           if (c.id) { byId.set(String(c.id), it); if (c.name === 'Bash') cmdById.set(String(c.id), String(c.input?.command ?? '')); }
           items.push(it);
         }
@@ -241,7 +247,7 @@ const STALE_INTENT = 25;
 const NOW_TEXT: Record<Group, string> = {
   look: 'ファイルを読んで調べています', edit: 'コードを書いています', test: 'テストを走らせています', cmd: 'コマンドを実行しています',
   screen: 'VM でアプリの画面を確かめています', web: 'ウェブで調べています', helper: '手伝い役に任せています', trouble: 'つまずきに対処しています',
-  plan: 'やることを整理しています', think: '考えをまとめています', done: '終わりました',
+  plan: 'やることを整理しています', think: '考えをまとめています', done: '終わりました', skill: 'スキルの手順を読んでいます',
 };
 
 /**
@@ -257,6 +263,10 @@ export function summarizeActivity(items: ActivityItem[], maxSteps = 14): Activit
     sinceIntent++;
     if (it.status && !it.sub) { out.intent = it.status; sinceIntent = 0; }
     const g: Group = it.sub && it.group !== 'trouble' ? 'helper' : it.group ?? 'cmd';
+    // A skill stands once in the flow, where it was first read or named.
+    const fresh = (g === 'skill' ? [it.target!] : it.skills ?? []).filter((n) => !out.steps.some((st) => st.group === 'skill' && st.targets.includes(n)));
+    if (fresh.length) out.steps.push({ group: 'skill', count: 1, targets: [...new Set(fresh)], first: it.text, sub: false });
+    if (g === 'skill') { out.mix[g] = (out.mix[g] ?? 0) + 1; continue; }
     if (it.todos) out.todos = it.todos;
     if (it.kind === 'say' && !it.sub && !(it.status && it.text.replace(/^\s*(いま|今)\s*[:：]/, '').trim().length <= it.status.length + 2)) out.said = cut(it.text, 160);
     if (g === 'trouble') { out.errors++; if (it.refused) out.refused++; }

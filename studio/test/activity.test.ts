@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseActivity, runActivity } from '../src/activity.ts';
+import { parseActivity, runActivity, summarizeActivity } from '../src/activity.ts';
 import { defaultOptions } from '../src/projects.ts';
 import { createServer } from '../src/serve.ts';
 
@@ -173,4 +173,10 @@ test('GET /api/activity with a log: the work of one ended role; an unknown or od
     assert.equal((await get('09-audit')).status, 404);
     assert.equal((await get('../../project')).status, 404);
   } finally { server.close(); }
+});
+
+test('summary: a skill stands once in the flow, where the role first read it or said that it follows it', () => {
+  const say = (text: string) => line({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+  const items = parseActivity([use('Read', { file_path: '/w/a.ts' }), use('Read', { file_path: '/s/skills/tdd/SKILL.md' }), say('スキル: tdd — 先にテストを書く'), use('Write', { file_path: '/w/a.test.ts' }), say('スキル: なし — 合うものがない'), say('スキル: naming — 名前をそろえる')].join('\n'), '/w', 100);
+  assert.deepEqual(summarizeActivity(items).steps.map((s) => [s.group, s.targets]), [['look', ['a.ts']], ['skill', ['tdd']], ['edit', ['a.test.ts']], ['skill', ['naming']]]);
 });

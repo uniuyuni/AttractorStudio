@@ -4,10 +4,10 @@ const skillUsed = (s) => s.read || s.said !== null;
 /** Why we say so: what the log shows, or only what the role says. */
 const skillProof = (s) => [s.read ? 'スキルのファイルを開いた記録あり' : '役の申告', s.said].filter(Boolean).join('、');
 
-/** One role's skills in one line, for the card of what it is doing. */
+/** The skills a role was given and has not used, in one line; the used ones stand in the flow of its work. */
 function skillLine(seat) {
-  return h('div', { class: 'chips' }, h('span', { class: 'small muted' }, 'スキル:'), seat.skills.map((s) => h('span', { class: 'chip', title: skillUsed(s) ? skillProof(s) : '' },
-    skillUsed(s) ? h('b', { class: 'ok' }, `✓ ${s.name} 使用`) : `${s.name} ${seat.ended ? '使った記録なし' : 'まだ使っていません'}`)));
+  const idle = seat.skills.filter((s) => !skillUsed(s));
+  return !idle.length ? null : h('div', { class: 'chips idle-skills' }, h('span', { class: 'small muted' }, seat.ended ? '渡したが、使った記録のないスキル:' : 'まだ使っていないスキル:'), idle.map((s) => h('span', { class: 'chip' }, s.name)));
 }
 
 function skillCard(name, use, runs) {

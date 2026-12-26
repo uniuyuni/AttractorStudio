@@ -125,6 +125,9 @@ test('why a run stopped, in Japanese, with the buttons that help', () => {
   const stopped = explainRun({ ...base, final: null }, 'stopped', 'round 1\nerror: spawn claude ENOENT\n')!;
   assert.match(stopped.lines.join('\n'), /最後のエラー: error: spawn claude ENOENT/);
   assert.equal(explainRun({ ...base, final: null }, 'running'), null);
+  // The reason first, then whether the work can be used, how to go on, where it is, and the money last.
+  const kinds = explainRun({ ...late, final: { kind: 'aborted', reason: 'limit', detail: 'cost 12 >= 12', at: '' } }, 'aborted:limit')!.points.map((p) => p.kind);
+  assert.deepEqual([...new Set(kinds)], ['why', 'state', 'next', 'place', 'cost']);
   assert.equal(explainRun({ ...base, final: { kind: 'aborted', reason: 'limit', detail: 'cost cap reached', at: '' } }, 'aborted:limit')!.actions[0]!.kind, 'next');
 });
 

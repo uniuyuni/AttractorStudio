@@ -23,7 +23,19 @@ const payNote = (pay) => pay === 'subscription' ? 'サブスクの枠を使い�
 // ---- the look of a project ----
 
 const LOOK_COLORS = { blue: '青', teal: '青緑', green: '緑', yellow: '黄', orange: 'オレンジ', red: '赤', pink: 'ピンク', purple: '紫', gray: 'グレー' };
-const LOOK_ICONS = ['📱', '🖥️', '🌐', '🛠️', '🎨', '📷', '🎵', '🎮', '📊', '📝', '📦', '🔍', '🧪', '🤖', '🚀', '⭐'];
+/** The icons to pick from, by theme. A person can also type any other one. */
+const LOOK_ICONS = {
+  '機器': '📱 🖥️ 💻 ⌨️ 🖱️ 🖨️ 📷 📹 📺 📻 🎧 🎙️ 🔋 🔌 💡 🔦 💾 💿 📡 ⌚ 🕹️ 🤖',
+  '道具': '🛠️ 🔧 🔨 🪛 ⚙️ 🧰 🧲 🪚 ✂️ 📏 📐 🔬 🔭 🧪 🧬 🔑 🔒 🛡️ 🧭 ⚖️ 🧹 🪣',
+  '文書': '📝 📄 📚 📖 📓 📰 🗂️ 📁 📋 📌 📎 🔖 🗒️ 🗃️ ✏️ 🖋️ 🖍️ 📅 ✉️ 📮 🏷️ 📦',
+  '数と通信': '📊 📈 📉 🧮 💹 💰 💳 🪙 🧾 🔍 🌐 🔗 💬 📣 🔔 📞 🛰️ 🗳️ 🛒 🏦 📬 ⏱️',
+  '作る・遊ぶ': '🎨 🖼️ 🎬 🎵 🎹 🎸 🥁 🎤 🎮 🎲 🧩 ♟️ 🃏 🎯 🧵 🧶 🪡 🏆 🎁 🎈 🎭 🪄',
+  '生き物': '🐶 🐱 🐰 🦊 🐻 🐼 🐨 🦁 🐸 🐵 🐧 🐦 🦉 🦋 🐝 🐢 🐙 🐬 🐳 🦈 🦖 🐉',
+  '自然': '🌱 🌳 🌵 🌸 🌻 🍀 🍁 🍄 🌍 🌙 ☀️ ⭐ ⚡ 🔥 💧 🌊 ❄️ 🌈 ☁️ ⛰️ 🏝️ 🪐',
+  '食べ物': '🍎 🍊 🍋 🍇 🍓 🍑 🥑 🥕 🌽 🍞 🧀 🍙 🍣 🍜 🍕 🍔 🍰 🍩 🍫 ☕ 🍵 🍺',
+  '乗り物と場所': '🚀 ✈️ 🚁 🚗 🚕 🚌 🚲 🛵 🚂 🚢 ⛵ ⚓ 🚦 🗺️ 🏠 🏢 🏭 🏥 🏫 🏰 ⛺ 🌉',
+  'しるし': '❤️ 💙 💚 💛 💜 🖤 💎 👑 ✨ 🎉 ✅ ❗ ❓ ♻️ 🔴 🟠 🟡 🟢 🔵 🟣 🔷 🔶',
+};
 const hashOf = (t) => { let n = 0; for (const c of t) n = (n * 31 + c.codePointAt(0)) >>> 0; return n; };
 /** Without a setting, projects still differ: the colour follows from the name, the icon is the first letter shown. */
 const colorOf = (p) => (p.look && p.look.color) || Object.keys(LOOK_COLORS)[hashOf(p.name) % 8];
@@ -47,10 +59,15 @@ function lookEditor(p) {
   const own = h('input', { type: 'text', class: 'narrow', maxlength: '16', placeholder: '1文字', value: '', 'aria-label': 'アイコンにする絵文字か文字' });
   own.addEventListener('keydown', (e) => { if (e.key === 'Enter') set({ icon: own.value.trim() })(); });
   const look = p.look || {};
-  return h('div', { class: 'card look' },
-    h('div', { class: 'row spread' }, h('h3', { class: 'flat' }, '色とアイコン'), h('button', { class: 'quiet', onclick: () => { lookOpen = null; render(); } }, '閉じる')),
+  const list = h('div', { class: 'icon-list', 'data-scroll': 'icons', tabindex: '0', role: 'group', 'aria-label': 'アイコンの一覧' }, Object.entries(LOOK_ICONS).map(([theme, icons]) => h('div', { class: 'icon-group' }, h('span', { class: 'small muted' }, theme),
+    h('div', { class: 'icons' }, icons.split(' ').map((i) => h('button', { class: 'quiet icon-pick', 'aria-pressed': String(look.icon === i), onclick: set({ icon: i }) }, i))))));
+  return h('div', { class: 'look' },
+    h('div', { class: 'row spread' }, h('h2', { class: 'flat' }, '色とアイコン'), h('button', { class: 'quiet', onclick: () => { lookOpen = null; render(); } }, '閉じる')),
+    h('h3', {}, '色'),
     h('div', { class: 'row swatches' }, Object.entries(LOOK_COLORS).map(([c, ja]) => h('button', { class: `swatch c-${c}`, title: ja, 'aria-label': ja, 'aria-pressed': String(look.color === c), onclick: set({ color: c }) }, look.color === c ? icon('check') : ''))),
-    h('div', { class: 'row icons' }, LOOK_ICONS.map((i) => h('button', { class: 'quiet icon-pick', 'aria-pressed': String(look.icon === i), onclick: set({ icon: i }) }, i)), own, h('button', { class: 'quiet', onclick: () => set({ icon: own.value.trim() })() }, 'この文字にする')),
+    h('h3', {}, 'アイコン'),
+    list,
+    h('div', { class: 'row' }, h('span', { class: 'small' }, '一覧にないもの'), own, h('button', { class: 'quiet', onclick: () => set({ icon: own.value.trim() })() }, 'この文字にする')),
     h('div', { class: 'row' }, look.color || look.icon ? h('button', { class: 'quiet', onclick: set({ color: null, icon: null }) }, '元に戻す') : null, msg));
 }
 

@@ -38,6 +38,7 @@ view.addEventListener('change', keep);
 let shownHash = null;
 const show = (...nodes) => {
   const same = shownHash === location.hash; const y = window.scrollY;
+  const scrolled = new Map([...view.querySelectorAll('[data-scroll]')].map((el) => [el.dataset.scroll, el.scrollTop])); // lists that scroll by themselves
   view.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined));
   for (const d of view.querySelectorAll('details[data-key]')) {
     const key = d.dataset.key;
@@ -50,6 +51,7 @@ const show = (...nodes) => {
     if (el.refresh) el.refresh();
   }
   for (const n of view.querySelectorAll('[data-unsaved]')) n.hidden = !keptUnder(n.dataset.unsaved);
+  for (const el of view.querySelectorAll('[data-scroll]')) el.scrollTop = scrolled.get(el.dataset.scroll) ?? 0;
   if (same) window.scrollTo(0, y); // a refresh of the same page keeps its place
   shownHash = location.hash;
 };
@@ -167,7 +169,7 @@ const KIND = { say: 'say', read: 'look', write: 'edit', run: 'cmd', vm: 'screen'
 /** The plain-language kinds of work (see summarizeActivity in src/activity.ts): icon and word. */
 const GROUP = {
   look: ['look', '調べる'], edit: ['edit', '書く'], test: ['test', 'テスト'], cmd: ['cmd', 'コマンド'], screen: ['screen', '画面確認'], web: ['web', 'ウェブ'],
-  helper: ['helper', '手伝い'], trouble: ['trouble', 'つまずき'], plan: ['plan', '整理'], think: ['think', '考え中'], done: ['check', '終了'],
+  helper: ['helper', '手伝い'], trouble: ['trouble', 'つまずき'], plan: ['plan', '整理'], think: ['think', '考え中'], done: ['check', '終了'], skill: ['skill', 'スキル'],
 };
 const g = (k) => GROUP[k] || ['dot', k];
 
@@ -182,7 +184,7 @@ function activityCard(name, id, act, seat, several, skills, under = false) {
   // While it runs, the head of the page already says who, on which model and for how long.
   const model = seat.model;
   const head = h('div', { class: 'row spread' },
-    live ? several || under ? h('div', { class: 'row' }, h('span', { class: 'role-chip live' }, seatName(seat)), modelChip(model)) : null : h('div', { class: 'row' }, h('span', { class: 'role-chip' }, seatName(seat)), modelChip(model), h('span', { class: 'small muted' }, `終わった役（${ago(act.lastAt)}）`)),
+    live ? several || under ? h('div', { class: 'row' }, h('span', { class: `role-chip live r-${seat.role}` }, seatName(seat)), modelChip(model)) : null : h('div', { class: 'row' }, h('span', { class: `role-chip r-${seat.role}` }, seatName(seat)), modelChip(model), h('span', { class: 'small muted' }, `終わった役（${ago(act.lastAt)}）`)),
     sm.errors ? h('span', { class: 'small' + (sm.errors - sm.refused ? ' warn' : ' muted'), title: '閉じ込めで止められた操作は、作業フォルダの外に出ようとしたもので、想定どおりです' },
       `つまずき ${sm.errors - sm.refused} ・ 止められた操作 ${sm.refused}`) : null);
   // 2. What it is doing now, in one line, and what it last said.
@@ -198,8 +200,12 @@ function activityCard(name, id, act, seat, several, skills, under = false) {
   const todos = sm.todos.length ? h('div', {}, h('h3', {}, `この役のやること（${sm.todos.filter((t) => t.state === 'done').length}/${sm.todos.length}）`),
     h('ul', { class: 'todos' }, sm.todos.map((t) => h('li', { class: 't-' + t.state }, t.state === 'done' ? icon('check') : h('i', { class: 'todo-mark' }), t.text)))) : null;
   // 4. The flow of its work: consecutive steps of one kind folded into a block.
-  const flow = sm.steps.length ? h('div', {}, h('h3', {}, '作業の流れ（古い → 新しい）'),
-    h('div', { class: 'flow' }, sm.steps.map((st, i) => h('div', { class: 'step g-' + st.group + (st.failed ? ' failed' : '') + (st.refusedOnly ? ' refused' : '') + (live && i === sm.steps.length - 1 ? ' current' : ''), title: st.first },
+  // A skill the role used, but whose step is no longer in the short row, stands in front.
+  const shown = sm.steps.filter((st) => st.group === 'skill').flatMap((st) => st.targets);
+  const earlier = (skills ? skills.skills : []).filter((s) => skillUsed(s) && !shown.includes(s.name)).map((s) => s.name);
+  const steps = [...(earlier.length ? [{ group: 'skill', count: 1, targets: earlier, first: '' }] : []), ...sm.steps];
+  const flow = steps.length ? h('div', {}, h('h3', {}, '作業の流れ（古い → 新しい）'),
+    h('div', { class: 'flow' }, steps.map((st, i) => h('div', { class: 'step g-' + st.group + (st.failed ? ' failed' : '') + (st.refusedOnly ? ' refused' : '') + (live && i === steps.length - 1 ? ' current' : ''), title: st.first },
       h('div', {}, icon(st.refusedOnly ? 'refused' : g(st.group)[0]), h('b', {}, st.refusedOnly ? '外への操作を拒否' : g(st.group)[1]), st.count > 1 ? h('span', { class: 'n' }, `×${st.count}`) : null),
       st.targets.length ? h('div', { class: 'targets' }, st.targets.join('、')) : null)))) : null;
   const files = sm.files.length ? h('div', {}, h('h3', {}, '書いたファイル'), h('div', { class: 'chips' }, sm.files.map((f) => h('span', { class: 'chip', title: f.file }, f.file.split('/').pop(), f.times > 1 ? h('span', { class: 'n' }, ` ×${f.times}`) : null)))) : null;
@@ -231,14 +237,14 @@ function activityCard(name, id, act, seat, several, skills, under = false) {
   const details = h('details', { class: 'raw', 'data-key': several ? `raw|${id}|${act.log}` : `raw|${id}` }, h('summary', {}, `細かい記録（新しい順、${act.items.length}件。行をクリックで全文）`), list);
   const shotUrl = act.shot ? `/api/shot?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&t=${Math.round(act.shot.at)}` : null;
   const shot = shotUrl ? h('div', {}, h('h3', {}, 'アプリの最新の画面'), h('a', { href: shotUrl, target: '_blank', rel: 'noopener' }, h('img', { class: 'shot', alt: 'アプリの最新の画面', src: shotUrl })), h('p', { class: 'small muted' }, `${ago(act.shot.at)}（${act.shot.name}）`)) : null;
-  const main = h('div', {}, skills ? skillLine(skills) : null, nowLine, said, slow, flow, files);
+  const main = h('div', {}, nowLine, said, slow, flow, skills ? skillLine(skills) : null, files);
   return h('div', { class: under ? 'stop-work' : 'card' }, under ? null : h('h2', {}, live ? 'いまの作業' : '最後に動いた役'), head,
     todos || shot ? h('div', { class: 'two' }, main, h('div', {}, todos, shot)) : main, details);
 }
 
 /** One stop on the line of roles. With `open` ({ on, press }) it is a button that shows the role's work under its row. */
 const stopOf = (cls, open, ...content) => {
-  const mark = h('i', { class: 'stop', 'aria-hidden': 'true' }, /^(done|council|judge j-done)$/.test(cls) ? icon('check') : null);
+  const mark = h('i', { class: 'stop', 'aria-hidden': 'true' }, /^(done|judge j-done)\b/.test(cls) ? icon('check') : /^failed\b/.test(cls) ? icon('cross') : null);
   return open ? h('button', { class: 'pipe ' + cls, 'aria-expanded': String(open.on), title: open.on ? 'もう一度押すと閉じます' : '押すと、この役の作業を下に出します', onclick: open.press }, mark, content) : h('div', { class: 'pipe ' + cls }, mark, content);
 };
 
@@ -266,7 +272,7 @@ const JUDGE = { done: '完了', progress: '前進', flat: '横ばい', regressio
 const blockNote = (r) => (r.discarded ? '捨ててやり直し' : r.escapes ? '安全のため停止' : r.endReason === 'timeout' ? '時間切れ' : /budget/.test(r.endReason) ? '費用切れで途中まで' : '');
 /** The log a finished role left, named like its record. */
 const logOf = (r) => (r.recordPath || '').split('/').pop().replace(/\.record\.json$/, '');
-const doneBlock = (r, open) => stopOf(r.discarded ? 'todo' : r.escapes || r.failed || r.endReason === 'timeout' || r.endReason === 'no-result' || /budget/.test(r.endReason) ? 'failed' : 'done', open(logOf(r)), h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`), blockNote(r) ? h('span', { class: 'small' }, blockNote(r)) : null);
+const doneBlock = (r, open) => stopOf(r.discarded ? `todo r-${r.role}` : r.escapes || r.failed || r.endReason === 'timeout' || r.endReason === 'no-result' || /budget/.test(r.endReason) ? `failed r-${r.role}` : `done r-${r.role}`, open(logOf(r)), h('b', {}, seatName(r)), h('span', { class: 'small' }, modelName(r.model)), h('span', { class: 'small muted' }, `${mins(r.durationMs)} ・ ${usd(r.costUsd)}`), blockNote(r) ? h('span', { class: 'small err' }, blockNote(r)) : null);
 /** The run as a row of role blocks per round: done ones with time and cost, the one running now, and the ones still to come. `sel`: { key, press(key), panel, drawn } — the open stop, what stands under its row, and the set that gets every stop drawn. */
 function pipeline(s, active, running, models, efforts, sel) {
   if (!s) return null;
@@ -277,8 +283,8 @@ function pipeline(s, active, running, models, efforts, sel) {
   /** One round: its stops, and under them the work of the one that is open. */
   const row = (label, blocks, keys) => keys.forEach((k) => sel.drawn.add(k)) ?? h('div', { class: 'pipe-row' }, h('span', { class: 'round small muted' }, label), h('div', { class: 'grow' }, h('div', { class: 'pipes' }, blocks), sel.panel && keys.includes(sel.key) ? sel.panel : null));
   const live = active.map((a) => a.log);
-  const todo = (r) => stopOf('todo', null, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r]), effortNote(efforts[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
-  const one = (a) => stopOf('current', open(a.log), h('b', {}, seatName(a)), h('span', { class: 'small' }, modelName(a.model), a.model ? effortNote(efforts[a.role]) : null), h('span', { class: 'small muted' }, `${a.checking ? '確認中' : '動作中'} ${mins(Date.now() - a.startedAt)}`));
+  const todo = (r) => stopOf(`todo r-${r}`, null, h('b', {}, roleName(r)), h('span', { class: 'small' }, modelName(models[r]), effortNote(efforts[r])), h('span', { class: 'small muted' }, r === 'fix' ? '指摘があれば' : 'これから'));
+  const one = (a) => stopOf(`current r-${a.role}`, open(a.log), h('b', {}, seatName(a)), h('span', { class: 'small' }, modelName(a.model), a.model ? effortNote(efforts[a.role]) : null), h('span', { class: 'small muted' }, `${a.checking ? '確認中' : '動作中'} ${mins(Date.now() - a.startedAt)}`));
   const current = () => active.map(one); // more than one: they work side by side
   const plan = isInspect(s) ? [...(c.reviewers ? c.reviewers.map((r) => 'review-' + r) : ['inspect']), 'verify'] : c.singleBuilder || !c.coder ? ['build', ...(c.lenses && c.lenses.codeReview ? ['lens-code-review', 'fix'] : []), 'audit'] : ['plan', 'code', 'lens-code-review', 'fix', 'audit'];
   const rows = [];
@@ -290,8 +296,8 @@ function pipeline(s, active, running, models, efforts, sel) {
   for (const [round, runs] of [...rounds].sort((x, y) => x[0] - y[0])) {
     // A council is one block however many member runs it took.
     const isCouncil = (r) => COUNCIL.includes(r.role);
-    const council = (s.councils || []).filter((cc) => cc.round === round).map((cc) => stopOf('council', open(`council-${round}`), h('b', {}, '評議会'), h('span', { class: 'small muted' }, `委員 ${cc.members.length}人・${usd(cc.costUsd)}`)));
-    if (s.councilNow && s.councilNow.round === round) council.push(stopOf('current', open(`council-${round}`), h('b', {}, '評議会'), h('span', { class: 'small' }, `開催中・委員 ${s.councilNow.members.length}人`)));
+    const council = (s.councils || []).filter((cc) => cc.round === round).map((cc) => stopOf('done r-council', open(`council-${round}`), h('b', {}, '評議会'), h('span', { class: 'small muted' }, `委員 ${cc.members.length}人・${usd(cc.costUsd)}`)));
+    if (s.councilNow && s.councilNow.round === round) council.push(stopOf('current r-council', open(`council-${round}`), h('b', {}, '評議会'), h('span', { class: 'small' }, `開催中・委員 ${s.councilNow.members.length}人`)));
     const blocks = council.concat(runs.filter((r) => !isCouncil(r)).map((r) => doneBlock(r, open)));
     const keys = [`council-${round}`, ...runs.map(logOf)];
     const att = (s.attempts || []).filter((a) => a.round === round).pop();

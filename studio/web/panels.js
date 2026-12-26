@@ -75,11 +75,18 @@ async function afterRunCard(name, id, d, actions) {
   const buttons = ex ? ex.actions.filter((a) => btn[a.kind]).map((a, i) => h('button', { class: i || again || more ? '' : 'primary', onclick: btn[a.kind] }, a.label)) : [];
   const act = again || more || buttons.length ? h('div', {}, again, more, buttons.length ? h('div', { class: 'row step-now' }, buttons) : null) : null;
   const done = d.state?.final?.kind === 'done';
-  const why = !ex || done || ex.tone === 'wait' && !again ? null : h('details', { class: 'card fold', 'data-key': `why|${id}`, open: true }, h('summary', {}, again ? '残っている項目' : '止まった理由と、いまの状態'), h('ul', {}, ex.lines.map((l) => h('li', {}, l))),
+  const why = !ex || done || ex.tone === 'wait' && !again ? null : h('details', { class: 'card fold', 'data-key': `why|${id}`, open: true }, h('summary', {}, again ? '残っている項目' : '止まった理由と、いまの状態'), pointList(ex.points, again),
     d.state?.final && !again ? h('p', { class: 'small muted' }, `記録の文: ${d.state.final.reason}: ${d.state.final.detail}`) : null);
   const others = steps.length && !again ? h('section', { class: 'card' }, h('h2', {}, done ? 'さらに続けるなら' : act ? 'ほかの続け方' : '続け方を選ぶ'), h('p', { class: 'small muted' }, '選ぶと、依頼と上限を直してから始められます。'),
     steps.map((n, i) => proposalCard(name, n, `${id}|${i}`, d.pay))) : null;
   return { act, why, steps: others };
+}
+
+/** Why a run stopped and how it stands, grouped by what the person needs first (the order comes from src/explain.ts). */
+function pointList(points, again) {
+  const NAME = { why: again ? '残っている項目' : '止まった理由', state: 'いまの出来', next: '続け方', place: '変更の場所', cost: '費用', detail: '補足' };
+  return h('dl', { class: 'points' }, [...new Set(points.map((p) => p.kind))].map((k) => h('div', { class: `p-${k}` }, h('dt', {}, NAME[k]),
+    h('dd', {}, points.filter((p) => p.kind === k).map((p) => h('div', {}, p.text.replace(/^(出来の判定|変更の場所): /, '')))))));
 }
 
 /** The person's own next run: pick a playbook, write the request, set the cap. */
