@@ -63,7 +63,15 @@ const roleCache = new Map();
 /** Which stop of a run's row of roles is open, by run: a role's log, "council-<round>", or null when the person closed it. Unset: the role at work. */
 const openStop = new Map();
 
-async function api(method, url, body) {
+/** Answers still on their way: the sidebar and the page often ask for the same thing at the same moment. */
+const asked = new Map();
+/** Asks the studio. A POST is a press of the person and holds the page until it is done, unless `quiet` (asked by the page itself). */
+function api(method, url, body, quiet = false) {
+  if (method !== 'GET') { asked.clear(); return quiet ? ask(method, url, body) : whilePressed(() => ask(method, url, body)); }
+  if (!asked.has(url)) { const p = ask(method, url).finally(() => { if (asked.get(url) === p) asked.delete(url); }); asked.set(url, p); }
+  return asked.get(url).then(structuredClone);
+}
+async function ask(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json', 'x-studio-token': TOKEN } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({ error: res.statusText }));
   if (!res.ok) throw new Error(data.error || res.statusText);
@@ -417,8 +425,8 @@ function inspectionCard(ins, title = '点検の結果') {
 
 async function runView(show, name, id, tab = '') {
   const d = await api('GET', `/api/run?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`);
-  const live = await api('GET', `/api/activity?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null);
-  const cv = ((await api('GET', `/api/council?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`).catch(() => null)) || { councils: [] }).councils;
+  const [live, council] = await Promise.all(['activity', 'council'].map((x) => api('GET', `/api/${x}?project=${enc(name)}&id=${enc(id)}`).catch(() => null)));
+  const cv = council?.councils ?? [];
   const liveCouncil = cv.find((c) => c.live);
   const ins = d.files.includes('loop/inspection.json')
     ? await api('GET', `/api/file?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}&path=${encodeURIComponent('loop/inspection.json')}`).then((r) => JSON.parse(r.text)).catch(() => null) : null;
@@ -471,7 +479,7 @@ async function runView(show, name, id, tab = '') {
     msg);
   // Opening the newest finished run is seeing it: it stops asking for attention.
   const mine = lastProjects.find((p) => p.name === name);
-  if (b.status === 'done' && mine && mine.runs[0]?.id === id && mine.look.seen !== id) setLook(name, { seen: id }).catch(() => null);
+  if (b.status === 'done' && mine && mine.runs[0]?.id === id && mine.look.seen !== id) setLook(name, { seen: id }, true).catch(() => null);
 
   const runs = [];
   for (const r of s?.lensRuns ?? []) runs.push(['開始前', r]);
@@ -560,6 +568,7 @@ async function render(auto = false) {
   const shown = (...nodes) => { if (mine === generation && !(auto && typing())) show(...nodes); };
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   let again = 0;
+  if (!auto) waitForPage(parts);
   try {
     versionBanner();
     renderSide();
@@ -575,11 +584,12 @@ async function render(auto = false) {
     else if (parts[0] === 'r' && parts[1] && parts[2]) again = await runView(shown, parts[1], parts[2], parts[3]);
     else again = await projectsView(shown);
   } catch (e) { shown(h('p', { class: 'err' }, e.message)); again = 15000; } // e.g. the studio is being restarted
+  finally { if (!auto && mine === generation) waitForPage(null); }
   if (!again || mine !== generation) return;
   const later = () => { if (typing()) timer = setTimeout(later, 1500); else render(true); };
   timer = setTimeout(later, again);
 }
-window.addEventListener('hashchange', () => render());
+window.addEventListener('hashchange', () => { markSide(); render(); });
 // Safari gives a pressed button no focus: without this a refresh between press and release would swallow the click.
 view.addEventListener('pointerdown', () => { holdUntil = Math.max(holdUntil, Date.now() + 1500); });
 initSide();

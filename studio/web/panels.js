@@ -124,7 +124,7 @@ async function ownNextCard(name, defaultCap, pay) {
 /** The stop button beside a helper role that is at work. */
 const helperStop = (name, what) => h('button', { class: 'quiet', onclick: async (e) => {
   const b = e.currentTarget; b.disabled = true;
-  try { await api('POST', '/api/helper-stop', { project: name, what }); b.textContent = '止めています…'; setTimeout(render, 6000); } catch (x) { b.textContent = x.message; }
+  try { await api('POST', '/api/helper-stop', { project: name, what }); b.textContent = '止めています…'; setTimeout(() => render(true), 6000); } catch (x) { b.textContent = x.message; }
 } }, '止める');
 
 // ---- the project chat ----
@@ -205,8 +205,7 @@ function presetSelect(def, value, selects) {
 async function settingsCard(name, p, running) {
   const K = `set|${name}|`; // unsaved input is kept under this name across refreshes
   const o = p.project.options;
-  const def = await api('GET', '/api/defaults');
-  const guard = await api('GET', `/api/project-protect?project=${enc(name)}`);
+  const [def, guard] = await Promise.all([api('GET', '/api/defaults'), api('GET', `/api/project-protect?project=${enc(name)}`)]);
   const inspect = o.playbook === 'inspect';
   const f = {
     protect: h('textarea', { class: 'short', 'aria-label': '守るファイル', placeholder: '例:\n.github/\nPackage.swift\nsrc/security/**' }),
@@ -311,8 +310,7 @@ async function settingsCard(name, p, running) {
 const historySource = {};
 async function historyCard(name) {
   const src = historySource[name] || '';
-  const t = await api('GET', `/api/transcripts?project=${enc(name)}${src ? `&source=${enc(src)}` : ''}`);
-  const hs = await api('GET', `/api/history?project=${enc(name)}`);
+  const [t, hs] = await Promise.all([api('GET', `/api/transcripts?project=${enc(name)}${src ? `&source=${enc(src)}` : ''}`), api('GET', `/api/history?project=${enc(name)}`)]);
   const srcIn = h('input', { type: 'text', value: t.source || src, placeholder: '元のフォルダ（例: /Users/you/Projects/App）' });
   const find = h('button', { onclick: () => { historySource[name] = srcIn.value.trim(); render(); } }, '会話を探す');
   const boxes = t.items.map((x) => ({ x, box: h('input', { type: 'checkbox' }) }));
@@ -404,7 +402,7 @@ async function versionBanner() {
   const el = document.getElementById('banner');
   if (!el) return;
   const [v, n] = await Promise.all([api('GET', '/api/version').catch(() => null), api('GET', '/api/models-news').catch(() => null)]);
-  if (n && (!n.at || Date.now() - Date.parse(n.at) > 86400000)) api('POST', '/api/models-check', { auto: true }).catch(() => null);
+  if (n && (!n.at || Date.now() - Date.parse(n.at) > 86400000)) api('POST', '/api/models-check', { auto: true }, true).catch(() => null);
   const news = n && (n.draft ? '新しいモデルの一覧の下書きができています。' : n.fresh.length ? `新しいモデルが出ています: ${n.fresh.map((f) => f.id).join('、')}。` : '');
   el.replaceChildren(...(news && !location.hash.startsWith('#/ai') ? [h('div', { class: 'banner' }, news, h('a', { href: '#/ai' }, '「AI とモデル」で確かめる'))] : []), ...(v && v.changed ? [h('div', { class: 'banner' }, '進行役のコードが更新されました（git pull のあと）。画面と動きを新しくするには、ターミナルで studio serve を止めて起動し直してください。実行中の回はそのまま続きます。')] : []));
 }

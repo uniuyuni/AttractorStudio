@@ -42,8 +42,8 @@ const colorOf = (p) => (p.look && p.look.color) || Object.keys(LOOK_COLORS)[hash
 const iconOf = (p) => (p.look && p.look.icon) || [...titleOf(p)][0].toUpperCase();
 const tile = (p, cls = '') => h('span', { class: `tile c-${colorOf(p)} ${cls}`, 'aria-hidden': 'true' }, iconOf(p));
 
-async function setLook(name, change) {
-  await api('POST', '/api/project-look', { project: name, ...change });
+async function setLook(name, change, quiet = false) {
+  await api('POST', '/api/project-look', { project: name, ...change }, quiet);
   await renderSide();
 }
 const pinned = (p) => !!(p.look && p.look.pinned);
@@ -191,6 +191,13 @@ function sideState(p) {
   return p.runs[0]?.situation || { tone: 'idle', word: '実行なし' };
 }
 let lastProjects = [];
+const nameShown = (name) => { const p = lastProjects.find((x) => x.name === name); return p ? titleOf(p) : name; };
+/** Shows at once where a press leads, before anything is fetched. */
+function markSide() {
+  const m = location.hash.match(/^#\/(?:p|r)\/([^/]+)/);
+  const here = m ? `#/p/${m[1]}` : location.hash || '#/';
+  for (const a of document.querySelectorAll('#side a')) a.classList.toggle('cur', !a.classList.contains('brand') && !a.classList.contains('icon-button') && a.getAttribute('href') === here);
+}
 async function renderSide() {
   const side = document.getElementById('side');
   let list;

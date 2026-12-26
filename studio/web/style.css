@@ -256,3 +256,9 @@ body { padding-bottom: 30px; }
 input.tag-input { width: 200px; }
 [hidden] { display: none !important; }
 .crit button { white-space: nowrap; }
+/* Waiting: the page stands still and pale, and a line at the top says for what. */
+#view { transition: opacity .15s; } #view.waiting { opacity: .35; cursor: progress; }
+#wait { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 30; margin: 0; padding: 9px 16px; width: max-content; max-width: calc(100vw - 32px); display: flex; align-items: center; gap: 10px; background: var(--ink); color: var(--bg); border-radius: 8px; font-size: 14px; }
+.spin { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }

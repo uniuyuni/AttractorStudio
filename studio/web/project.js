@@ -27,7 +27,7 @@ async function projectView(show, name, tab = '') {
   ];
   flash = null;
   const running = p.runs.find(atWork);
-  const body = !p.managed || tab === '' ? await projectNow(name, p, running) : tab === 'start' ? await projectStart(name, p, !!running) : [await settingsCard(name, p, !!running), await projectRulesCard(name), await historyCard(name), leaveCard(name)];
+  const body = !p.managed || tab === '' ? await projectNow(name, p, running) : tab === 'start' ? await projectStart(name, p, !!running) : [...await Promise.all([settingsCard(name, p, !!running), projectRulesCard(name), historyCard(name)]), leaveCard(name)];
   if (!p.managed) body.push(leaveCard(name)); // started from the command line: it has no settings page
   show(head, body);
   return running || p.define === 'running' || document.querySelector('#view [data-thinking]') ? 5000 : 10000;
