@@ -310,30 +310,39 @@ async function settingsCard(name, p, running) {
 const historySource = {};
 async function historyCard(name) {
   const src = historySource[name] || '';
-  const [t, hs] = await Promise.all([api('GET', `/api/transcripts?project=${enc(name)}${src ? `&source=${enc(src)}` : ''}`), api('GET', `/api/history?project=${enc(name)}`)]);
-  const srcIn = h('input', { type: 'text', value: t.source || src, placeholder: '元のフォルダ（例: /Users/you/Projects/App）' });
+  const hs = await api('GET', `/api/history?project=${enc(name)}`);
+  const srcIn = h('input', { type: 'text', value: src, placeholder: '元のフォルダ（例: /Users/you/Projects/App）' });
   const find = h('button', { onclick: () => { historySource[name] = srcIn.value.trim(); render(); } }, '会話を探す');
-  const boxes = t.items.map((x) => ({ x, box: h('input', { type: 'checkbox' }) }));
-  const table = boxes.length ? h('table', {}, h('tr', {}, h('th'), h('th', {}, '道具'), h('th', {}, '最初の依頼'), h('th', {}, '更新'), h('th', { class: 'num' }, '大きさ')),
-    boxes.map(({ x, box }) => h('tr', {}, h('td', {}, box), h('td', {}, x.kind === 'claude' ? 'Claude Code' : 'Codex'), h('td', { class: 'small' }, x.title), h('td', { class: 'small' }, new Date(x.modified).toLocaleDateString('ja-JP')), h('td', { class: 'num small' }, `${Math.round(x.bytes / 1024)} KB`))))
-    : h('p', { class: 'small muted' }, t.source ? 'このフォルダの会話は見つかりませんでした。' : '取り込んだフォルダでないときは、元のフォルダを書いて探してください。');
-  const go = twoPress('選んだ会話を要約する', '最大 $1（サブスクなら相当額）で要約する', async (m) => {
-    const items = boxes.filter((b) => b.box.checked).map((b) => ({ kind: b.x.kind, id: b.x.id }));
-    await api('POST', '/api/transcripts-import', { project: name, source: srcIn.value.trim(), items });
-    m.textContent = '要約しています'; render();
-  });
+  // Looked for only when the person opens this: there can be thousands of conversations.
+  const found = h('div', {}, h('p', { class: 'small muted' }, h('i', { class: 'spin', 'aria-hidden': 'true' }), ' 会話を探しています…'));
+  const look = async () => {
+    const t = await api('GET', `/api/transcripts?project=${enc(name)}${src ? `&source=${enc(src)}` : ''}`);
+    if (!srcIn.value) srcIn.value = t.source || '';
+    const boxes = t.items.map((x) => ({ x, box: h('input', { type: 'checkbox' }) }));
+    const table = boxes.length ? h('table', {}, h('tr', {}, h('th'), h('th', {}, '道具'), h('th', {}, '最初の依頼'), h('th', {}, '更新'), h('th', { class: 'num' }, '大きさ')),
+      boxes.map(({ x, box }) => h('tr', {}, h('td', {}, box), h('td', {}, x.kind === 'claude' ? 'Claude Code' : 'Codex'), h('td', { class: 'small' }, x.title), h('td', { class: 'small' }, new Date(x.modified).toLocaleDateString('ja-JP')), h('td', { class: 'num small' }, `${Math.round(x.bytes / 1024)} KB`))))
+      : h('p', { class: 'small muted' }, t.source ? 'このフォルダの会話は見つかりませんでした。' : '取り込んだフォルダでないときは、元のフォルダを書いて探してください。');
+    const go = twoPress('選んだ会話を要約する', '最大 $1（サブスクなら相当額）で要約する', async (m) => {
+      const items = boxes.filter((b) => b.box.checked).map((b) => ({ kind: b.x.kind, id: b.x.id }));
+      await api('POST', '/api/transcripts-import', { project: name, source: srcIn.value.trim(), items });
+      m.textContent = '要約しています'; render();
+    });
+    found.replaceChildren(table, ...(boxes.length ? [go] : []));
+  };
   const HK = `hist|${name}|${hashOf(hs.draft || '')}`; // an edit belongs to the draft it was made on
   const draft = h('textarea', { 'data-keep': HK }); draft.value = hs.draft || '';
   const approve = h('button', { class: 'primary', onclick: async () => { try { await api('POST', '/api/history-approve', { project: name, text: draft.value }); dropKept(HK); render(); } catch (e) { alertMsg.textContent = e.message; } } }, 'この内容でプロジェクトの経緯にする');
   const alertMsg = h('span', { class: 'err' });
   const meta = hs.meta ? JSON.parse(hs.meta) : null;
-  return h('details', { class: 'card', 'data-key': `history|${name}`, ...(hs.running || hs.draft && !hs.approved ? { open: true } : {}) }, h('summary', {}, `以前の会話の取り込み（Claude Code / Codex）${hs.approved ? ' ・ 経緯あり' : ''}`),
+  const card = h('details', { class: 'card', 'data-key': `history|${name}`, ...(hs.running || hs.draft && !hs.approved ? { open: true } : {}) }, h('summary', {}, `以前の会話の取り込み（Claude Code / Codex）${hs.approved ? ' ・ 経緯あり' : ''}`),
     h('p', { class: 'small muted' }, '選んだ会話だけを、進行役が文字だけ写し（道具の操作と出力は除き、鍵らしい文字は伏せます）、要約役が「決まったこと・好み・未決・つまずき」を引用つきで抜き出します。あなたが直して承認したものだけが、窓口役と次の実行に渡ります。元の会話ファイルは読むだけで変えません。'),
-    h('div', { class: 'row field-row' }, srcIn, chooseButton(srcIn, { message: '会話をした元のフォルダを選んでください' }), find), table, boxes.length ? go : null,
+    h('div', { class: 'row field-row' }, srcIn, chooseButton(srcIn, { message: '会話をした元のフォルダを選んでください' }), find), found,
     hs.running ? h('p', { class: 'small' }, '要約役が読んでいます… ', helperStop(name, 'history')) : null,
     meta && meta.problems && meta.problems.length ? h('p', { class: 'warn small' }, meta.problems.join(' / ')) : null,
     hs.draft ? h('div', {}, h('h3', {}, '要約の草案（直してから承認できます）'), draft, h('div', { class: 'row' }, approve, alertMsg)) : null,
     hs.approved ? h('div', {}, h('h3', {}, '承認したプロジェクトの経緯'), markdown(hs.approved)) : null);
+  card.addEventListener('toggle', () => { if (card.open) look().catch((e) => found.replaceChildren(h('p', { class: 'err' }, e.message))); }, { once: true });
+  return card;
 }
 
 async function defineCard(name) {

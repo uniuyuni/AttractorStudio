@@ -63,11 +63,14 @@ const roleCache = new Map();
 /** Which stop of a run's row of roles is open, by run: a role's log, "council-<round>", or null when the person closed it. Unset: the role at work. */
 const openStop = new Map();
 
+/** The part of a run's page that takes longest to read, as it was last known, by run. */
+const slowParts = new Map();
+
 /** Answers still on their way: the sidebar and the page often ask for the same thing at the same moment. */
 const asked = new Map();
 /** Asks the studio. A POST is a press of the person and holds the page until it is done, unless `quiet` (asked by the page itself). */
 function api(method, url, body, quiet = false) {
-  if (method !== 'GET') { asked.clear(); return quiet ? ask(method, url, body) : whilePressed(() => ask(method, url, body)); }
+  if (method !== 'GET') { asked.clear(); if (!quiet) slowParts.clear(); return quiet ? ask(method, url, body) : whilePressed(() => ask(method, url, body)); }
   if (!asked.has(url)) { const p = ask(method, url).finally(() => { if (asked.get(url) === p) asked.delete(url); }); asked.set(url, p); }
   return asked.get(url).then(structuredClone);
 }
@@ -424,8 +427,11 @@ function inspectionCard(ins, title = '点検の結果') {
 }
 
 async function runView(show, name, id, tab = '') {
-  const d = await api('GET', `/api/run?project=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`);
-  const [live, council] = await Promise.all(['activity', 'council'].map((x) => api('GET', `/api/${x}?project=${enc(name)}&id=${enc(id)}`).catch(() => null)));
+  const [d, live, council] = await Promise.all([api('GET', `/api/run?project=${enc(name)}&id=${enc(id)}&soon=1`), ...['activity', 'council'].map((x) => api('GET', `/api/${x}?project=${enc(name)}&id=${enc(id)}`).catch(() => null))]);
+  // What git and the logs say takes longest: until it is here, the page shows what it knew before, or says that it is looking.
+  const slowKey = `${name}|${id}`;
+  const looking = d.pending && !slowParts.has(slowKey) ? h('p', { class: 'small muted', role: 'status' }, h('i', { class: 'spin', 'aria-hidden': 'true' }), ' 変更の場所と、使ったスキルを調べています…') : null;
+  if (d.pending) Object.assign(d, slowParts.get(slowKey)); else slowParts.set(slowKey, { work: d.work, skills: d.skills, fixes: d.fixes });
   const cv = council?.councils ?? [];
   const liveCouncil = cv.find((c) => c.live);
   const ins = d.files.includes('loop/inspection.json')
@@ -532,12 +538,12 @@ async function runView(show, name, id, tab = '') {
     const line = pipeline(s, b.active, running, d.models, d.efforts, { key: chosen, drawn, panel: await roleWork(), press: (key) => { openStop.set(stopKey, chosen === key ? null : key); render(); } });
     // Work that has no stop on the line (a run that has only just begun) keeps a section of its own.
     const loose = running && !liveCouncil ? roles.filter((x) => !drawn.has(x.log)) : [];
-    show(top, chainNote(name, d.chainOf), heldCard(s?.held), after?.why, d.work && !d.stoppable && (b.status === 'done' || toCheck) ? branchCard(name, id, d.work, toCheck) : null, d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable && b.status !== 'done' && !toCheck ? branchCard(name, id, d.work) : null,
+    show(top, looking, chainNote(name, d.chainOf), heldCard(s?.held), after?.why, d.work && !d.stoppable && (b.status === 'done' || toCheck) ? branchCard(name, id, d.work, toCheck) : null, d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable && b.status !== 'done' && !toCheck ? branchCard(name, id, d.work) : null,
       d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, d.stoppable || !d.project ? null : await nodeCard(name), d.questions && d.questions.length && !d.stoppable && !starting ? questionsCard(name, id, d.questions, isInspect(s)) : null, line, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
       isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, ...loose.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))), after?.steps);
-    return running || d.stoppable || starting || d.fixes?.chain?.running ? 4000 : 15000;
+    return d.pending ? 1000 : running || d.stoppable || starting || d.fixes?.chain?.running ? 4000 : 15000;
   }
-  show(top,
+  show(top, looking,
     d.rules?.length ? h('p', { class: 'small muted' }, `この実行に渡したルール: ${d.rules.map((r) => r.split('@')[0]).join('、')}`) : null,
     s ? skillCard(name, d.skills, runs.map(([k, r]) => ({ when: k, ...r }))) : null,
     h('div', { class: 'card' }, h('h2', {}, '役ごとの実行'), runs.length ? h('div', {}, runTable, thrownNote) : h('p', { class: 'muted' }, 'まだ役は動いていません。'), judged.length ? h('div', {}, h('h3', {}, '判定の経過'), h('ul', {}, judged)) : null,
@@ -550,7 +556,7 @@ async function runView(show, name, id, tab = '') {
       h('div', { class: 'card' }, h('h2', {}, '引き継ぎメモ（STATUS.md）'), d.status ? markdown(d.status) : h('p', { class: 'muted' }, 'まだありません。')),
       h('div', { class: 'card' }, h('h2', {}, '報告と監査'), d.files.length ? files : h('p', { class: 'muted' }, 'まだありません。'), viewer)),
     h('div', { class: 'card' }, h('h2', {}, '進行役のログ'), d.log !== null ? h('pre', {}, d.log || '（まだ出力なし）') : h('p', { class: 'muted small' }, 'この画面から起動した実行だけ表示できます。')));
-  return 0; // a page to read: no refresh under the reader's eyes
+  return looking ? 1000 : 0; // a page to read: no refresh under the reader's eyes
 }
 
 // ---- routing -----------------------------------------------------------------------------------------------------

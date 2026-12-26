@@ -13,7 +13,7 @@ import { probeJa } from './explain.ts';
 import { PROMPTS_DIR, promptSummary } from './prompts.ts';
 import { keepPct, saveKeepPct } from './planGate.ts';
 import { refreshPlan, saveBalance, usageOf, type Asker } from './usage.ts';
-import { olderThan } from './bins.ts';
+import { findBin, olderThan } from './bins.ts';
 import { decideDraft, guidanceViews, REFRESH_BUDGET_USD } from './guidance.ts';
 import { catalogDraft, decideCatalog, ignoreModels, modelNews, offeredBy, REFRESH_BUDGET_USD as MODELS_BUDGET_USD } from './modelCheck.ts';
 import { CLI_IDS, cliFor, effortsOf, modelCatalog, modelInfo, VENDORS, type Vendor } from './models.ts';
@@ -55,6 +55,21 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
   const choiceOf = (r: Roles) => ({ billing: r.billing, council: r.council ?? null, models: Object.fromEntries(ROLE_KEYS.map((k) => [k, r[k]?.model ?? ''])), efforts: Object.fromEntries(ROLE_KEYS.map((k) => [k, r[k]?.effort ?? ''])) });
   const usersOf = (preset: string) => listProjects(root).filter((p) => p.project?.options.preset === preset).map((p) => p.project!.title ?? p.name);
 
+  /**
+   * Asking the CLIs takes seconds (each is started three times). What was known is shown at once and asked again behind it,
+   * but only while everything was in order: someone who has just signed in or installed one must see it.
+   */
+  let known: { at: number; clis: CliStatus[] } | null = null;
+  const cliStates = async (): Promise<CliStatus[]> => {
+    if (c.status) return c.status();
+    const ask = async () => { const clis = await allStatus(); known = { at: Date.now(), clis }; return clis; };
+    const signing = CLI_IDS.some((x) => c.alive(loginGui(x)));
+    if (!known || signing || Date.now() - known.at > 30 * 60_000 || known.clis.some((s) => s.signedIn === false || s.bin !== findBin(s.cli))) return ask();
+    const { at, clis } = known;
+    if (Date.now() - at > 60_000) void ask().catch(() => { /* asked again with the next page */ });
+    return clis;
+  };
+
   /** The last confinement check of one CLI with one billing. */
   const check = (cli: string, auth: string) => {
     const gui = path.join(aiDir(cli), `${auth}.gui.json`); const log = path.join(aiDir(cli), `${auth}.log`);
@@ -92,7 +107,7 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
     'GET /api/ai': async () => {
       const roles = rolesFor(root);
       const used = [...ROLE_KEYS.map((k) => roles[k]?.model), ...councilModels(roles.council)].filter((m): m is string => !!m);
-      const clis = (await (c.status ?? allStatus)()).map((s) => {
+      const clis = (await cliStates()).map((s) => {
         const auths = ['subscription', 'apiKey'];
         const waiting = [...new Set(used)].map(modelInfo).filter((m) => m?.minCli && cliFor(m.id) === s.cli && s.version && olderThan(s.version, m.minCli));
         const outdated = waiting.length ? { need: waiting.map((m) => m!.minCli!).sort((a, b) => (olderThan(a, b) ? 1 : -1))[0], models: waiting.map((m) => m!.label) } : null;
@@ -117,7 +132,7 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
       removePreset(root, String(b?.id));
       return { ok: true };
     }),
-    'POST /api/ai-key': (_q, b) => told(async () => { await storeKey(cliId(b?.cli), b?.key); return { ok: true }; }),
+    'POST /api/ai-key': (_q, b) => told(async () => { await storeKey(cliId(b?.cli), b?.key); known = null; return { ok: true }; }),
     'POST /api/ai-login': (_q, b) => told(() => {
       const cli = cliId(b?.cli);
       if (c.alive(loginGui(cli))) throw new Error('サインインの途中です。ブラウザの画面を確かめてください');

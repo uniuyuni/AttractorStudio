@@ -4,6 +4,7 @@
  * Records folders without `project.json` (runs started from the command line) are listed too, for monitoring and resuming.
  * Everything here is plain file I/O; starting processes lives in serve.ts.
  */
+import { once } from './once.ts';
 import { checkProtect, isRunningStudio, protectedFiles, RUNNING_STUDIO } from './protect.ts';
 import { REVIEWERS } from './review.ts';
 import { freeRulesFile, ownRulesDir, RULE_NAME, sharedRulesDir, type RuleChoice } from './rules.ts';
@@ -269,7 +270,7 @@ export function readGui(file: string): GuiRun | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) as GuiRun; } catch { return null; }
 }
 /** The process working on a run and when it began, or null. */
-export const workingOn = (runRoot: string) => atWork(runRoot, readGui(guiFile(runRoot)));
+export const workingOn = (runRoot: string) => once(`working ${runRoot}`, () => atWork(runRoot, readGui(guiFile(runRoot))));
 export const runningPid = (runRoot: string): number | null => workingOn(runRoot)?.pid ?? null;
 
 export interface RunBrief {
@@ -369,10 +370,11 @@ function newestOpen(runRoot: string, s: LoopState | null): ActiveRole | null {
 
 export function readState(runRoot: string): LoopState | null {
   const f = path.join(runRoot, 'loop', 'state.json');
-  try { return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as LoopState) : null; } catch { return null; }
+  return once(f, () => { try { return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as LoopState) : null; } catch { return null; } });
 }
 
-export function runBrief(runRoot: string): RunBrief {
+export const runBrief = (runRoot: string): RunBrief => once(`brief ${runRoot}`, () => briefOf(runRoot));
+function briefOf(runRoot: string): RunBrief {
   const s = readState(runRoot);
   const work = workingOn(runRoot);
   const running = work !== null;
@@ -395,7 +397,8 @@ export interface ProjectBrief { name: string; runsRoot: string; workdir: string;
 const workdirOf = (runsRoot: string, runs: RunBrief[]) => runs.map((r) => readState(path.join(runsRoot, 'runs', r.id))?.config.workdir).find(Boolean);
 
 /** Every project of the studio folder `root`, newest run first inside each. */
-export function listProjects(root: string): ProjectBrief[] {
+export const listProjects = (root: string): ProjectBrief[] => once(`projects ${root}`, () => projectsIn(root));
+function projectsIn(root: string): ProjectBrief[] {
   const dir = projectsDir(root);
   if (!fs.existsSync(dir)) return [];
   const out: ProjectBrief[] = [];

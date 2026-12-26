@@ -59,9 +59,15 @@ function titleOf(kind: TranscriptKind, file: string): string {
   return '(題なし)';
 }
 
+/** What is known of a session that has not changed since: there can be thousands, and only the newest one grows. */
+const titles = new Map<string, { bytes: number; title: string }>();
+const folders = new Map<string, unknown>(); // Codex: the working folder in a session's first line, which never changes
+
 function info(kind: TranscriptKind, file: string): TranscriptInfo {
   const st = fs.statSync(file);
-  return { kind, id: path.basename(file, '.jsonl'), title: titleOf(kind, file), bytes: st.size, modified: st.mtime.toISOString(), file };
+  let had = titles.get(file);
+  if (had?.bytes !== st.size) titles.set(file, had = { bytes: st.size, title: titleOf(kind, file) });
+  return { kind, id: path.basename(file, '.jsonl'), title: had.title, bytes: st.size, modified: st.mtime.toISOString(), file };
 }
 
 /** Sessions about `source` (the folder the project was imported from), newest first. */
@@ -80,8 +86,11 @@ export function listTranscripts(source: string, home = os.homedir()): Transcript
       const f = path.join(d, e.name);
       if (e.isDirectory() && depth < 3) walk(f, depth + 1);
       else if (e.isFile() && /^rollout-.*\.jsonl$/.test(e.name)) {
-        const first = lines(head(f, 32_000).split('\n')[0] ?? '')[0];
-        const cwd = first?.payload?.cwd;
+        let cwd = folders.get(f);
+        if (cwd === undefined) { // not there yet while the session is being started: asked again next time
+          cwd = lines(head(f, 32_000).split('\n')[0] ?? '')[0]?.payload?.cwd;
+          if (cwd !== undefined) folders.set(f, cwd);
+        }
         if (typeof cwd === 'string' && [source, real].some((s) => cwd === s || cwd.startsWith(s + path.sep))) out.push(info('codex', f));
       }
     }

@@ -5,6 +5,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { once } from './once.ts';
 import { branchOf, changeSize, isClean, runGit, type ChangeSize } from './gitOps.ts';
 
 export interface PushTarget {
@@ -34,11 +35,11 @@ export interface BranchWork {
 }
 
 /** As the person's own git: their settings (sign-in helper, address rewrites) count here, unlike in the studio's own commits. */
-const own = (dir: string, args: string[]): string | null => {
+const own = (dir: string, args: string[]): string | null => once(JSON.stringify([dir, ...args]), () => {
   try { return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
-};
+});
 const git = (dir: string, args: string[]) => runGit(dir, args).toString('utf8').trim();
-const refHead = (dir: string, ref: string): string | null => { try { return git(dir, ['rev-parse', '--verify', '-q', `${ref}^{commit}`]); } catch { return null; } };
+const refHead = (dir: string, ref: string): string | null => once(JSON.stringify([dir, 'head', ref]), () => { try { return git(dir, ['rev-parse', '--verify', '-q', `${ref}^{commit}`]); } catch { return null; } });
 /** An address without a name or token someone put into it. */
 export const plainUrl = (s: string) => s.replace(/(\w+:\/\/)[^/@\s]+@/g, '$1');
 

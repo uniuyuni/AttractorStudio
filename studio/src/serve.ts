@@ -37,10 +37,13 @@ import { saveStop, situationOf } from './situation.ts';
 import { chainAlive, chainGui, chainLog, chainOf, chainPid, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, recallHead, saveChain } from './fixChain.ts';
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
-import { branchWork, goBack, mainBranch, push, takeIn, type Taken } from './branchWork.ts';
+import { aside } from './aside.ts';
+import { branchWork, goBack, mainBranch, push, takeIn, type BranchWork, type Taken } from './branchWork.ts';
+import { readingOnce } from './once.ts';
+import type { SkillUse } from './skillUse.ts';
 import { explainRun, probeJa } from './explain.ts';
 import { choose, macChooser, type Chooser } from './choose.ts';
-import { protectedFiles, unmatched } from './protect.ts';
+import { protectedFiles } from './protect.ts';
 import { buildable, readProduct } from './product.ts';
 import { leftToCheck, runReport } from './report.ts';
 import { raisable, REOPENABLE, type LoopState } from './loopState.ts';
@@ -51,14 +54,13 @@ import { askConsult, clearTalk, consultDir, consultGui, handOver, readTalk } fro
 import { lookingUp } from './lookup.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
 import { approveDefinition, approveHistory, defineDir, defineDraft, givenDir } from './drafts.ts';
-import { copyTranscripts, draftFile, historyDir, historyFile, listTranscripts, sourceOf } from './transcripts.ts';
+import { copyTranscripts, draftFile, historyDir, historyFile, sourceOf } from './transcripts.ts';
 import { describeSource, importFolder } from './importFolder.ts';
 import { setupApi } from './setupApi.ts';
 import { listSkills } from './skillLibrary.ts';
-import { skillUse } from './skillUse.ts';
 import type { CliStatus } from './accounts.ts';
 import type { Asker } from './usage.ts';
-import { deleteLeftover, listVms, prepareCommand, RECIPES, vmLogFile } from './vmAdmin.ts';
+import { deleteLeftover, prepareCommand, RECIPES, vmLogFile } from './vmAdmin.ts';
 
 /** A non-JSON answer (a screenshot). */
 class Binary { data: Buffer; type: string; constructor(data: Buffer, type: string) { this.data = data; this.type = type; } }
@@ -101,6 +103,9 @@ export function studioHead(): string | null {
   try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: STUDIO_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
 }
 const startedHead = studioHead();
+/** How long a run's page waits for git and the logs before it is shown without them. */
+const SOON_MS = 700;
+let headAt = { at: 0, head: startedHead };
 
 class HttpError extends Error { code: number; constructor(code: number, msg: string) { super(msg); this.code = code; } }
 class BusyError extends HttpError {
@@ -217,23 +222,29 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   // A project in the person's own folder: before anything that may commit there, its git state must be safe, and what
   // needs accepting (uncommitted work, possible secrets, being behind) must have been accepted for exactly this state.
   const gitAckFile = (runsRoot: string) => path.join(inputsDir(runsRoot), 'git-ack.json');
-  const gitState = (p: Project) => { try { return gitCheck(p.workdir, p.options.ownBranch); } catch { throw new HttpError(409, `作業フォルダが見つかりません: ${p.workdir}`); } };
+  const noFolder = (p: Project) => new HttpError(409, `作業フォルダが見つかりません: ${p.workdir}`);
+  const gitState = (p: Project) => { try { return gitCheck(p.workdir, p.options.ownBranch); } catch { throw noFolder(p); } };
   /**
    * The branch a finished run worked on, and the one to take it into: where the studio made it from (this run or an
    * earlier one of the project that made it), else main.
    */
-  const workOf = (runRoot: string) => {
+  const workArgs = (runRoot: string): [string, string, string | null] | null => {
     const s = readState(runRoot);
     if (!s?.final || !s.branch || !s.attempts?.length) return null;
     const runs = path.dirname(runRoot);
     const from = s.fromBranch ?? fs.readdirSync(runs).map((id) => readState(path.join(runs, id))).find((x) => x?.fromBranch && x.branch === s.branch)?.fromBranch ?? mainBranch(s.config.workdir);
-    const w = branchWork(s.config.workdir, s.branch, from);
+    return [s.config.workdir, s.branch, from];
+  };
+  const workView = (runRoot: string, w: BranchWork | null) => {
     if (!w) return null;
     let taken: Taken | null = null;
     try { taken = JSON.parse(fs.readFileSync(takenFile(runRoot), 'utf8')) as Taken; } catch { /* not taken in */ }
     // A squashed branch never looks merged to git: what was taken in is on record.
-    return { ...w, taken: taken && taken.head === w.head ? { ...taken, undo: w.fromHead === taken.after } : null, checked: s.final.kind === 'done' };
+    return { ...w, taken: taken && taken.head === w.head ? { ...taken, undo: w.fromHead === taken.after } : null, checked: readState(runRoot)?.final?.kind === 'done' };
   };
+  const workOf = (runRoot: string) => { const a = workArgs(runRoot); return a && workView(runRoot, branchWork(...a)); };
+  /** The same for a page, without holding up the other pages while git answers. */
+  const workSeen = async (runRoot: string) => { const a = workArgs(runRoot); return a && workView(runRoot, await aside('branchWork', ...a)); };
   const gitGate = (runsRoot: string) => {
     const p = readProject(runsRoot);
     if (!p?.inPlace) return;
@@ -313,13 +324,15 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       throw e;
     }
   };
+  /** The slow part of a run's page while it is being read, by run. A press on a project can change it, so it is then forgotten. */
+  const slowOf = new Map<string, Promise<[Awaited<ReturnType<typeof workSeen>>, SkillUse, Awaited<ReturnType<typeof fixesOf>>]>>();
   /** The fixes of a finished inspection: the groups they would go in, or how far they are. */
-  const fixesOf = (runRoot: string) => {
+  const fixesOf = async (runRoot: string) => {
     if (!fs.existsSync(path.join(runRoot, 'loop', 'fix-request.md'))) return null;
     const chain = chainView(runRoot);
     if (chain) {
       const workRun = chain.batches.filter((x) => x.status).at(-1)?.runId ?? chain.batches[0]!.runId; // all groups share one branch: the newest speaks for it
-      return { chain, groups: null, workRun, work: chain.running ? null : workOf(path.join(path.dirname(runRoot), workRun)) };
+      return { chain, groups: null, workRun, work: chain.running ? null : await workSeen(path.join(path.dirname(runRoot), workRun)) };
     }
     try { const c = chosenIn(runRoot); return { chain: null, groups: groupFindings(c.chosen, c.verdicts).map((g) => g.map((f) => f.id)), work: null }; } catch { return null; }
   };
@@ -353,27 +366,36 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runsRoot = runsRootOf(b?.project);
       try { return saveLook(runsRoot, { color: b?.color, icon: b?.icon, pinned: b?.pinned, seen: b?.seen }); } catch (e) { throw new HttpError(400, (e as Error).message); }
     },
-    'GET /api/defaults': () => {
+    'GET /api/defaults': async () => {
       const roles = rolesFor(root);
+      const skills = await aside('listSkills', root);
       const leads = (r: typeof roles) => ({ build: r.build.model, coder: r.coder?.model ?? null, audit: r.audit.model });
-      return { workBase: workBase(root), models: modelCatalog().models.map((m) => ({ id: m.id, label: m.label, vendor: m.vendor, price: m.price })), pay: payInfo(roles), options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: listSkills(root).filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: leads(roles), presets: listPresets(root).map((p) => ({ id: p.id, label: p.label, roles: leads(p.roles), pay: payInfo(p.roles) })) };
+      return { workBase: workBase(root), models: modelCatalog().models.map((m) => ({ id: m.id, label: m.label, vendor: m.vendor, price: m.price })), pay: payInfo(roles), options: { ...defaultOptions(), allowRead: suggestedAllowRead(), requireCmds: ['node'] }, skills: skills.filter((s) => s.approved).map((s) => ({ name: s.name, description: s.description })), toolkits: Object.values(TOOLKITS).map((k) => ({ name: k.name, detail: describeToolkits([k.name])[0] })), roles: leads(roles), presets: listPresets(root).map((p) => ({ id: p.id, label: p.label, roles: leads(p.roles), pay: payInfo(p.roles) })) };
     },
-    'GET /api/run': (q) => {
+    'GET /api/run': async (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
+      const slow = slowOf.get(runRoot) ?? Promise.all([workSeen(runRoot), aside('skillUse', runRoot), fixesOf(runRoot)]); // side by side with the rest
+      slowOf.set(runRoot, slow);
+      slow.catch(() => slowOf.delete(runRoot)); // told below, unless the rest fails first
       const g = readGui(guiFile(runRoot));
-      return {
+      const seen = {
         brief: runBrief(runRoot), situation: situationOf(runRoot), state: readState(runRoot), models: roleModels(readState(runRoot)), efforts: roleEfforts(readState(runRoot)), pay: payOf(readProject(runsRootOf(q.get('project')))), look: readLook(runsRootOf(q.get('project'))), files: runFiles(runRoot), project: readProject(runsRootOf(q.get('project'))),
         status: fs.existsSync(path.join(runRoot, 'STATUS.md')) ? fs.readFileSync(path.join(runRoot, 'STATUS.md'), 'utf8') : null,
         log: g ? tail(g.log) : null, stoppable: runningPid(runRoot) !== null,
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
-        work: workOf(runRoot), report: runReport(runRoot, readState(runRoot)), skills: skillUse(runRoot),
-        fixes: fixesOf(runRoot),
+        report: runReport(runRoot, readState(runRoot)),
         chainOf: (() => { const c = chainOf(runRoot); return c ? { review: path.basename(c.reviewRoot), n: c.n, total: c.total } : null; })(),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
         explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null, leftToCheck(runRoot, readState(runRoot))),
         product: productView(runRoot), press: pressView(runRoot),
       };
+      // The page asks with `soon`: it shows what is known and comes back for the rest, which goes on meanwhile.
+      const got = await (q.get('soon') ? Promise.race([slow, new Promise<null>((r) => { setTimeout(r, SOON_MS, null); })]) : slow);
+      if (!got) return { ...seen, work: null, skills: { chosen: [], seats: [] }, fixes: null, pending: true };
+      if (slowOf.get(runRoot) === slow) slowOf.delete(runRoot);
+      const [work, skills, fixes] = got;
+      return { ...seen, work, skills, fixes };
     },
     'GET /api/activity': (q) => {
       const runRoot = runRootOf(q.get('project'), q.get('id'));
@@ -596,11 +618,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     // ---- project settings, import, a project from a wish ----
     /** The files the roles may not change, and entries that fit no file now (most likely a typing error). */
-    'GET /api/project-protect': (q) => {
+    'GET /api/project-protect': async (q) => {
       const p = readProject(runsRootOf(q.get('project')));
       if (!p) throw new HttpError(404, 'このプロジェクトは、この画面で作ったものではありません');
       const list = protectedFiles(p);
-      return { list, builtIn: !p.options.protect && list.length > 0, unmatched: unmatched(p.workdir, list) };
+      return { list, builtIn: !p.options.protect && list.length > 0, unmatched: await aside('unmatched', p.workdir, list) };
     },
     'POST /api/project-options': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
@@ -665,11 +687,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     },
     'POST /api/consult-stop': () => ({ stopped: stopConsult() }),
     'POST /api/consult-clear': () => { stopConsult(); clearTalk(root); return { ok: true }; },
-    'GET /api/git-check': (q) => {
+    'GET /api/git-check': async (q) => {
       const runsRoot = runsRootOf(q.get('project'));
       const p = readProject(runsRoot);
       if (!p?.inPlace) return { inPlace: false };
-      const check = gitState(p);
+      const check = await aside('gitCheck', p.workdir, p.options.ownBranch).catch(() => { throw noFolder(p); });
       let ack: { fingerprint?: string; at?: string } | null = null;
       try { ack = JSON.parse(fs.readFileSync(gitAckFile(runsRoot), 'utf8')); } catch { /* none */ }
       return { inPlace: true, workdir: p.workdir, ownBranch: p.options.ownBranch === true, check, accepted: !check.confirm.length || ack?.fingerprint === check.fingerprint };
@@ -781,11 +803,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       return spawnTracked(chatGui(runsRoot), ['chat', ...rolesOf(runsRoot), '--project', runsRoot], path.join(chatDir(runsRoot), 'console.log'));
     },
     // ---- earlier conversations (Claude Code, Codex) ----
-    'GET /api/transcripts': (q) => {
+    'GET /api/transcripts': async (q) => {
       const runsRoot = runsRootOf(q.get('project'));
       const source = sourceOf(runsRoot) ?? q.get('source') ?? '';
       if (!source || !path.isAbsolute(source)) return { source: null, items: [] };
-      return { source, items: listTranscripts(source).map(({ file: _f, ...t }) => t) };
+      return { source, items: (await aside('listTranscripts', source)).map(({ file: _f, ...t }) => t) };
     },
     'POST /api/transcripts-import': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
@@ -809,10 +831,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       return { ok: true };
     },
     // ---- VMs ----
-    'GET /api/vms': () => {
-      const r = (() => { try { return listVms(projectVms()); } catch (e) { return { available: true, vms: [], error: (e as Error).message }; } })();
+    'GET /api/vms': async () => {
+      const list = aside('listVms', projectVms()).catch((e: Error) => ({ available: true, vms: [], error: e.message }));
       const jobs = Object.fromEntries(fs.existsSync(vmJobsDir()) ? fs.readdirSync(vmJobsDir()).filter((f) => f.endsWith('.json')).map((f) => [f.slice(0, -5), alive(path.join(vmJobsDir(), f))]) : []);
-      return { ...r, recipes: RECIPES, projects: listProjects(root).filter((p) => p.project).map((p) => p.name), jobs, anyRunGoing: anyRunGoing() };
+      const seen = { recipes: RECIPES, projects: listProjects(root).filter((p) => p.project).map((p) => p.name), jobs, anyRunGoing: anyRunGoing() };
+      return { ...await list, ...seen };
     },
     'GET /api/vm-log': (q) => {
       const name = q.get('name') ?? '';
@@ -853,7 +876,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       return { running: alive(preflightGui(runsRoot)), log: text, ok: text ? /PREFLIGHT OK/.test(text) && !alive(preflightGui(runsRoot)) : null, failed: (text ?? '').split('\n').filter((l) => l.startsWith('FAIL')).map((l) => { const id = l.split(/\s+/)[1] ?? ''; return { id, ja: probeJa(id) }; }) };
     },
     'GET /api/version': () => {
-      const now = studioHead();
+      if (Date.now() - headAt.at > 20_000) headAt = { at: Date.now(), head: studioHead() }; // every page asks
+      const now = headAt.head;
       return { started: startedHead, now, changed: !!startedHead && !!now && now !== startedHead };
     },
     'POST /api/recheck': (_q, b) => {
@@ -908,7 +932,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         for await (const c of req) { size += (c as Buffer).length; if (size > 1_000_000) throw new HttpError(413, '送る内容が大きすぎます'); chunks.push(c as Buffer); }
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new HttpError(400, '送られた内容を読めませんでした'); }
       }
-      const out = await h(url.searchParams, body);
+      if ((body as { project?: unknown } | null)?.project) slowOf.clear();
+      const out = await (req.method === 'GET' ? readingOnce(() => h(url.searchParams, body)) : h(url.searchParams, body));
       if (out instanceof Binary) return send(200, out.data, out.type);
       send(200, out);
     } catch (e) {
