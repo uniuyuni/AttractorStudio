@@ -189,8 +189,9 @@ export function gitCheck(dir: string, ownBranch = false): GitCheck {
 
 /** Files that differ between `from` and the current work tree (tracked changes and new files). */
 export function changedSince(dir: string, from: string): string[] {
-  const tracked = text(dir, ['diff', '--name-only', from]).split('\n');
-  const fresh = text(dir, ['ls-files', '--others', '--exclude-standard']).split('\n');
+  const names = (args: string[]) => git(dir, args).toString('utf8').split('\0'); // -z: names as they are, not quoted
+  const tracked = names(['diff', '--name-only', '-z', from]);
+  const fresh = names(['ls-files', '--others', '--exclude-standard', '-z']);
   return [...new Set([...tracked, ...fresh].filter(Boolean))].sort();
 }
 

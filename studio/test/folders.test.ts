@@ -8,7 +8,7 @@ import { studioHome } from '../src/places.ts';
 import { snapshotsRootOf } from '../src/runDir.ts';
 import { approveDefinition, currentDefinition, defineDraft, givenDir } from '../src/drafts.ts';
 import { serve } from '../src/serve.ts';
-import { branchOf, commitAll, exportSnapshot, gitCheck, keepBeforeRestore, restoreTo } from '../src/gitOps.ts';
+import { branchOf, changedSince, commitAll, ensureRepo, exportSnapshot, gitCheck, headOf, keepBeforeRestore, restoreTo } from '../src/gitOps.ts';
 import { execFileSync } from 'node:child_process';
 
 const CRIT = { schema: 1, title: 't', items: [{ id: 'F1', text: 'prints hello', required: true, how: 'run it' }] };
@@ -237,4 +237,11 @@ test('the copy for a reviewer or an auditor has every file of the version, also 
   assert.deepEqual(fs.readdirSync(dest).sort(), ['.gitattributes', 'link', 'run.sh', 'test']);
   assert.equal(fs.readFileSync(path.join(dest, 'test', 'a.txt'), 'utf8'), 'a'); assert.ok(fs.statSync(path.join(dest, 'run.sh')).mode & 0o100); assert.equal(fs.readlinkSync(path.join(dest, 'link')), 'run.sh');
   assert.match(execFileSync('git', ['status', '--porcelain'], { cwd: w, encoding: 'utf8' }), /^A {2}later\.txt$/m);
+});
+
+test('changed files keep their names, also Japanese ones and ones with a space', () => {
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'names-')));
+  ensureRepo(d); fs.writeFileSync(path.join(d, '設定.md'), 'a'); commitAll(d, 'one'); const from = headOf(d);
+  fs.writeFileSync(path.join(d, '設定.md'), 'b'); fs.writeFileSync(path.join(d, '新しい 表.txt'), 'x');
+  assert.deepEqual(changedSince(d, from), ['新しい 表.txt', '設定.md'].sort());
 });
