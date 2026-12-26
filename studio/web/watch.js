@@ -64,7 +64,7 @@ function attentionRow(p, a, withProject = true, first = false) {
   const [go, tone] = ATTENTION[a.kind];
   const sit = p.runs.find((r) => r.id === a.run)?.situation || { tone, word: WAIT_WORD[a.kind] };
   return h('div', { class: 'line-row' }, withProject ? tile(p) : null,
-    h('div', { class: 'grow' }, h('div', { class: 'row tight' }, withProject ? h('b', {}, titleOf(p)) : null, stateWord(sit), sit.since ? h('span', { class: 'small muted' }, ago(sit.since)) : null), h('div', { class: 'muted' }, a.run && sit.title ? sit.title : a.title)),
+    h('div', { class: 'grow' }, h('div', { class: 'row tight' }, withProject ? h('a', { class: 'plain-link', href: attentionHref(p, a) }, h('b', {}, titleOf(p))) : null, stateWord(sit), sit.since ? h('span', { class: 'small muted' }, ago(sit.since)) : null), h('div', { class: 'muted' }, a.run && sit.title ? sit.title : a.title)),
     a.dismissable ? h('button', { class: 'quiet', onclick: async () => { await setLook(p.name, { seen: a.run }); render(); } }, '確認済みにする') : null,
     h('a', { href: attentionHref(p, a), class: first ? 'primary' : 'button' }, go));
 }
@@ -191,12 +191,12 @@ async function renderSide() {
   const pins = list.filter(pinned); const rest = list.filter((p) => !pinned(p));
   const place = side.scrollTop;
   const here = location.hash || '#/';
-  const nav = (href, label) => h('a', { href, class: here === href ? 'cur' : null, 'aria-current': here === href ? 'page' : null }, label);
+  const nav = (href, label, sign) => h('a', { href, class: here === href ? 'cur' : null, 'aria-current': here === href ? 'page' : null }, icon(sign), label);
   side.replaceChildren(
     h('div', { class: 'side-head' }, h('a', { href: '#/', class: 'brand' }, 'AttractorStudio'), h('button', { class: 'icon-button', type: 'button', 'aria-label': '一覧を閉じる', title: '一覧を閉じる', onclick: () => setSide(false, !narrow()) }, icon('menu'))),
-    h('nav', { class: 'side-list', 'aria-label': 'プロジェクト' }, nav('#/', 'ホーム'), h('div', { class: 'side-group row spread' }, pins.length ? 'ピン留め' : 'プロジェクト', h('a', { class: 'icon-button', href: '#/new', title: '新しいプロジェクト', 'aria-label': '新しいプロジェクト' }, icon('plus'))),
+    h('nav', { class: 'side-list', 'aria-label': 'プロジェクト' }, nav('#/', 'ホーム', 'home'), h('div', { class: 'side-group row spread' }, pins.length ? 'ピン留め' : 'プロジェクト', h('a', { class: 'icon-button', href: '#/new', title: '新しいプロジェクト', 'aria-label': '新しいプロジェクト' }, icon('plus'))),
       list.length ? null : h('p', { class: 'small muted' }, 'まだありません'), pins.map(row), pins.length && rest.length ? h('div', { class: 'side-group' }, 'そのほか') : null, rest.map(row)),
-    h('nav', { class: 'side-foot', 'aria-label': '共通の設定' }, h('div', { class: 'side-group' }, '共通の設定'), nav('#/ai', 'AI とモデル'), nav('#/rules', 'ルール'), nav('#/skills', 'スキル'), nav('#/vms', 'VM'), nav('#/import', 'フォルダを取り込む'), nav('#/archive', 'アーカイブ')));
+    h('nav', { class: 'side-foot', 'aria-label': '共通の設定' }, h('div', { class: 'side-group' }, '共通の設定'), nav('#/ai', 'AI とモデル', 'model'), nav('#/rules', 'ルール', 'plan'), nav('#/skills', 'スキル', 'skill'), nav('#/vms', 'VM', 'screen'), nav('#/import', 'フォルダを取り込む', 'folder'), nav('#/archive', 'アーカイブ', 'archive')));
   side.scrollTop = place;
 }
 function initSide() {
