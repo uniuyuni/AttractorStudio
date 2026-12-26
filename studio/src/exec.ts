@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { follow } from './family.ts';
 
 export interface ProcessSpec {
   bin: string;
@@ -28,14 +29,17 @@ export interface ProcessResult {
 }
 
 /** Process groups of the CLIs running now, so a stop request can take them down with the loop. */
-const live = new Set<number>();
+const live = new Map<number, ReturnType<typeof follow>>();
 let stopping = false;
 /** True once the studio was asked to stop: from then on no CLI is started. */
 export const isStopping = () => stopping;
 /** Asked to stop: signal every running CLI's whole process group, and start no more. */
 export function signalChildren(sig: NodeJS.Signals): number {
   stopping = true;
-  for (const pid of live) { try { process.kill(-pid, sig); } catch { /* already gone */ } }
+  for (const [pid, family] of live) {
+    try { process.kill(-pid, sig); } catch { /* already gone */ }
+    if (sig === 'SIGKILL') family.end(); // the studio may end before it hears that the CLI has
+  }
   return live.size;
 }
 
@@ -53,7 +57,8 @@ export const runProcess: Executor = (spec) =>
     const startedAt = new Date().toISOString();
     // detached = the child leads its own process group, so a timeout can stop grandchildren too.
     const child = spawn(spec.bin, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['ignore', out, err], detached: true });
-    if (child.pid) live.add(child.pid);
+    const family = child.pid ? follow(child.pid) : null;
+    if (family) live.set(child.pid!, family);
     let timedOut = false;
     const killGroup = (sig: NodeJS.Signals) => {
       try { process.kill(-child.pid!, sig); } catch { /* group already gone */ }
@@ -69,7 +74,8 @@ export const runProcess: Executor = (spec) =>
       if (child.pid) live.delete(child.pid);
       clearTimeout(timer);
       spec.signal?.removeEventListener('abort', takeDown);
-      killGroup('SIGKILL'); // what the role left running (a test that never ends) must not outlive it
+      killGroup('SIGKILL'); // what the role left running (a test that never ends) must not outlive it,
+      family?.end(); // nor what had moved to a group of its own
       fs.closeSync(out); fs.closeSync(err);
       resolve({ exitCode, signal, timedOut, startedAt, endedAt: new Date().toISOString() });
     });
