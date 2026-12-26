@@ -33,7 +33,7 @@ import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
 import { archiveProject, deleteArchive, deleteProject, listArchives, projectParts, restoreProject } from './archive.ts';
 import { pressView, savePress } from './press.ts';
-import { chainAlive, chainGui, chainLog, chainOf, chainPid, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, saveChain } from './fixChain.ts';
+import { chainAlive, chainGui, chainLog, chainOf, chainPid, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, recallHead, saveChain } from './fixChain.ts';
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
 import { branchWork, goBack, mainBranch, push, takeIn, type Taken } from './branchWork.ts';
@@ -41,8 +41,8 @@ import { explainRun, probeJa } from './explain.ts';
 import { protectedFiles, unmatched } from './protect.ts';
 import { buildable, readProduct } from './product.ts';
 import { leftToCheck, runReport } from './report.ts';
-import { raisable, REOPENABLE } from './loopState.ts';
-import { checkNextRun, isInspection, nextArgs, nextSteps, prepareNextRun, startable } from './nextRun.ts';
+import { raisable, REOPENABLE, type LoopState } from './loopState.ts';
+import { builtOver, checkNextRun, isInspection, nextArgs, nextSteps, prepareNextRun, startable, takenFile } from './nextRun.ts';
 import { playbook } from './catalog.ts';
 import { REVIEWERS } from './review.ts';
 import { appendChat, chatDir, chatGui, MAX_MESSAGE, noteToRun, timeline } from './chat.ts';
@@ -136,6 +136,17 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     return [`127.0.0.1:${port}`, `localhost:${port}`];
   };
 
+  const runningIn = (runsRoot: string) => {
+    const dir = path.join(runsRoot, 'runs');
+    return fs.existsSync(dir) ? fs.readdirSync(dir).find((id) => runBrief(path.join(dir, id)).status === 'running') ?? null : null;
+  };
+  /** Why the running run takes no note, or null when its roles read one. */
+  const noNotesReason = (runsRoot: string, id: string) => {
+    const state = readState(path.join(runsRoot, 'runs', id));
+    // Without a state the kind of run is unknown, and a note to an inspection would reach nobody.
+    if (!state) return `${id} は始まったばかりで、まだ言葉を受け取れません。少し待ってから、もう一度送ってください`;
+    return isInspection(state.config.playbook) ? `${id} は点検・レビューの実行なので、途中の言葉を受け取る役がいません。「実行にも伝える」を外して送ってください` : null;
+  };
   const runsRootOf = (name: unknown) => {
     if (typeof name !== 'string' || !SAFE.test(name)) throw new HttpError(400, 'プロジェクトの名前が正しくありません');
     const r = path.join(projectsDir(root), name);
@@ -193,7 +204,6 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   // needs accepting (uncommitted work, possible secrets, being behind) must have been accepted for exactly this state.
   const gitAckFile = (runsRoot: string) => path.join(inputsDir(runsRoot), 'git-ack.json');
   const gitState = (p: Project) => { try { return gitCheck(p.workdir, p.options.ownBranch); } catch { throw new HttpError(409, `作業フォルダが見つかりません: ${p.workdir}`); } };
-  const takenFile = (runRoot: string) => path.join(runRoot, 'loop', 'taken-in.json');
   /**
    * The branch a finished run worked on, and the one to take it into: where the studio made it from (this run or an
    * earlier one of the project that made it), else main.
@@ -257,6 +267,12 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   /** The models and billing of one project, as flags. */
   const rolesOf = (runsRoot: string): string[] => { try { return rolesArgs(root, readProject(runsRoot)?.options.preset); } catch (e) { throw new HttpError(409, (e as Error).message); } };
   const payOf = (p: Project | null | undefined) => { let r; try { r = rolesFor(root, p?.options.preset); } catch { r = rolesFor(root); } return payInfo(r, p?.options); };
+  /** An older run is not taken up over a later one. */
+  const refuseOver = (later: string | null) => {
+    if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
+  };
+  /** The same for a stopped or waiting run (nextRun.ts, builtOver). */
+  const resumeGate = (runRoot: string, s: LoopState) => refuseOver(builtOver(runRoot, s));
   /** Before a start: the project's combination still exists, and its skills are still approved. */
   /** Goes on with a stopped run; one of a chain of fixes goes on together with the groups after it. */
   const goOn = (runRoot: string, args: string[]) => {
@@ -429,11 +445,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         if (raise !== null) {
           if (!raisable(s)) throw new HttpError(409, 'この実行は、上限を上げて続けることができません。新しい実行を始めてください');
           if (!(raise >= s.costUsd + 0.5 && raise <= 100)) throw new HttpError(400, `上限は、使った分（$${s.costUsd.toFixed(2)}）より0.5ドル以上大きく、100ドルまでにしてください`);
-          const later = laterRun(runRoot, s.final!.at);
-          if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
+          refuseOver(laterRun(runRoot, s.final!.at) ?? builtOver(runRoot, s)); // the second: also an older run's branch taken in
         } else if (s.final && !REOPENABLE.has(s.final.reason)) throw new HttpError(409, 'この実行は終わっています。新しい実行を始めてください');
         freeOrThrow(path.dirname(path.dirname(runRoot)));
         const runsRoot = path.dirname(path.dirname(runRoot));
+        if (raise === null) resumeGate(runRoot, s);
         gitGate(runsRoot);
         // The chain of fixes counts this run as over: with a higher cap it goes on by itself, the groups after it from the review.
         if (raise !== null) return launch(runRoot, [...resumeArgs(s.config.workdir, runsRoot, path.basename(runRoot)), '--max-cost', String(raise)], 'resume');
@@ -451,8 +467,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         if (!(usd >= 1 && usd <= 30)) throw new HttpError(400, '上限は1〜30ドルにしてください');
         const runsRoot = path.dirname(path.dirname(runRoot));
         freeOrThrow(runsRoot);
-        const later = laterRun(runRoot, s!.final!.at);
-        if (later) throw new HttpError(409, `あとから別の実行（${later}）が同じ作業フォルダで動いたため、続けられません。新しい実行を始めてください`);
+        refuseOver(laterRun(runRoot, s!.final!.at) ?? builtOver(runRoot, s!));
         return launch(runRoot, [...resumeArgs(s!.config.workdir, runsRoot, path.basename(runRoot)), '--audit-again', String(usd)], 'resume');
       });
     },
@@ -479,6 +494,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       if (!waiting) throw new HttpError(409, 'この実行は答えを待っていません');
       return pressed(runRoot, () => {
         freeOrThrow(path.dirname(path.dirname(runRoot)));
+        resumeGate(runRoot, s); // before the answers are written
         gitGate(path.dirname(path.dirname(runRoot)));
         const answers = Array.isArray(b?.answers) ? (b.answers as Answer[]).filter((x) => x && typeof x.id === 'string') : [];
         const text = renderAnswers(parseQuestions(waiting.questions), answers.map((x) => ({
@@ -504,6 +520,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const cap = checkOptions({ ...p.options, maxCostUsd: b?.maxCostUsd ?? p.options.maxCostUsd }).maxCostUsd;
       let chain = readChain(runRoot);
       if (chain) {
+        recallHead(runRoot, chain);
         const at = chainView(runRoot)!;
         if (at.finished) throw new HttpError(409, '選んだ指摘の修正は、もう最後の組まで終わっています');
         chain.capUsd = Math.round((at.costUsd + cap) * 100) / 100; // the cap is for what is left
@@ -698,9 +715,9 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     // ---- the project chat ----
     'GET /api/chat': (q) => {
       const runsRoot = runsRootOf(q.get('project'));
-      const dir = path.join(runsRoot, 'runs');
-      const going = fs.existsSync(dir) ? fs.readdirSync(dir).find((id) => runBrief(path.join(dir, id)).status === 'running') ?? null : null;
-      return { entries: timeline(runsRoot), thinking: alive(chatGui(runsRoot)), runningRun: going };
+      // Offered only for a run whose later roles take the note: no role of an inspection or a review reads one.
+      const going = runningIn(runsRoot);
+      return { entries: timeline(runsRoot), thinking: alive(chatGui(runsRoot)), runningRun: going && !noNotesReason(runsRoot, going) ? going : null };
     },
     'POST /api/chat': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
@@ -711,10 +728,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const at = new Date().toISOString();
       let toRun: string | undefined;
       if (b?.toRun === true) {
-        const dir = path.join(runsRoot, 'runs');
-        const going = fs.existsSync(dir) ? fs.readdirSync(dir).find((id) => runBrief(path.join(dir, id)).status === 'running') : undefined;
+        const going = runningIn(runsRoot);
         if (!going) throw new HttpError(409, '動いている実行がありません');
-        noteToRun(path.join(dir, going), text, at);
+        const reason = noNotesReason(runsRoot, going);
+        if (reason) throw new HttpError(409, reason);
+        noteToRun(path.join(runsRoot, 'runs', going), text, at);
         toRun = going;
       }
       appendChat(runsRoot, { at, from: 'person', text, ...(toRun ? { toRun } : {}) });

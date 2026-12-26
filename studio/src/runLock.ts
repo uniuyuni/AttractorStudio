@@ -68,6 +68,8 @@ export function tryHold(file: string): (() => void) | null {
     let pid = 0; let at = 0;
     try { at = fs.statSync(file).mtimeMs; pid = (JSON.parse(old) as { pid: number }).pid; } catch { /* half written, or just let go */ }
     if (pid ? isAlive(pid) && (Date.now() - at < FRESH_MS || beganBefore(pid, at)) : Date.now() - at < FRESH_MS) return null;
+    // A holder can let go and end between the read and here: what is there now may be the next one's, and stays.
+    if (read() !== old) return null;
     // Moved aside, then looked at: if another process was faster, what was moved is its new note, and it goes back.
     const aside = `${file}.${randomUUID()}`;
     try { fs.renameSync(file, aside); } catch { return null; }

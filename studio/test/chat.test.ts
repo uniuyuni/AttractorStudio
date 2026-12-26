@@ -12,6 +12,7 @@ import { checkSource, importFolder } from '../src/importFolder.ts';
 import { deleteLeftover, parseTartList, prepareCommand, RECIPES } from '../src/vmAdmin.ts';
 import { planRequest } from '../src/vm.ts';
 import { decisionsSection } from '../src/loop.ts';
+import { saveInstructions } from '../src/context.ts';
 import { openRunDir } from '../src/runDir.ts';
 import { maskSecrets } from '../src/secrets.ts';
 import type { RunOutcome } from '../src/run.ts';
@@ -180,4 +181,24 @@ test('VMs: leftovers are told apart from the base and project VMs; only a stoppe
   const w = planRequest(['wait', 'tests', '300']);
   assert.equal(w.kind, 'ssh');
   assert.match((w as { cmd: string }).cmd, /kill -0[\s\S]*300[\s\S]*tail -n 40 ~\/logs\/tests\.log/);
+});
+
+test('the concierge gets the person\'s standing instructions', async () => {
+  const root = tmp('chat-');
+  saveInstructions(root, '返事は必ず丁寧語で');
+  const p = createProject(root, { name: 'hello', spec: 'Print hello.', criteria: CRIT, options: {} });
+  appendChat(p.runsRoot, { at: '2026-12-19T10:00:00Z', from: 'person', text: 'やあ' });
+  const calls: Parameters<typeof fakeLaunch>[1] = [];
+  await answerChat({ runsRoot: p.runsRoot, model: 'm', launch: fakeLaunch({}, calls) });
+  assert.match(calls[0]!.prompt, /返事は必ず丁寧語で/);
+});
+
+test('import: relative links in a copied folder stay relative, inside the copy', async () => {
+  const home = tmp('home-');
+  const root = path.join(home, 'Prototype', 'projects'); fs.mkdirSync(root, { recursive: true });
+  const src = path.join(home, 'Projects', 'Linked'); fs.mkdirSync(path.join(src, 'v1'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'v1', 'a.txt'), 'a'); fs.symlinkSync('v1', path.join(src, 'current'));
+  const r = await importFolder(root, { name: 'linked', source: src });
+  assert.equal(fs.readlinkSync(path.join(r.project.workdir, 'current')), 'v1');
+  assert.equal(git(r.project.workdir, 'show', 'HEAD:current'), 'v1');
 });

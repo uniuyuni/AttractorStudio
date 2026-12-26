@@ -9,6 +9,7 @@
  * while a run is going can also go to that run as a note: the loop puts it into the next role's specification.
  */
 import { snapshotsRootOf } from './runDir.ts';
+import { homeOf } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadCatalog } from './catalog.ts';
@@ -166,7 +167,7 @@ export async function answerChat(o: ConciergeOptions): Promise<ChatEntry> {
   fs.mkdirSync(scratch, { recursive: true });
   fs.mkdirSync(chatDir(o.runsRoot), { recursive: true });
   const promptFile = path.join(chatDir(o.runsRoot), `${stamp}.prompt.txt`);
-  fs.writeFileSync(promptFile, frame(conciergePrompt(p, chat), { fixed: loadFixedRules(), person: loadInstructions(path.dirname(o.runsRoot)), projectRules: null, skills: [] }));
+  fs.writeFileSync(promptFile, frame(conciergePrompt(p, chat), { fixed: loadFixedRules(), person: loadInstructions(homeOf(o.runsRoot)), projectRules: null, skills: [] }));
   let entry: ChatEntry;
   const res = await o.launch({ workdir: scratch, runsRoot: chatDir(o.runsRoot), runId: `chat-${stamp}`, role: 'concierge', promptFile, model: o.model, budgetUsd: CHAT_BUDGET_USD });
   if (res.status === 'preflight-failed') entry = { at: now(), from: 'studio', text: '窓口役の事前確認（閉じ込めの確認）が通らなかったので、答えを作っていません。' };

@@ -105,6 +105,45 @@ test('a run started from the command line is listed and can be resumed with only
   } finally { server.close(); }
 });
 
+test('a stopped or waiting run is not taken up over a later run that changed the work folder', async () => {
+  const calls: { args: string[]; log: string }[] = [];
+  const { root, server, call } = await start((args, log) => { calls.push({ args, log }); return 2 ** 22 + 7; }); // a pid that is not running
+  try {
+    const runs = path.join(root, 'projects', 'old', 'runs');
+    const save = (id: string, o: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(runs, id, 'loop'), { recursive: true });
+      fs.writeFileSync(path.join(runs, id, 'loop', 'state.json'), JSON.stringify({ final: null, costUsd: 1, passHistory: [], attempts: [{ round: 2, runs: [{}] }], config: { workdir: path.join(root, 'old'), limits: { maxCostUsd: 8 } }, ...o }));
+    };
+    save('old-1', { createdAt: '2026-01-01', branch: 'studio/old-1' });
+    save('old-2', { createdAt: '2026-01-01', branch: 'studio/old-1', waiting: { kind: 'questions', round: 2, attempt: 1, questions: '', at: '2026-01-01' } });
+    // More runs than cores, inspections among them: they change nothing, so nothing is refused for them.
+    for (let i = 0; i < 40; i++) save(`old-look-${i}`, { createdAt: '2026-01-02', config: { playbook: 'inspect', limits: { maxCostUsd: 8 } } });
+    const resume = () => call('POST', '/api/resume', { project: 'old', id: 'old-1' });
+    // A later run on a branch of its own cannot reset or be reset: it is no obstacle.
+    save('old-own', { createdAt: '2026-01-02', branch: 'studio/old-own', final: { kind: 'done', reason: 'done' } });
+    assert.equal((await resume()).code, 200);
+    // Once its branch was taken into the older run's one, a reset there would drop it.
+    const taken = path.join(runs, 'old-own', 'loop', 'taken-in.json');
+    fs.writeFileSync(taken, JSON.stringify({ into: 'studio/old-1', at: '2026-01-02' }));
+    // The same for going on with a higher cap, and for doing only the audit again: a run that hit its limit.
+    save('old-cap', { createdAt: '2026-01-01', branch: 'studio/old-1', costUsd: 8, final: { kind: 'aborted', reason: 'limit', at: '2026-01-02T12:00' }, accepted: { commit: 'c', auditFile: 'loop/a.json' }, attempts: [{ round: 2, runs: [], auditFile: 'loop/a.json', buildCommit: 'c' }] });
+    fs.writeFileSync(path.join(runs, 'old-cap', 'loop', 'a.json'), JSON.stringify({ items: [{ id: 'F1', verdict: 'unverifiable', evidence: 'e' }], findings: [] }));
+    fs.writeFileSync(path.join(runs, 'old-cap', 'loop', 'criteria.json'), JSON.stringify(CRIT));
+    for (const r of [await resume(), await call('POST', '/api/resume', { project: 'old', id: 'old-cap', maxCostUsd: 10 }), await call('POST', '/api/audit-again', { project: 'old', id: 'old-cap', usd: 5 })]) {
+      assert.equal(r.code, 409, JSON.stringify(r.data));
+      assert.match(r.data.error, /old-own/);
+    }
+    fs.rmSync(taken);
+    save('old-later', { createdAt: '2026-01-03', branch: 'studio/old-1', final: { kind: 'done', reason: 'done' } });
+    for (const r of [await resume(), await call('POST', '/api/answer', { project: 'old', id: 'old-2', answers: [] })]) {
+      assert.equal(r.code, 409);
+      assert.match(r.data.error, /old-later/);
+    }
+    assert.equal(calls.length, 1, 'nothing was started');
+    assert.ok(!fs.existsSync(path.join(runs, 'old-2', 'loop', 'answers')), 'no answers were written');
+  } finally { server.close(); }
+});
+
 test('project helpers: arguments follow the options; a file outside the run is refused; the toolchain suggestion is never the home folder', () => {
   const p: Project = { schema: 1, name: 'n', createdAt: 't', workdir: '/w/n', runsRoot: '/w/projects/n', options: { buildModel: 'B', coderModel: 'C', auditModel: '', singleBuilder: true, specReview: true, codeReview: false, council: false, maxCostUsd: 6, maxRounds: 4, allowRead: ['/x/env'], requireCmds: [], toolkits: ['swift'], vm: 'vm-x', vmNote: 'python 3.11' } };
   assert.deepEqual(loopArgs(p, 'n-1').slice(loopArgs(p, 'n-1').indexOf('--toolkit'), loopArgs(p, 'n-1').indexOf('--toolkit') + 2), ['--toolkit', 'swift']);
@@ -167,6 +206,15 @@ test('a finished inspection starts a quick fix of the chosen findings, only on t
     fs.writeFileSync(path.join(fix, 'loop', 'state.json'), JSON.stringify({ ...state, final: { kind: 'done', reason: 'done' } }));
     assert.equal((await call('POST', '/api/fix', { project: 'qa', id: 'qa-1' })).code, 409);
     assert.equal((await call('POST', '/api/fix-stop', { project: 'qa', id: 'qa-1' })).code, 409, 'nothing is running');
+    // A chain that stopped without recording its first group goes on over that group's commits.
+    const stuck = chain();
+    stuck.batches.push({ runId: 'qa-1-fix-2', ids: ['F1'] });
+    fs.writeFileSync(path.join(run, 'loop', 'fix', 'chain.json'), JSON.stringify(stuck));
+    const attempts = [{ baseCommit: g('rev-parse', 'HEAD'), runs: [] }];
+    fs.writeFileSync(path.join(fix, 'loop', 'state.json'), JSON.stringify({ ...state, attempts, branch: g('rev-parse', '--abbrev-ref', 'HEAD'), final: { kind: 'aborted', reason: 'stalled' } }));
+    fs.writeFileSync(path.join(wd, 'a.swift'), 'let x = 3\n'); g('commit', '-qam', 'group 1');
+    const on = await call('POST', '/api/fix', { project: 'qa', id: 'qa-1', maxCostUsd: 5 });
+    assert.equal(on.code, 200, JSON.stringify(on.data));
   } finally { server.close(); }
 });
 

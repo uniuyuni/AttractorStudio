@@ -98,7 +98,7 @@ export async function importFolder(root: string, input: ImportInput, now = new D
       await git(workdir, ['remote', 'remove', 'origin']);
       if (src.uncommitted) notes.push(`元のフォルダの未コミットの変更 ${src.uncommitted} 件は写していません（最後のコミットの状態を写しました）`);
     } else {
-      await fs.promises.cp(src.path, workdir, { recursive: true, filter: (f) => !SKIP_DIRS.includes(path.basename(f)) || f === src.path });
+      await fs.promises.cp(src.path, workdir, { recursive: true, verbatimSymlinks: true, filter: (f) => !SKIP_DIRS.includes(path.basename(f)) || f === src.path });
       ensureRepo(workdir);
       commitAll(workdir, `studio: imported from ${path.basename(src.path)}`);
       notes.push(`キャッシュやビルドの出力（${SKIP_DIRS.slice(0, 5).join(', ')} など）は写していません`);

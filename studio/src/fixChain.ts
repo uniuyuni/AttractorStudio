@@ -17,6 +17,7 @@ import { FIX_SUFFIX, fixDir, prepareFix } from './fixFromInspection.ts';
 import { branchOf, changedSince, contains, headOf, isClean } from './gitOps.ts';
 import type { Finding, Severity, Verdict } from './inspect.ts';
 import { REOPENABLE, type LoopState } from './loopState.ts';
+import { builtOver } from './nextRun.ts';
 import { fixArgs, guiFile, readGui, readProject, readState, resumeArgs, runBrief, type GuiRun, type Project } from './projects.ts';
 import { atWork, holdRun } from './runLock.ts';
 
@@ -53,7 +54,7 @@ export interface FixChain {
   capUsd: number;
   baseCommit: string;
   batches: { runId: string; ids: string[] }[];
-  /** Where the last finished group left the folder. */
+  /** The branch and commit the next new group stands on; after a stop, the last finished group's accepted or starting commit. */
   branch?: string | null;
   head?: string;
   stopped?: { why: ChainStop; text: string; runId?: string; at: string };
@@ -118,6 +119,20 @@ export function chainView(reviewRoot: string): ChainView | null {
   return { running, capUsd: c.capUsd, costUsd: batches.reduce((n, b) => n + b.costUsd, 0), finished: c.batches.every((b) => over(readState(rootOf(reviewRoot, b.runId)))), stopped: running ? null : c.stopped ?? null, batches };
 }
 
+/** The last commit of a finished group that a later one may stand on. Not HEAD: unaccepted work may still be taken back. */
+const goodOf = (s: LoopState) => s.accepted?.commit ?? s.attempts[0]?.baseCommit;
+
+/** A chain stopped before every finished group was recorded has no `head`: take it from that group's own saved state. */
+export function recallHead(reviewRoot: string, c: FixChain): void {
+  if (c.head) return;
+  for (const b of c.batches) {
+    const s = readState(rootOf(reviewRoot, b.runId));
+    if (!s || !over(s) || s.branch === undefined) continue;
+    const good = goodOf(s);
+    if (good) { c.head = good; c.branch = s.branch; }
+  }
+}
+
 /** Why the next group cannot start from the work folder as it is now; null when it can. */
 export function folderProblem(workdir: string, c: FixChain): string | null {
   const first = !c.head;
@@ -154,7 +169,7 @@ export async function runChain(reviewRoot: string, deps: ChainDeps): Promise<boo
 
 async function workThrough(reviewRoot: string, c: FixChain, deps: ChainDeps): Promise<boolean> {
   const runsRoot = path.dirname(path.dirname(reviewRoot));
-  delete c.stopped; saveChain(reviewRoot, c);
+  delete c.stopped; recallHead(reviewRoot, c); saveChain(reviewRoot, c);
   const stop = (why: ChainStop, text: string, runId?: string): false => {
     c.stopped = { why, text, ...(runId ? { runId } : {}), at: deps.now() }; saveChain(reviewRoot, c);
     deps.log(`STOPPED (${why}): ${text}`);
@@ -169,8 +184,11 @@ async function workThrough(reviewRoot: string, c: FixChain, deps: ChainDeps): Pr
       const p = readProject(runsRoot);
       if (!p) return stop('not-started', 'プロジェクトの設定が読めません');
       let args: string[];
-      if (s) args = resumeArgs(s.config.workdir, runsRoot, b.runId, s.final?.reason === 'preflight-failed' ? p : null);
-      else {
+      if (s) {
+        const later = builtOver(runRoot, s);
+        if (later) return stop('run', `あとから別の実行（${later}）が同じ作業フォルダで動いたため、${label}は続けられません。残りの指摘を直すには、点検をもう一度実行して、その結果から選んでください`, b.runId);
+        args = resumeArgs(s.config.workdir, runsRoot, b.runId, s.final?.reason === 'preflight-failed' ? p : null);
+      } else {
         const left = c.capUsd - spentOn(reviewRoot, c);
         if (left < MIN_BATCH_USD) return stop('cost', `全体の上限 $${c.capUsd} に届いたので、${label}からは始めていません`);
         const bad = folderProblem(p.workdir, c);
@@ -185,10 +203,12 @@ async function workThrough(reviewRoot: string, c: FixChain, deps: ChainDeps): Pr
       if (!s) return stop('not-started', `${label}を始められませんでした。その実行の「進行役のログ」に理由があります`, b.runId);
       if (s.waiting && !s.final) return stop('waiting', `${label}に質問があります。答えると、残りの組まで続きます`, b.runId);
       if (!s.final) return stop('stopped', `${label}の途中で止まりました`, b.runId);
+      const good = goodOf(s);
+      // A group that is over is passed by next time, also after a stop here: the next one must know it is not the first.
+      if (over(s) && good) { c.branch = branchOf(p.workdir); c.head = good; }
       if (!over(s) || s.final.reason === 'safety') return stop('run', `${label}が止まりました。その実行の画面に理由と次の操作があります`, b.runId);
       deps.log(`group ${i + 1}/${c.batches.length}: ${s.final.kind} (${s.final.reason})`);
       // Work that no audit has accepted must not become the ground the next group is compared with.
-      const good = s.accepted?.commit ?? s.attempts[0]?.baseCommit;
       if (s.final.kind !== 'done' && good && changedSince(p.workdir, good).length) return stop('unchecked', `${label}が、監査の済んでいない変更を残して終わりました。中身を確かめてから続けてください`, b.runId);
       c.branch = branchOf(p.workdir); c.head = headOf(p.workdir); saveChain(reviewRoot, c);
     }

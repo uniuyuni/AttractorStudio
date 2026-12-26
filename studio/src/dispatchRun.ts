@@ -3,6 +3,7 @@
  * its team.json and store the proposal at <runs root>/project/team.json for the GUI. Nothing is started here.
  */
 import { snapshotsRootOf } from './runDir.ts';
+import { homeOf } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadCatalog } from './catalog.ts';
@@ -64,7 +65,7 @@ export async function dispatchTeam(o: DispatchOptions): Promise<{ ok: boolean; f
   const records = path.join(o.runsRoot, 'dispatch');
   fs.mkdirSync(records, { recursive: true });
   const promptFile = path.join(records, `${stamp}.prompt.txt`);
-  fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), person: loadInstructions(path.dirname(o.runsRoot)), projectRules: null, skills: [] }));
+  fs.writeFileSync(promptFile, frame(prompt, { fixed: loadFixedRules(), person: loadInstructions(homeOf(o.runsRoot)), projectRules: null, skills: [] }));
 
   const out: TeamProposal = { schema: 1, proposedAt: now(), team: null, problems: [], warnings: [], estimate: null, request, costUsd: 0, recordPath: null };
   const res = await o.launch({ workdir: scratch, runsRoot: records, runId: `dispatch-${stamp}`, role: 'dispatch', promptFile, model: o.model ?? o.roles.dispatch?.model ?? o.roles.build.model, budgetUsd: Math.min(DISPATCH_BUDGET_USD, cap) });

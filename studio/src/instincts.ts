@@ -11,6 +11,7 @@
  * - A pattern that stays high over several uses is offered to the person as a skill; it never becomes one by itself.
  */
 import { dataDir, homeOf } from './places.ts';
+import { tryHold } from './runLock.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,17 +64,59 @@ export interface LearnerOutput {
   contradicted: { id: string; evidence: string }[];
 }
 
-export function loadInstincts(file: string): InstinctFile {
+/** Where each loaded store came from, so that it can be read again before it is changed. */
+const loadedFrom = new WeakMap<InstinctFile, string>();
+/** Locks this process holds, by store file: taken by applySignals, let go when that store has been saved. */
+const held = new Map<string, () => void>();
+/** Below the 45 s after which a run that cannot touch its own note looks stopped (runLock.ts): the wait blocks. */
+const LOCK_WAIT_MS = 30_000;
+
+function readStore(file: string): InstinctFile {
   if (!fs.existsSync(file)) return { schema: 1, instincts: [] };
   const f = JSON.parse(fs.readFileSync(file, 'utf8')) as InstinctFile;
   return { schema: 1, instincts: Array.isArray(f.instincts) ? f.instincts : [] };
 }
 
+export function loadInstincts(file: string): InstinctFile {
+  const f = readStore(file);
+  loadedFrom.set(f, file);
+  return f;
+}
+
+/** Waits (blocking: the holder only reads and writes two small files) until no other run is changing the store. */
+function lockStore(file: string): void {
+  if (held.has(file)) return;
+  const until = Date.now() + LOCK_WAIT_MS;
+  let release = tryHold(`${file}.lock`);
+  while (!release) {
+    if (Date.now() > until) throw new Error(`another run kept ${file} locked`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    release = tryHold(`${file}.lock`);
+  }
+  held.set(file, release);
+}
+
+function unlockStore(file: string): void {
+  held.get(file)?.();
+  held.delete(file);
+}
+
+function unlockAll(): void {
+  for (const file of [...held.keys()]) unlockStore(file);
+}
+
 export function saveInstincts(file: string, f: InstinctFile): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(f, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(f, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    // The project store is saved first: when that fails, nobody goes on to save (and unlock) the common one.
+    unlockAll();
+    throw e;
+  }
+  unlockStore(file);
 }
 
 /** The patterns given to a role: active, confident enough, and naming that role. Project ones first. */
@@ -126,11 +169,33 @@ export function parseLearnerOutput(text: string, known: Set<string>, given: Set<
   };
 }
 
-/** Apply the learner's signals to both stores. Pure on the values; the caller saves. Returns one line per change. */
+/**
+ * Apply the learner's signals to both stores. The caller saves, at once and the project store first. Stores that were
+ * loaded from files are read again here: other runs may have saved while this one's learner was working. The common
+ * store stays locked until it is saved. Returns one line per change.
+ */
 export function applySignals(stores: { project: InstinctFile; common: InstinctFile }, o: LearnerOutput, run: string, now: string): string[] {
+  try {
+    return applyLocked(stores, o, run, now);
+  } catch (e) {
+    unlockAll();
+    throw e;
+  }
+}
+
+function applyLocked(stores: { project: InstinctFile; common: InstinctFile }, o: LearnerOutput, run: string, now: string): string[] {
   const log: string[] = [];
+  // A signal is about the pattern the learner saw: one added meanwhile under the same id in the other store is not it.
+  const seenIn = new Map((['project', 'common'] as const).flatMap((k) => stores[k].instincts.map((i) => [i.id, k] as const)));
+  const commonFile = loadedFrom.get(stores.common);
+  if (commonFile) lockStore(commonFile);
+  for (const s of [stores.project, stores.common]) {
+    const file = loadedFrom.get(s);
+    if (file) s.instincts = readStore(file).instincts;
+  }
   const all = [...stores.project.instincts, ...stores.common.instincts];
   const byId = new Map(all.map((i) => [i.id, i]));
+  for (const k of ['project', 'common'] as const) for (const i of stores[k].instincts) if (seenIn.get(i.id) === k) byId.set(i.id, i);
   const move = (i: Instinct, d: number, why: string, note: string) => {
     const before = i.confidence;
     i.confidence = clamp(i.confidence + d);
@@ -139,15 +204,16 @@ export function applySignals(stores: { project: InstinctFile; common: InstinctFi
     if (i.confidence < RETIRE_BELOW && i.status === 'active') { i.status = 'retired'; log.push(`${i.id} retired (${before} -> ${i.confidence}, ${why})`); }
     else log.push(`${i.id} ${before} -> ${i.confidence} (${why})`);
   };
-  for (const e of o.effects) {
+  const there = <T extends { id: string }>(list: T[]) => list.filter((e) => byId.has(e.id)); // one taken out of the file by hand meanwhile stays out
+  for (const e of there(o.effects)) {
     const i = byId.get(e.id)!;
     i.uses++;
     if (e.effect === 'helped') { i.helped++; move(i, STEP.helped, 'helped', e.evidence); }
     else if (e.effect === 'hurt') { i.hurt++; move(i, STEP.hurt, 'hurt', e.evidence); }
     else { i.updatedAt = now; log.push(`${i.id} used, no signal`); }
   }
-  for (const e of o.seenAgain) move(byId.get(e.id)!, STEP.seenAgain, 'seen again', e.evidence);
-  for (const e of o.contradicted) move(byId.get(e.id)!, STEP.contradicted, 'contradicted', e.evidence);
+  for (const e of there(o.seenAgain)) move(byId.get(e.id)!, STEP.seenAgain, 'seen again', e.evidence);
+  for (const e of there(o.contradicted)) move(byId.get(e.id)!, STEP.contradicted, 'contradicted', e.evidence);
   let n = all.length;
   for (const x of o.new) {
     const store = x.scope === 'project' ? stores.project : stores.common;

@@ -7,9 +7,10 @@ import { chooseWorkdir, createBlank, createProject, listProjects, readProject, s
 import { studioHome } from '../src/places.ts';
 import { snapshotsRootOf } from '../src/runDir.ts';
 import { approveDefinition, currentDefinition, defineDraft, givenDir } from '../src/drafts.ts';
-import { serve } from '../src/serve.ts';
 import { branchOf, changedSince, commitAll, ensureRepo, exportSnapshot, gitCheck, headOf, keepBeforeRestore, restoreTo } from '../src/gitOps.ts';
+import { createServer, serve } from '../src/serve.ts';
 import { execFileSync } from 'node:child_process';
+import { Readable } from 'node:stream';
 
 const CRIT = { schema: 1, title: 't', items: [{ id: 'F1', text: 'prints hello', required: true, how: 'run it' }] };
 const tmp = (p: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -244,4 +245,32 @@ test('changed files keep their names, also Japanese ones and ones with a space',
   ensureRepo(d); fs.writeFileSync(path.join(d, '設定.md'), 'a'); commitAll(d, 'one'); const from = headOf(d);
   fs.writeFileSync(path.join(d, '設定.md'), 'b'); fs.writeFileSync(path.join(d, '新しい 表.txt'), 'x');
   assert.deepEqual(changedSince(d, from), ['新しい 表.txt', '設定.md'].sort());
+});
+
+test('a note to the running run is offered only for a run whose roles read it, not for an inspection or a review', { timeout: 20_000 }, async () => {
+  const root = tmp('note-');
+  createProject(root, { name: 'p', spec: 's', criteria: { schema: 1, title: 't', items: [{ id: 'F1', text: 'x', required: true, how: 'y' }] }, options: {} });
+  const run = path.join(root, 'projects', 'p', 'runs', 'p-1');
+  fs.mkdirSync(path.join(run, 'loop'), { recursive: true });
+  fs.writeFileSync(path.join(run, 'running.json'), JSON.stringify({ pid: process.pid, startedAt: 't' }));
+  const { server } = createServer({ root, port: 0, token: 'T', spawner: () => 0 });
+  // Handed to the server directly: this needs no port.
+  const call = (method: string, url: string, body?: unknown) => new Promise<{ status: number; body: any }>((ok) => {
+    const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { method, url, headers: { host: '127.0.0.1:0', 'x-studio-token': 'T' } });
+    let status = 0;
+    server.emit('request', req, { setHeader() {}, writeHead(code: number) { status = code; }, end(text: string) { ok({ status, body: JSON.parse(text) }); } });
+  });
+  const send = (body: unknown) => call('POST', '/api/chat', body);
+  const offered = async () => (await call('GET', '/api/chat?project=p')).body.runningRun;
+  // No state yet: what kind of run it is cannot be known.
+  assert.equal(await offered(), null);
+  assert.equal((await send({ project: 'p', text: 'hi', toRun: true, answer: false })).status, 409);
+  assert.equal(fs.existsSync(path.join(run, 'loop', 'answers')), false);
+  for (const playbook of ['inspect', 'review', 'diagnose', 'build']) {
+    const takes = playbook === 'build';
+    fs.writeFileSync(path.join(run, 'loop', 'state.json'), JSON.stringify({ schema: 1, runId: 'p-1', attempts: [], passHistory: [], costUsd: 0, final: null, config: { playbook, limits: {} } }));
+    assert.equal(await offered(), takes ? 'p-1' : null, playbook);
+    assert.equal((await send({ project: 'p', text: 'hi', toRun: true, answer: false })).status, takes ? 200 : 409, playbook);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(run, 'loop', 'answers')), ['r1-a1-note-1.md']);
 });

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadCatalog } from '../src/catalog.ts';
 import { adoptInspection, createProject, createBlank, nextRunId, updateOptions, type Project } from '../src/projects.ts';
-import { changesSince, checkNextRun, guardNote, guardViolations, isTestPath, nextArgs, nextSteps, prepareNextRun, startable } from '../src/nextRun.ts';
+import { builtOver, changesSince, checkNextRun, guardNote, guardViolations, isTestPath, nextArgs, nextSteps, prepareNextRun, startable } from '../src/nextRun.ts';
 import { explainRun, parsePreflightDetail } from '../src/explain.ts';
 import type { LoopState } from '../src/loopState.ts';
 
@@ -153,4 +153,59 @@ test("a run's name: the project, then the playbook or the person's word; a numbe
   const c = loadCatalog(); const n = { playbook: 'refactor', title: 't', request: 'r', maxCostUsd: 1 };
   assert.equal(checkNextRun({ ...n, tag: 'tidy' }, c, p).next!.tag, 'tidy');
   assert.match(checkNextRun({ ...n, tag: '../x' }, c, p).problems.join(), /実行の名前/);
+});
+
+test('a merge the person undid in the terminal no longer holds an older run back', () => {
+  const dir = tmp('undone-');
+  const work = path.join(dir, 'work'), runs = path.join(dir, 'runs');
+  fs.mkdirSync(work);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false', ...args], { cwd: work, encoding: 'utf8' }).trim();
+  const commit = (m: string) => { git('commit', '-q', '--allow-empty', '-m', m); return git('rev-parse', 'HEAD'); };
+  git('init', '-q', '-b', 'main');
+  const before = commit('start');
+  const after = commit('taken in');
+  const s = { config: { workdir: work }, createdAt: '2026-01-02', branch: 'main', attempts: [{ runs: [{}] }] };
+  for (const [id, state] of [['a', s], ['own', { ...s, branch: 'studio/own' }]] as const) {
+    fs.mkdirSync(path.join(runs, id, 'loop'), { recursive: true });
+    fs.writeFileSync(path.join(runs, id, 'loop', 'state.json'), JSON.stringify(state));
+  }
+  fs.writeFileSync(path.join(runs, 'own', 'loop', 'taken-in.json'), JSON.stringify({ into: 'main', at: '2026-01-03', after }));
+  const over = () => builtOver(path.join(runs, 'a'), s as unknown as LoopState);
+  assert.equal(over(), 'own');
+  git('checkout', '-q', '-b', 'elsewhere', before);
+  assert.equal(over(), 'own', 'still in the branch of the run, whatever is checked out');
+  git('branch', '-q', '-f', 'main', before);
+  assert.equal(over(), null);
+});
+
+test('an older run is built over once another branch was taken into its own, not before', () => {
+  const runs = path.join(tmp('over-'), 'runs');
+  const s = { config: {}, createdAt: '2026-01-02', branch: 'main', attempts: [{ runs: [{}] }] };
+  const save = (id: string, o: object) => { fs.mkdirSync(path.join(runs, id, 'loop'), { recursive: true }); fs.writeFileSync(path.join(runs, id, 'loop', 'state.json'), JSON.stringify({ ...s, ...o })); };
+  save('a', {});
+  // Thirty runs on branches of their own, older and later, none taken in.
+  for (let i = 0; i < 30; i++) save(`own-${i}`, { createdAt: i % 2 ? '2026-01-03' : '2026-01-01', branch: `studio/own-${i}` });
+  const over = () => builtOver(path.join(runs, 'a'), s as unknown as LoopState);
+  const take = (into: string, at: string) => fs.writeFileSync(path.join(runs, 'own-0', 'loop', 'taken-in.json'), JSON.stringify({ into, at }));
+  assert.equal(over(), null);
+  take('other', '2026-01-03');
+  assert.equal(over(), null, 'taken into a branch this run is not on');
+  take('main', '2026-01-01');
+  assert.equal(over(), null, 'taken in before this run started: it began on top of it');
+  take('main', '2026-01-03');
+  assert.equal(over(), 'own-0');
+});
+
+test('the file rule sees test files whose names are not plain ASCII, also renamed and new ones', () => {
+  const dir = tmp('guard-ja-');
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'tests', '日本語.py'), 'a'); fs.writeFileSync(path.join(dir, 'tests', '移す 前.py'), 'moved as it is\n');
+  git(dir, 'init', '-q'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'base');
+  const base = git(dir, 'rev-parse', 'HEAD').trim();
+  fs.writeFileSync(path.join(dir, 'tests', '日本語.py'), 'changed');
+  git(dir, 'mv', 'tests/移す 前.py', 'tests/移した "後".py');
+  fs.writeFileSync(path.join(dir, 'tests', '新しい.py'), 'n');
+  const changes = changesSince(dir, base);
+  assert.deepEqual(guardViolations('tests-unchanged', changes).map((c) => [c.status, c.from, c.path]).sort(), [['M', undefined, 'tests/日本語.py'], ['R', 'tests/移す 前.py', 'tests/移した "後".py']]);
+  assert.deepEqual(guardViolations('tests-only', changes), []);
 });

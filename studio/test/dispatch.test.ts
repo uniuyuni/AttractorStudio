@@ -9,6 +9,7 @@ import { allowedModels, checkTeam, dispatchPrompt, estimateUsd, workFolderSummar
 import { dispatchTeam, proposalFile, requestFile, type TeamProposal } from '../src/dispatchRun.ts';
 import { createProject, loopArgs } from '../src/projects.ts';
 import { loadRoles } from '../src/roles.ts';
+import { saveInstructions } from '../src/context.ts';
 import { serve, type Spawner } from '../src/serve.ts';
 
 const CRIT = { schema: 1, title: 't', items: [{ id: 'F1', text: 'prints hello', required: true, how: 'run it' }] };
@@ -204,4 +205,15 @@ test('GUI: the dispatcher is started once, its proposal is shown, and a run uses
     for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
     server.close();
   }
+});
+
+test('dispatchTeam: the dispatcher gets the person\'s standing instructions', async () => {
+  const { root, p } = project();
+  saveInstructions(root, '費用は控えめに');
+  let prompt = '';
+  await dispatchTeam({
+    runsRoot: p.runsRoot, roles, requestFile: null, capUsd: 3, ledgerFile: path.join(root, 'none.jsonl'),
+    async launch(o) { prompt = fs.readFileSync(o.promptFile, 'utf8'); return { status: 'preflight-failed' } as any; },
+  });
+  assert.match(prompt, /費用は控えめに/);
 });

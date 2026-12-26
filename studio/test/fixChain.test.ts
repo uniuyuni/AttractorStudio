@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chainOf, chainView, childStart, groupFindings, newChain, readChain, runChain, saveChain, type ChainDeps } from '../src/fixChain.ts';
+import { chainOf, chainView, childStart, groupFindings, newChain, readChain, recallHead, runChain, saveChain, type ChainDeps } from '../src/fixChain.ts';
 import { chosenIn } from '../src/fixFromInspection.ts';
 import { commitAll } from '../src/gitOps.ts';
 import { importFolder } from '../src/importFolder.ts';
@@ -131,6 +131,40 @@ test('a new group needs the folder as the last one left it, or further on in the
   assert.equal(await runChain(f.review, f.deps), true, 'the person\'s own later commit is no obstacle');
 });
 
+test('a first group that left unaudited work, or stopped for safety, does not keep the others from going on', async () => {
+  for (const reason of ['stalled', 'safety']) {
+    const f = await setup();
+    f.acts.push((id) => f.end(id, { kind: 'aborted', reason, accept: false }));
+    assert.equal(await runChain(f.review, f.deps), false, reason);
+    assert.equal(await runChain(f.review, f.deps), true, reason);
+    assert.deepEqual(f.started.map((s) => s.id), ['app-review-fix', 'app-review-fix-2', 'app-review-fix-3'], reason);
+  }
+});
+
+test('a chain that stopped without recording its first group goes on from what that group saved', async () => {
+  const f = await setup();
+  f.end('app-review-fix', { kind: 'aborted', reason: 'stalled', accept: false });
+  const file = path.join(path.dirname(f.review), 'app-review-fix', 'loop', 'state.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), branch: 'main' }));
+  assert.equal(readChain(f.review)!.head, undefined);
+  assert.equal(await runChain(f.review, f.deps), true);
+  assert.deepEqual(f.started.map((s) => s.id), ['app-review-fix-2', 'app-review-fix-3']);
+});
+
+test('a group that was cut off is not resumed over a run that came after it', async () => {
+  const f = await setup();
+  f.acts.push((id) => f.end(id, { final: false, accept: false }));
+  assert.equal(await runChain(f.review, f.deps), false);
+  const runs = path.dirname(f.review);
+  const file = path.join(runs, 'app-review-fix', 'loop', 'state.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), createdAt: '1' }));
+  fs.mkdirSync(path.join(runs, 'app-later', 'loop'), { recursive: true });
+  fs.writeFileSync(path.join(runs, 'app-later', 'loop', 'state.json'), JSON.stringify({ config: {}, createdAt: '2', attempts: [{ runs: [{}] }] }));
+  assert.equal(await runChain(f.review, f.deps), false);
+  assert.match(readChain(f.review)!.stopped!.text, /app-later/);
+  assert.equal(f.started.length, 1, 'nothing was started');
+});
+
 test('the real start runs the studio, waits for it and keeps its output with the run', async () => {
   const run = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-child-'));
   const pids: (number | null)[] = [];
@@ -138,4 +172,15 @@ test('the real start runs the studio, waits for it and keeps its output with the
   assert.ok(pids.length === 2 && typeof pids[0] === 'number' && pids[1] === null);
   assert.ok(fs.readFileSync(path.join(run, 'console.log'), 'utf8').length > 0);
   assert.equal(JSON.parse(fs.readFileSync(path.join(run, 'gui.json'), 'utf8')).pid, pids[0]);
+});
+
+test('a group that is not over does not say where the folder was left', () => {
+  const runs = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-recall-'));
+  fs.mkdirSync(path.join(runs, 'r-fix', 'loop'), { recursive: true });
+  const save = (final: object | null) => fs.writeFileSync(path.join(runs, 'r-fix', 'loop', 'state.json'), JSON.stringify({ config: {}, final, branch: 'main', attempts: [{ baseCommit: 'abc', runs: [] }] }));
+  const recalled = () => { const c = newChain('r', 'base', [['F1']], 1); recallHead(path.join(runs, 'r'), c); return [c.branch, c.head]; };
+  save(null); // cut off: it will be resumed and may still move the folder
+  assert.deepEqual(recalled(), [undefined, undefined]);
+  save({ kind: 'aborted', reason: 'stalled' });
+  assert.deepEqual(recalled(), ['main', 'abc']);
 });

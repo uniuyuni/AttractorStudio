@@ -10,13 +10,14 @@
  * catalog/specs/ when the project has none, and a file rule (settings.guard) that the studio checks before every audit.
  */
 import { homeOf } from './places.ts';
-import { REOPENABLE } from './loopState.ts';
+import { REOPENABLE, type LoopState } from './loopState.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { rolesArgs } from './roles.ts';
 import { execFileSync } from 'node:child_process';
+import { runGit } from './gitOps.ts';
 import { CATALOG_DIR, loadCatalog, playbook as activePlaybook, type Catalog, type Playbook } from './catalog.ts';
-import { guestArgs, inputsDir, readState, ruleArgs, RUN_TAG, RUN_TAG_HELP, skillArgs, type Project } from './projects.ts';
+import { guestArgs, inputsDir, laterRun, readState, ruleArgs, RUN_TAG, RUN_TAG_HELP, skillArgs, type Project } from './projects.ts';
 import { REVIEWERS, reviewersOf } from './review.ts';
 import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
@@ -42,6 +43,40 @@ export const MAX_NEXT_CAP = 30;
 export const SPECS_DIR = path.join(CATALOG_DIR, 'specs');
 const INSPECTIONS = ['inspect', 'review', 'diagnose'];
 export const isInspection = (playbook: string | undefined) => !!playbook && INSPECTIONS.includes(playbook);
+
+/** Where the screen records that a run's branch was taken into another one (branchWork.ts, Taken, with `at`). */
+export const takenFile = (runRoot: string) => path.join(runRoot, 'loop', 'taken-in.json');
+
+/** A run whose branch was taken into `s.branch` since `s` was created, however old that run is, and is still there. */
+function takenSince(runRoot: string, s: LoopState): string | null {
+  const dir = path.dirname(runRoot);
+  const taken = fs.readdirSync(dir).flatMap((run) => {
+    try {
+      const t = JSON.parse(fs.readFileSync(takenFile(path.join(dir, run)), 'utf8')) as { into: string; at: string; after: string };
+      return t.into === s.branch && t.at > s.createdAt ? [{ run, after: t.after }] : [];
+    } catch { return []; /* not taken in: there is no record */ }
+  });
+  if (!taken.length) return null;
+  // Undoing a merge in the terminal leaves its record behind, so git is asked: one call for all of them, because the
+  // screen waits meanwhile. A commit it cannot tell about counts as still there, so that nothing is reset away.
+  let gone = new Set<string>();
+  try {
+    gone = new Set(runGit(s.config.workdir, ['rev-list', '--ignore-missing', ...taken.map((t) => t.after), `^refs/heads/${s.branch}`]).toString('utf8').split('\n'));
+  } catch { /* no answer from git: all count as still there */ }
+  return taken.find((t) => !gone.has(t.after))?.run ?? null;
+}
+
+/**
+ * Another run whose changes came after this one, over which this one must not be taken up: a regression would reset
+ * past that run's commits. Since the run was created, because a stopped run records no time of stopping. Inspections
+ * change nothing, on either side. A run on another branch (own-branch option) counts only once its branch was taken
+ * into this one: until then a reset here leaves its commits there.
+ */
+export function builtOver(runRoot: string, s: LoopState): string | null {
+  if (isInspection(s.config.playbook) || !s.attempts?.length) return null;
+  return laterRun(runRoot, s.createdAt, (o) => !isInspection(o.config?.playbook) && !(s.branch && o.branch && s.branch !== o.branch))
+    ?? takenSince(runRoot, s);
+}
 
 export const hasSpec = (p: Project) => fs.existsSync(path.join(inputsDir(p.runsRoot), 'spec.md'));
 
@@ -147,12 +182,14 @@ export interface Change { status: string; path: string; from?: string }
 export function changesSince(dir: string, from: string): Change[] {
   const git = (args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   const out: Change[] = [];
-  for (const line of git(['diff', '--name-status', '-M', from]).split('\n').filter(Boolean)) {
-    const [st, a, b] = line.split('\t');
-    if (!st || !a) continue;
-    out.push(st.startsWith('R') && b ? { status: 'R', path: b, from: a } : { status: st[0]!, path: a });
+  // -z: without it git quotes and escapes a name that is not plain ASCII, and the file rule no longer knows it as a test.
+  const fields = git(['diff', '--name-status', '-M', '-z', from]).split('\0');
+  for (let i = 0; fields[i]; ) {
+    const st = fields[i++]!;
+    const a = fields[i++]!;
+    out.push(st.startsWith('R') || st.startsWith('C') ? { status: st[0]!, path: fields[i++]!, from: a } : { status: st[0]!, path: a });
   }
-  for (const f of git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) out.push({ status: 'A', path: f });
+  for (const f of git(['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean)) out.push({ status: 'A', path: f });
   return out;
 }
 
