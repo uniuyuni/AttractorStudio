@@ -68,6 +68,9 @@ test('settings: the three walls stay; a tool set adds its spots and hosts; secre
   assert.deepEqual(plain.sandbox.network.allowedDomains, []);
   assert.deepEqual(plain.sandbox.filesystem.allowWrite, []);
   assert.equal(plain.sandbox.credentials, undefined);
+  // In the cloud the sign-in is in the environment: hidden from commands even with no host open.
+  process.env.STUDIO_IN_CLOUD = '1';
+  try { assert.ok((buildSettings({ workdir: '/w', extraWritable: [], env: {} }) as any).sandbox.credentials.envVars.some((e: any) => e.name === 'CLAUDE_CODE_OAUTH_TOKEN' && e.mode === 'deny')); } finally { delete process.env.STUDIO_IN_CLOUD; }
   // The web profile never gets registry hosts.
   const web = buildSettings({ workdir: '/w', extraWritable: [], env: {}, web: true, domains: ['repo1.maven.org'] }) as any;
   assert.deepEqual(web.sandbox.network.allowedDomains, []);

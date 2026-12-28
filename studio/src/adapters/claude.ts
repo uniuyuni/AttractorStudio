@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { CliAdapter } from '../adapter.ts';
+import { inCloud } from '../places.ts';
 import { commonLog } from '../logFormat.ts';
 import type { AuthMode, CommandSpec, ConfinementFiles, ConfinementSpec, LaunchRequest, ParsedLog, ToolCall } from '../types.ts';
 
@@ -25,7 +28,7 @@ function abs(p: string): string {
 
 /** The sandbox + permission settings. Same for every role; only the workdir differs. */
 /** Folders a role may never read, unless a folder inside them is allowed (its work folder, read-only inputs). */
-export const DENY_READ = ['/Users/', '/Volumes/', '/var/folders/', '/private/var/folders/'];
+export const DENY_READ = ['/Users/', '/Volumes/', '/var/folders/', '/private/var/folders/', ...(process.platform === 'linux' ? ['/home/', '/root/'] : [])];
 
 /**
  * Environment variables shell commands must never see. The API key lives in the CLI's own environment; with any
@@ -56,8 +59,8 @@ export function buildSettings(spec: Omit<ConfinementSpec, 'configDir' | 'auth'>)
       // The per-user system temp and cache folders (/var/folders) hold other apps' scratch files: closed to reading too.
       filesystem: { denyRead: DENY_READ, allowRead: readable, allowWrite: spec.extraWritable },
       network: { allowedDomains: hosts, strictAllowlist: true },
-      // Only needed (and only set, as older CLIs may not know the key) once some host is reachable.
-      ...(hosts.length ? { credentials: { envVars: HIDDEN_ENV.map((name) => ({ name, mode: 'deny' })) } } : {}),
+      // Only needed (and only set, as older CLIs may not know the key) once some host is reachable, or the sign-in is in the environment.
+      ...(hosts.length || inCloud() ? { credentials: { envVars: HIDDEN_ENV.map((name) => ({ name, mode: 'deny' })) } } : {}),
     },
     env: { GIT_CONFIG_GLOBAL: '/dev/null', ...roleEnv(spec.workdir), ...spec.env },
   };
@@ -189,10 +192,25 @@ export function parseClaudeLog(text: string): ParsedLog {
 /** Scratch folder inside the workdir: the system temp folder is not writable in the confinement. */
 export const SCRATCH_DIR = '.studio-tmp';
 /** A scratch folder the role can write, and npm told not to wait for a network that is not there. */
+/**
+ * The scratch folder under the name programs get. On Linux the CLI's sandbox puts its sockets there, and a socket's path
+ * may have only 107 characters: a long folder gets a short second name.
+ */
+export function scratchName(workdir: string, platform: string = process.platform): string {
+  const real = `${workdir}/${SCRATCH_DIR}`;
+  return platform === 'linux' && real.length > 60 ? `/tmp/studio-${createHash('sha256').update(real).digest('hex').slice(0, 16)}` : real;
+}
+export function makeScratch(workdir: string): void {
+  const real = `${workdir}/${SCRATCH_DIR}`; const name = scratchName(workdir);
+  fs.mkdirSync(real, { recursive: true });
+  if (name === real) return;
+  try { fs.symlinkSync(real, name); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || !fs.lstatSync(name).isSymbolicLink() || fs.readlinkSync(name) !== real) throw e; }
+}
+
 export function roleEnv(workdir: string): Record<string, string> {
   // GIT_CEILING_DIRECTORIES: git run in a folder with no .git of its own must not climb into a repository that
   // happens to contain the work folder (the person's own, e.g. ~/Prototype); the sandbox refuses it anyway.
-  return { TMPDIR: `${workdir}/${SCRATCH_DIR}`, GIT_CEILING_DIRECTORIES: path.dirname(workdir), npm_config_offline: 'true', npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', NO_UPDATE_NOTIFIER: '1' };
+  return { TMPDIR: scratchName(workdir), GIT_CEILING_DIRECTORIES: path.dirname(workdir), npm_config_offline: 'true', npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', NO_UPDATE_NOTIFIER: '1' };
 }
 
 export const claudeAdapter: CliAdapter = {

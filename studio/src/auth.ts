@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { CliAdapter } from './adapter.ts';
+import { inCloud } from './places.ts';
 import type { AuthMode } from './types.ts';
 
 /** Only these parent variables reach the CLI. HOME is needed for subscription sign-in. */
@@ -36,5 +37,8 @@ export function buildChildEnv(
     env[adapter.apiKeyEnvVar] = key;
     return { env, secrets: [key] };
   }
-  return { env, secrets: [] };
+  // A cloud machine has no sign-in of its own: the person's long-lived token stands in for it. Shell commands never see it.
+  const token = inCloud() && adapter.id === 'claude' ? parentEnv.CLAUDE_CODE_OAUTH_TOKEN : undefined;
+  if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
+  return { env, secrets: token ? [token] : [] };
 }

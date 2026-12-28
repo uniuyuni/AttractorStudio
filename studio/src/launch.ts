@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { effortFor, type Effort } from './models.ts';
 import type { CliAdapter } from './adapter.ts';
+import { makeScratch, scratchName } from './adapters/claude.ts';
 import { buildChildEnv, readKeychain } from './auth.ts';
 import { findBin, installDirs, pathWithNode } from './bins.ts';
 import { startGateway, type Gateway } from './gateway.ts';
@@ -92,7 +93,7 @@ export async function launchOnce(o: LaunchOptions): Promise<LaunchResult> {
     const conf = writeConfinement(a, o.workdir, o.configDir, {
       extraReadable: o.extraReadable, web: o.web, toolkits: o.toolkits, auth: o.auth, ...(gateway ? { gateway: { url: gateway.url, port: gateway.port } } : {}), ...(foreign ? { installDirs: installDirs(bin) } : {}),
     });
-    if (conf.env.TMPDIR?.startsWith(o.workdir)) fs.mkdirSync(conf.env.TMPDIR, { recursive: true }); // the role's scratch folder
+    if (conf.env.TMPDIR?.startsWith(o.workdir) || conf.env.TMPDIR === scratchName(o.workdir)) makeScratch(o.workdir);
     const effort = effortFor(o.model, o.effort);
     const cmd = a.buildCommand({ workdir: o.workdir, prompt: o.prompt, model: o.model, ...(effort ? { effort } : {}), budgetUsd: o.budgetUsd, settingsPath: conf.settingsPath, spec: conf.spec, bin, ...(o.web ? { web: true } : {}) });
     // With a gateway only the gateway holds the key; the CLI gets a word that opens nothing.

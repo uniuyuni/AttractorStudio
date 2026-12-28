@@ -57,6 +57,10 @@ export interface ProjectOptions {
   screen?: 'agent-screen';
   /** The project's own test command (e.g. `swift test --no-parallel`): run once on the starting version in the VM. */
   testCmd?: string;
+  /** Where its runs work. Absent = on this Mac. */
+  place?: 'cloud';
+  /** In the cloud: the command that prepares the folder there before the run, with the network (npm ci). */
+  cloudSetup?: string;
   /** The studio runs testCmd for the roles on this Mac, in a confinement of its own (hostTests.ts). */
   hostTests?: true;
   /** The project's own command that builds what the person can open (product.ts), e.g. scripts/build_app.sh. */
@@ -185,6 +189,9 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   if (d.testCmd === '') delete d.testCmd;
   if (d.buildCmd !== undefined && (typeof d.buildCmd !== 'string' || d.buildCmd.length > 300 || /[\n\r]/.test(d.buildCmd))) errs.push('アプリを作るコマンドは1行で300文字までにしてください');
   if (!d.buildCmd) delete d.buildCmd;
+  if (d.place !== 'cloud') delete d.place;
+  if (d.cloudSetup !== undefined && (typeof d.cloudSetup !== 'string' || d.cloudSetup.length > 300 || /[\n\r]/.test(d.cloudSetup))) errs.push('クラウドの準備のコマンドは1行で300文字までにしてください');
+  if (!d.cloudSetup) delete d.cloudSetup;
   if (d.hostTests !== true) delete d.hostTests; else if (!d.testCmd) errs.push('studio にテストを流させるには、テストのコマンドも書いてください（例: swift test）');
   if (d.protect !== undefined) try { d.protect = checkProtect(d.protect); } catch (e) { errs.push((e as Error).message); }
   const skillList = (l: unknown) => Array.isArray(l) && l.length <= 10 && l.every((n) => typeof n === 'string' && SKILL_NAME.test(n));

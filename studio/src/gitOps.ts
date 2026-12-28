@@ -100,6 +100,18 @@ export function restorePoint(dir: string, p: { head: string; tree: string }): vo
   git(dir, ['reset', '-q', '--soft', p.head]);
 }
 
+/** The files as they are now, new ones included, as a git tree. The folder's own index stays as it is. */
+export function workTree(dir: string): string {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-index-'));
+  try {
+    const index = path.resolve(dir, text(dir, ['rev-parse', '--git-path', 'index']));
+    const env = { GIT_INDEX_FILE: path.join(tmp, 'index') };
+    if (fs.existsSync(index)) fs.copyFileSync(index, env.GIT_INDEX_FILE);
+    git(dir, ['add', '-A'], undefined, env);
+    return git(dir, ['write-tree'], undefined, env).toString('utf8').trim();
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
 /** The branch HEAD is on, or null when it is on none (detached). */
 export function branchOf(dir: string): string | null {
   try { return text(dir, ['symbolic-ref', '-q', '--short', 'HEAD']) || null; } catch { return null; }

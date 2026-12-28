@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { explainRun, type ActionKind } from './explain.ts';
+import { cloudView } from './cloud.ts';
 import { chainAlive, chainOf } from './fixChain.ts';
 import { pressView } from './press.ts';
 import { guiFile, readGui, readState, runBrief, tail, workingOn, type ActiveRole, type RunBrief } from './projects.ts';
@@ -43,15 +44,28 @@ const NOTHING = 'いま、あなたがすることはありません。';
 const stopFile = (runRoot: string) => path.join(runRoot, 'stop.json');
 /** The person has told this process to stop; it ends the role at work first. */
 export const saveStop = (runRoot: string, pid: number) => fs.writeFileSync(stopFile(runRoot), JSON.stringify({ pid }) + '\n');
-const stopping = (runRoot: string, pid: number): boolean => { try { return (JSON.parse(fs.readFileSync(stopFile(runRoot), 'utf8')) as { pid: number }).pid === pid; } catch { return false; } };
+export const stopping = (runRoot: string, pid: number): boolean => { try { return (JSON.parse(fs.readFileSync(stopFile(runRoot), 'utf8')) as { pid: number }).pid === pid; } catch { return false; } };
+
+/** A process that stands in for several runs (a chain of fixes in the cloud) is told to stop on the page of any of them. */
+export function stopWanted(lockDir: string, pid: number): boolean {
+  const runs = lockDir.slice(0, lockDir.lastIndexOf(`${path.sep}runs${path.sep}`) + 5);
+  return fs.readdirSync(runs).some((id) => stopping(path.join(runs, id), pid));
+}
 
 export function situationOf(runRoot: string, b: RunBrief = runBrief(runRoot)): Situation {
   const s = readState(runRoot);
   const work = workingOn(runRoot);
   if (work && stopping(runRoot, work.pid)) return { tone: 'work', word: '停止中', title: '止めています', next: '動いている役を終わらせ、ここまでの結果を保存しています。1分半ほどかかることがあります。', since: null };
+  const cloud = cloudView(runRoot);
+  if (work && cloud) {
+    if (cloud.step === 'sending') return { tone: 'work', word: '送信中', title: 'クラウドに送っています', next: `送り終わるまで、Mac を閉じないでください。${NOTHING}`, since: Date.parse(work.startedAt) };
+    if (cloud.step === 'waiting') return { tone: 'work', word: '準備中', title: 'クラウドの機械を準備しています', next: `数分かかります。もう Mac を閉じても進みます。${NOTHING}`, since: Date.parse(work.startedAt) };
+  }
+  if (work && cloud?.step === 'fetching') return { tone: 'work', word: '取込中', title: 'クラウドの結果を取り込んでいます', next: NOTHING, since: null };
+  if (!work && cloud?.problem) return { tone: 'stop', word: '停止', title: s ? 'クラウドでの実行に問題がありました' : 'クラウドで始められませんでした', next: cloud.problem, since: null };
   if (b.status === 'running') {
     if (b.wait) return { tone: 'work', word: '枠待ち', title: 'サブスクの枠が戻るのを待っています', next: `${b.wait.why}。戻ると自動で続けます。${NOTHING}`, since: null };
-    return { tone: 'work', word: '実行中', title: doing(b.active), next: NOTHING, since: b.active.length ? Math.min(...b.active.map((a) => a.startedAt)) : Date.parse(work!.startedAt) };
+    return { tone: 'work', word: '実行中', title: `${doing(b.active)}${cloud ? '（クラウド）' : ''}`, next: cloud ? `Mac を閉じても進みます。${NOTHING}` : NOTHING, since: b.active.length ? Math.min(...b.active.map((a) => a.startedAt)) : Date.parse(work!.startedAt) };
   }
   if (work) return { tone: 'work', word: '仕上げ中', title: '結果は決まりました。いま、学びをまとめています', next: `1〜2分で終わり、次の操作がここに出ます。${NOTHING}`, since: null };
   if (pressView(runRoot)?.phase === 'starting') return { tone: 'work', word: '準備中', title: '再開を受け付けて、準備をしています', next: `役が動き始めると「実行中」に変わります。${NOTHING}`, since: null };

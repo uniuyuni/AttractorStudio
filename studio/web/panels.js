@@ -205,7 +205,7 @@ function presetSelect(def, value, selects) {
 async function settingsCard(name, p, running) {
   const K = `set|${name}|`; // unsaved input is kept under this name across refreshes
   const o = p.project.options;
-  const [def, guard] = await Promise.all([api('GET', '/api/defaults'), api('GET', `/api/project-protect?project=${enc(name)}`)]);
+  const [def, guard, cloud] = await Promise.all([api('GET', '/api/defaults'), api('GET', `/api/project-protect?project=${enc(name)}`), api('GET', `/api/cloud-check?project=${enc(name)}`)]);
   const inspect = o.playbook === 'inspect';
   const f = {
     protect: h('textarea', { class: 'short', 'aria-label': '守るファイル', placeholder: '例:\n.github/\nPackage.swift\nsrc/security/**' }),
@@ -221,6 +221,8 @@ async function settingsCard(name, p, running) {
     buildCmd: h('input', { type: 'text', value: o.buildCmd || '', placeholder: '例: scripts/build_app.sh' }),
     testCmd: h('input', { type: 'text', value: o.testCmd || '', placeholder: '例: swift test --no-parallel（元の版で1回だけ回して全役に渡します）' }),
     hostTests: h('input', { type: 'checkbox', checked: !!o.hostTests }),
+    place: h('select', { 'aria-label': '動かす場所' }, h('option', { value: '', selected: !o.place }, 'この Mac'), h('option', { value: 'cloud', selected: o.place === 'cloud' }, 'クラウド（GitHub の Linux）')),
+    cloudSetup: h('input', { type: 'text', value: o.cloudSetup || '', placeholder: cloud.npm ? '例: npm ci' : '例: pip install -r requirements.txt' }),
   };
   f.preset = presetSelect(def, o.preset, { build: f.build, coder: f.coder, audit: f.audit });
   let guardList = guard.list.join('\n'); f.protect.value = guardList;
@@ -246,7 +248,7 @@ async function settingsCard(name, p, running) {
         preset: f.preset.value, buildModel: f.build.value.trim(), coderModel: f.coder.value.trim(), auditModel: f.audit.value.trim(), maxCostUsd: Number(f.cap.value), maxRounds: Number(f.rounds.value), roleMinutes: Number(f.minutes.value),
         singleBuilder: f.single.checked, council: f.council.checked, learn: f.learn.checked, specReview: f.specReview.checked, codeReview: f.codeReview.checked,
         allowRead: f.allowRead.value.split('\n').map((x) => x.trim()).filter(Boolean), requireCmds: f.cmds.value.split(',').map((x) => x.trim()).filter(Boolean),
-        toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, screen: f.screen.value, buildCmd: f.buildCmd.value.trim(), testCmd: f.testCmd.value.trim(), hostTests: f.hostTests.checked,
+        toolkits: kits.filter((k) => k.box.checked).map((k) => k.name), vm: f.vm.value.trim(), vmNote: f.vmNote.value, screen: f.screen.value, buildCmd: f.buildCmd.value.trim(), testCmd: f.testCmd.value.trim(), hostTests: f.hostTests.checked, place: f.place.value, cloudSetup: f.cloudSetup.value.trim(),
         ...(f.protect.value === guardList ? {} : { protect: f.protect.value.split('\n') }),
         skills: { build: skills.filter((s) => s.build.checked).map((s) => s.name), audit: skills.filter((s) => s.audit.checked).map((s) => s.name) },
       } });
@@ -266,6 +268,11 @@ async function settingsCard(name, p, running) {
     pf && pf.log ? h('details', { 'data-key': `pf|${name}` }, h('summary', { class: 'small' }, '確認の出力'), h('pre', {}, pf.log)) : null];
   return h('div', { class: 'settings' },
     running ? h('p', { class: 'small warn' }, '実行中は保存できません（実行中の回は始めたときの設定で動きます）。') : null,
+    h('div', { class: 'card' }, h('h2', {}, '動かす場所'), f.place,
+    h('p', { class: 'small muted' }, 'クラウドを選ぶと、実行は GitHub の機械で動き、Mac を閉じても進みます。始める、止める、質問に答える、結果を見るのは、この画面のままです。作業フォルダは、git で無視しているファイルを除いて送ります。'),
+    cloud.problems.length ? h('div', { class: `small${cloud.on ? ' warn' : ' muted'}` }, 'このプロジェクトをクラウドで動かすには:', h('ul', {}, cloud.problems.map((x) => h('li', {}, x))), h('a', { href: '#/ai' }, '「AI とモデル」を開く')) : null,
+    h('label', {}, 'クラウドの準備のコマンド（部品を入れるなど）'), f.cloudSetup,
+    h('p', { class: 'small muted' }, '実行の前に、クラウドの機械で1回だけ動かします。ここだけはネットを使えます。役が動いている間は、ネットは閉じています。')),
     h('div', { class: 'card' }, h('h2', {}, 'モデル'),
     h('label', {}, 'モデルの組み合わせ'), f.preset,
     h('p', { class: 'small muted' }, '組み合わせは', h('a', { href: '#/ai' }, '「AI とモデル」'), 'で保存できます。支払い方も組み合わせに従います。下で役のモデルを選ぶと、その役だけ組み合わせより優先します。'),

@@ -15,6 +15,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+/** True on the throwaway machine of a cloud run (cloudJob.ts). */
+export const inCloud = () => process.env.STUDIO_IN_CLOUD === '1';
+
 export const studioHome = () => process.env.STUDIO_HOME ?? path.join(os.homedir(), '.attractorstudio');
 
 export const settingsDir = (home: string) => path.join(home, 'settings');

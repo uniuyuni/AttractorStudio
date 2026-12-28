@@ -2,6 +2,7 @@
  * The GUI's settings for the whole studio (not one project): the AI CLIs and their billing, which model does what,
  * the vendors' working notes, and the skill library. serve.ts mounts these beside the project API.
  */
+import { cloudProblems, cloudRepo, connectCloud, repoPage } from './cloud.ts';
 import { cacheDir, guidanceWork } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -103,6 +104,11 @@ export function setupApi(c: SetupContext): Record<string, Handler> {
   const listOf = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.slice(0, 500).filter((i) => i && typeof i === 'object') : []);
 
   return {
+    // ---- the cloud (cloud.ts) ----
+    'GET /api/cloud': () => ({ repo: cloudRepo(root), page: repoPage(cloudRepo(root)) }),
+    'POST /api/cloud': (_q, b) => told(async () => { const repo = await connectCloud(root, b?.repo); return { repo, page: repoPage(repo) }; }),
+    'GET /api/cloud-check': (q) => told(() => { const p = projectOf(q.get('project')); return { problems: cloudProblems(p), on: p.options.place === 'cloud', npm: fs.existsSync(path.join(p.workdir, 'package-lock.json')) }; }),
+
     // ---- the CLIs, their billing and the roles' models ----
     'GET /api/ai': async () => {
       const roles = rolesFor(root);

@@ -15,6 +15,9 @@ import { claudeAdapter } from './adapters/claude.ts';
 import { VENDORS, vendorOf, webCapable, type Billing } from './models.ts';
 import { recheckSafety } from './recheck.ts';
 import { compareEvals, evalFile, readEval, renderEval, summarizeEval, trialOf, type EvalSet } from './evalRuns.ts';
+import { followCloud } from './cloud.ts';
+import { prepareJob, realJobDeps, runJob, unpackJob } from './cloudJob.ts';
+import { stopWanted } from './situation.ts';
 import { commonInstinctsFile, projectInstinctsFile } from './instincts.ts';
 import { runProcess, signalChildren } from './exec.ts';
 import { HostTestBroker } from './hostTests.ts';
@@ -230,7 +233,7 @@ async function main(): Promise<number> {
   const pick = (model: string) => (v.cli ? getAdapter(v.cli) : adapterFor(model));
   const auth = authOf(v.auth ?? 'subscription');
   // Every command that starts a role takes its CLI down with it (the loop and the VM broker end in their own way).
-  if (cmd !== 'loop' && cmd !== 'vm-broker' && cmd !== 'android-check' && cmd !== 'screen-check') for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
+  if (cmd !== 'loop' && cmd !== 'cloud' && cmd !== 'cloud-job' && cmd !== 'vm-broker' && cmd !== 'android-check' && cmd !== 'screen-check') for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => {
     if (!signalChildren('SIGTERM')) process.exit(130);
     setTimeout(() => { signalChildren('SIGKILL'); process.exit(130); }, 5000);
   });
@@ -522,6 +525,17 @@ async function main(): Promise<number> {
   }
   if (cmd === 'skill-scan') {
     await scanLibrary(path.resolve(need(v.root, 'root')), (l) => console.log(l));
+    return 0;
+  }
+  if (cmd === 'cloud') {
+    // Only the person's stop ends the run. Told to end otherwise (the Mac shuts down), this process just goes; another one catches up.
+    const lockDir = fs.realpathSync(path.resolve(need(v.run?.[0], 'run'))); let asked = false;
+    for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { if (stopWanted(lockDir, process.pid)) asked = true; else process.exit(130); });
+    return await followCloud(lockDir, { stopping: () => asked, log: (l) => console.log(l) }) ? 0 : 3;
+  }
+  if (cmd === 'cloud-job') {
+    const from = path.resolve(need(v.from, 'from'));
+    if (v.step === 'unpack') await unpackJob(from); else if (v.step === 'prepare') prepareJob(from); else if (v.step === 'run') await runJob(from, realJobDeps(from)); else throw new Error('--step must be unpack, prepare or run');
     return 0;
   }
   if (cmd === 'fix-chain') {

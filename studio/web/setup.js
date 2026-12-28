@@ -192,11 +192,31 @@ function newsCard(n) {
     n.vendors.length ? h('details', { 'data-key': 'models-vendors' }, h('summary', { class: 'small' }, '各社の一覧の取り方'), h('ul', { class: 'small' }, n.vendors.map((v) => h('li', { class: v.ok ? '' : 'warn' }, `${VENDOR_JA[v.vendor]}: ${v.ok ? `${v.ids.length}件。` : '取れませんでした。'}${v.note}`)))) : null);
 }
 
+/** Where runs go when a project says "cloud": one private repository, and the sign-in the person puts there themselves. */
+function cloudCard(c) {
+  const at = h('input', { type: 'text', 'data-keep': 'cloud|repo', value: c.repo || '', placeholder: '例: https://github.com/you/studio-cloud', 'aria-label': 'クラウドで使うリポジトリの URL' });
+  const msg = h('span', { class: 'small', role: 'status' });
+  const save = async (repo, m) => {
+    msg.textContent = '確かめています…'; msg.className = 'small';
+    try { await api('POST', '/api/cloud', { repo }); dropKept('cloud|'); render(); } catch (e) { msg.textContent = e.message; msg.className = 'err'; }
+  };
+  return h('div', { class: 'card' },
+    h('p', { class: 'small muted' }, '実行を、この Mac の代わりに GitHub の機械（Linux）で動かします。始めたあとは Mac を閉じても進み、studio を開いたときに結果を取り込みます。使うかどうかは、プロジェクトの設定の「動かす場所」で決めます。いま使えるのは Claude のサブスクだけです。'),
+    h('ol', { class: 'steps-list' },
+      h('li', {}, link('https://github.com/new?name=studio-cloud&visibility=private', '非公開のリポジトリを1つ作る'), '（中身は空のままで構いません。コードと記録が通るので、必ず Private にします）'),
+      h('li', {}, 'その URL を入れて、つなぐ', h('div', { class: 'row field-row' }, at, h('button', { class: c.repo ? '' : 'primary', onclick: () => save(at.value) }, c.repo ? 'つなぎ直す' : 'つなぐ')), msg),
+      h('li', {}, 'ターミナルで ', h('code', {}, 'claude setup-token'), ' を実行し、出てきた文字列を GitHub に登録する。名前は ', h('code', {}, 'CLAUDE_CODE_OAUTH_TOKEN'), ' です。',
+        c.page ? [' ', link(`${c.page}/settings/secrets/actions/new`, '登録する画面を開く')] : ' 登録する画面へのリンクは、つなぐとここに出ます。', h('div', { class: 'small muted' }, 'この文字列は1年使えます。studio には入れないでください（GitHub だけが持ちます）。'))),
+    c.repo ? h('p', { class: 'small' }, h('span', { class: 'ok' }, '✓ つながっています'), ' ', link(`${c.page}/actions`, 'GitHub で動きを見る'), ' ', h('button', { class: 'quiet', onclick: () => save('') }, 'クラウドを使うのをやめる')) : null,
+    h('p', { class: 'small muted' }, '料金: GitHub の無料枠（Free で月 $12 分）を使います。Linux は1時間でおよそ $0.36 なので、約33時間分です。支払い方法を登録していなければ、枠を超えると止まるだけで、請求はありません。'));
+}
+
 async function aiView(show) {
-  const [d, g, n] = await Promise.all([api('GET', '/api/ai'), api('GET', '/api/guidance'), api('GET', '/api/models-news')]);
+  const [d, g, n, cloud] = await Promise.all([api('GET', '/api/ai'), api('GET', '/api/guidance'), api('GET', '/api/models-news'), api('GET', '/api/cloud')]);
   show(crumbs(['AI とモデル']), h('h1', {}, 'AI とモデル'), newsCard(n), assignCard(d),
     h('h2', {}, 'つなぐ AI'), h('p', { class: 'small muted' }, '動作確認では、役が作業フォルダの外を読み書きできないことを本物の CLI で確かめます。同じ確認は、毎回の実行の前にも自動で行います。'),
     d.clis.map(cliCard),
+    h('h2', {}, 'クラウド'), cloudCard(cloud),
     h('h2', {}, '各社の運用のてびき'), h('p', { class: 'small muted' }, '各社の公式ページから、エージェントをうまく働かせる要点だけを抜き出したものです。そのモデルで動く役の指示に自動で入ります。'),
     g.vendors.map((x) => guideCard(x, g.budgetUsd)));
   return n.checking || n.refreshing || d.clis.some((c) => c.signingIn || Object.values(c.checks).some((x) => x.running)) || g.vendors.some((x) => x.running) ? 4000 : 0;

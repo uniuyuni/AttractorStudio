@@ -9,7 +9,7 @@ const SPEC = { workdir: WD, extraWritable: [], env: {}, ...AT };
 
 test('settings: only the workdir is readable/writable, /Users, /Volumes and the system temp folders denied, no network', () => {
   const s: any = buildSettings({ workdir: WD, extraWritable: [], env: {} });
-  assert.deepEqual(s.sandbox.filesystem.denyRead, ['/Users/', '/Volumes/', '/var/folders/', '/private/var/folders/']);
+  assert.deepEqual(s.sandbox.filesystem.denyRead, ['/Users/', '/Volumes/', '/var/folders/', '/private/var/folders/', ...(process.platform === 'linux' ? ['/home/', '/root/'] : [])]);
   assert.deepEqual(s.sandbox.filesystem.allowRead, [WD]);
   assert.deepEqual(s.sandbox.filesystem.allowWrite, []);
   assert.deepEqual(s.sandbox.network, { allowedDomains: [], strictAllowlist: true });

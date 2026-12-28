@@ -151,6 +151,18 @@ After every step the facilitator rewrites `STATUS.md` in the work folder (not co
 
 `studio lens --lens code-review --workdir COPY --out DIR` runs the ponytail review procedure on a copy of a project (diff against `.prev/` when present). `studio lens --lens spec-review --workdir COPY --target spec.md --out DIR` runs the EGM Goldfish review of a specification with fresh-context subagents. Both procedures are kept unchanged under `vendor/` with their licences (MIT, Apache-2.0); `vendor/README.md` records source and version. A lens is one confined run that only reports.
 
+## Runs in the cloud (GitHub Actions)
+
+A project whose option 「動かす場所」 is the cloud has its runs worked on by a Linux machine of GitHub; the screen stays on the Mac.
+
+- `src/cloud.ts` (Mac): sends the job, follows it, brings records and commits back. `src/cloudJob.ts` (there): unpacks, runs the same `studio` command, saves its state every 30 s. `src/cloudWork.ts`: how the folder and the records travel. `cloud/studio.yml`: the workflow.
+- Everything goes through one **private** repository of the person's, with the sign-in their git has. Branches `job/<id>`, `state/<id>`, `stop/<id>`; all are deleted at the end. A public repository is refused.
+- The sign-in of Claude (`claude setup-token`) is a secret of that repository, `CLAUDE_CODE_OAUTH_TOKEN`; the person puts it there. The studio never sees it on the Mac. In the cloud the preflight proves before every run that shell commands cannot read it.
+- The process on the Mac (`studio cloud --run <folder>`) only stands in for the run. It may end at any time; `serve` starts another that catches up.
+- One machine works 325 minutes at most, then a second one goes on from the saved state.
+- The work folder on the Mac changes only when it is still as it was sent; otherwise the commits wait under `refs/studio/cloud/<id>/`.
+- Not there yet: Mac tools (Swift, VM, screen), Codex, Antigravity, API-key billing, submodules, Git LFS.
+
 ## GUI checks in a macOS VM
 
 For apps with windows (the confinement cannot open them, and widening it opens a way out):

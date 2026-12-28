@@ -32,9 +32,11 @@ import { answersPath, type LoopContext } from './loop.ts';
 import { claudeAdapter } from './adapters/claude.ts';
 import { openRunDir } from './runDir.ts';
 import { archiveProject, deleteArchive, deleteProject, listArchives, projectParts, restoreProject } from './archive.ts';
+import { lockState } from './runLock.ts';
 import { pressView, savePress } from './press.ts';
 import { saveStop, situationOf } from './situation.ts';
 import { chainAlive, chainGui, chainLog, chainOf, chainPid, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, recallHead, saveChain } from './fixChain.ts';
+import { askCloud, cloudProblems, cloudView, needsMac, openFollows, readFollow } from './cloud.ts';
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
 import { aside } from './aside.ts';
@@ -188,7 +190,32 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const readProposal = (runsRoot: string): TeamProposal | null => {
     try { return JSON.parse(fs.readFileSync(proposalFile(runsRoot), 'utf8')) as TeamProposal; } catch { return null; }
   };
-  const launch = (runRoot: string, args: string[], action: GuiRun['action']) => {
+  /** What to start: the studio itself, or its stand-in when this project's runs work in the cloud. `lockDir`: what will hold the note of being at work. */
+  const placed = (lockDir: string, args: string[]): string[] => {
+    const runsRoot = lockDir.slice(0, lockDir.lastIndexOf(`${path.sep}runs${path.sep}`));
+    try {
+      if (readFollow(lockDir) && openFollows(runsRoot).includes(lockDir)) throw new Error('クラウドの結果を、まだ取り込んでいません。先に「もう一度取り込む」を押してください');
+      if (readProject(runsRoot)?.options.place !== 'cloud') { fs.rmSync(path.join(lockDir, 'cloud'), { recursive: true, force: true }); return args; }
+      if (needsMac(lockDir)) throw new Error('この実行は、Mac の道具を使う設定で始めたので、クラウドでは続けられません。「動かす場所」を「この Mac」に戻すと、続けられます');
+      return askCloud(runsRoot, lockDir, args);
+    } catch (e) { throw new HttpError(409, (e as Error).message); }
+  };
+  /** Someone must fetch what the cloud has for us, also after this Mac was off. */
+  const followAll = () => {
+    for (const p of listProjects(root)) for (const d of openFollows(p.runsRoot)) {
+      const f = readFollow(d)!;
+      if (f.problem || lockState(d)?.live) continue;
+      const chain = d.endsWith(path.join('loop', 'fix'));
+      const reviewRoot = path.dirname(path.dirname(d));
+      const log = chain ? chainLog(reviewRoot) : path.join(d, 'console.log'); const gui = chain ? chainGui(reviewRoot) : guiFile(d);
+      const old = readGui(gui);
+      if (old && isAlive(old.pid) && Date.now() - Date.parse(old.startedAt) < 60_000) continue; // just started
+      const pid = spawner(['cloud', '--run', d], log);
+      fs.writeFileSync(gui, JSON.stringify({ pid, startedAt: new Date().toISOString(), log, action: 'resume' } satisfies GuiRun, null, 2) + '\n');
+    }
+  };
+  const launch = (runRoot: string, plain: string[], action: GuiRun['action']) => {
+    const args = placed(runRoot, plain);
     fs.mkdirSync(runRoot, { recursive: true });
     const log = path.join(runRoot, 'console.log');
     const pid = spawner(args, log);
@@ -247,6 +274,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   const workSeen = async (runRoot: string) => { const a = workArgs(runRoot); return a && workView(runRoot, await aside('branchWork', ...a)); };
   const gitGate = (runsRoot: string) => {
     const p = readProject(runsRoot);
+    if (p?.options.place === 'cloud') { const bad = cloudProblems(p); if (bad.length) throw new HttpError(409, bad.join(' ')); }
     if (!p?.inPlace) return;
     const c = gitState(p);
     if (c.blocking.length) throw new HttpError(409, `作業フォルダの git: ${c.blocking.join(' ')}`);
@@ -299,10 +327,14 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   /** The same for a stopped or waiting run (nextRun.ts, builtOver). */
   const resumeGate = (runRoot: string, s: LoopState) => refuseOver(builtOver(runRoot, s));
   /** Before a start: the project's combination still exists, and its skills are still approved. */
+  const startChain = (reviewRoot: string): GuiRun => {
+    if (alive(chainGui(reviewRoot))) throw new HttpError(409, 'もう動いています');
+    return spawnTracked(chainGui(reviewRoot), placed(path.dirname(chainLog(reviewRoot)), ['fix-chain', '--run', reviewRoot]), chainLog(reviewRoot));
+  };
   /** Goes on with a stopped run; one of a chain of fixes goes on together with the groups after it. */
   const goOn = (runRoot: string, args: string[]) => {
     const c = chainOf(runRoot);
-    return c ? spawnTracked(chainGui(c.reviewRoot), ['fix-chain', '--run', c.reviewRoot], chainLog(c.reviewRoot)) : launch(runRoot, args, 'resume');
+    return c ? startChain(c.reviewRoot) : launch(runRoot, args, 'resume');
   };
   /** Is this very run already going, or about to (its chain has just been started)? */
   const goingOn = (runRoot: string): boolean => {
@@ -388,7 +420,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         chainOf: (() => { const c = chainOf(runRoot); return c ? { review: path.basename(c.reviewRoot), n: c.n, total: c.total } : null; })(),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
         explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null, leftToCheck(runRoot, readState(runRoot))),
-        product: productView(runRoot), press: pressView(runRoot),
+        product: productView(runRoot), press: pressView(runRoot), cloud: cloudView(runRoot),
       };
       // The page asks with `soon`: it shows what is known and comes back for the rest, which goes on meanwhile.
       const got = await (q.get('soon') ? Promise.race([slow, new Promise<null>((r) => { setTimeout(r, SOON_MS, null); })]) : slow);
@@ -581,7 +613,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       gitGate(runsRoot);
       skillGate(p);
       saveChain(runRoot, chain);
-      return { id: chain.batches[0]!.runId, groups: chain.batches.length, ...spawnTracked(chainGui(runRoot), ['fix-chain', '--run', runRoot], chainLog(runRoot)) };
+      return { id: chain.batches[0]!.runId, groups: chain.batches.length, ...startChain(runRoot) };
     },
     // ---- the end of a run: why it stopped, and what could come next ----
     'GET /api/next-steps': (q) => {
@@ -892,7 +924,18 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
     'POST /api/fix-stop': (_q, b) => {
       const runRoot = runRootOf(b?.project, b?.id);
       if (!chainAlive(runRoot)) throw new HttpError(409, '修正は、もう動いていません');
+      saveStop(runRoot, chainPid(runRoot)!);
       process.kill(chainPid(runRoot)!, 'SIGTERM');
+      return { ok: true };
+    },
+    /** Once more, after the person has put right what kept the results of the cloud out. */
+    'POST /api/cloud-take': (_q, b) => {
+      const runRoot = runRootOf(b?.project, b?.id);
+      const v = cloudView(runRoot); const runsRoot = path.dirname(path.dirname(runRoot));
+      if (!v || v.step !== 'stuck' || !openFollows(runsRoot).length) throw new HttpError(409, '取り込むものは、もうありません');
+      freeOrThrow(runsRoot);
+      for (const d of openFollows(runsRoot)) { const f = readFollow(d)!; delete f.problem; fs.writeFileSync(path.join(d, 'cloud', 'job.json'), JSON.stringify(f, null, 2) + '\n'); }
+      followAll();
       return { ok: true };
     },
     'POST /api/stop': (_q, b) => {
@@ -904,6 +947,11 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       return { stopped: pid };
     },
   };
+
+  // At once, and once a minute: the Mac may have slept, or the stand-in may have ended with it.
+  const tend = () => { try { followAll(); } catch (e) { console.log(`cloud: ${(e as Error).message}`); } };
+  const tending = setInterval(tend, 60_000);
+  tending.unref();
 
   const server = http.createServer(async (req, res) => {
     const send = (code: number, body: unknown, type = 'application/json; charset=utf-8') => {
@@ -940,6 +988,8 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       send(e instanceof HttpError ? e.code : 500, { error: (e as Error).message });
     }
   });
+  server.on('listening', tend);
+  server.on('close', () => clearInterval(tending));
   return { server, token };
 }
 

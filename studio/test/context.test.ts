@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { scratchName } from '../src/adapters/claude.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -66,5 +67,8 @@ test('every role is told about the scratch folder, and the confinement gives it 
   assert.ok(frame('do x', { fixed: 'F', projectRules: null, skills: [] }).includes(ENVIRONMENT_NOTE));
   const c = claudeAdapter.buildConfinement({ workdir: '/w/d', extraWritable: [], extraReadable: [], env: {}, configDir: '/cfg', auth: 'subscription' });
   assert.equal(c.env.TMPDIR, `/w/d/${SCRATCH_DIR}`);
+  // Linux: a socket's path has room for 107 characters, so a long folder is named by a short link.
+  const long = '/Users/x/' + 'd'.repeat(80);
+  assert.equal(scratchName(long, 'darwin'), `${long}/${SCRATCH_DIR}`); assert.match(scratchName(long, 'linux'), /^\/tmp\/studio-[0-9a-f]{16}$/);
   assert.equal(c.env.npm_config_offline, 'true');
 });

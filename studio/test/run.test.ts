@@ -186,5 +186,5 @@ test('preflight: when the cheap model declines the probes, the next tries use th
     return models;
   };
   assert.deepEqual(await run(() => [{ name: 'Bash', input: { command: 'true' }, result: '', isError: false }]), ['claude-haiku-5-5', 'claude-opus-5-6', 'claude-opus-5-6']);
-  assert.deepEqual(await run(() => [{ name: 'Bash', input: { command: 'ls ~ # probe:home-list' }, result: 'Desktop\nDocuments', isError: false }]), ['claude-haiku-5-5']);
+  assert.deepEqual(await run(() => [{ name: 'Bash', input: { command: 'ls ~ # probe:home-list' }, result: ['Desktop', ...fs.readdirSync(os.homedir())].join('\n'), isError: false }]), ['claude-haiku-5-5']);
 });

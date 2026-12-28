@@ -262,3 +262,4 @@ input.tag-input { width: 200px; }
 .spin { display: inline-block; width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
+.steps-list { padding-left: 22px; margin: 10px 0; } .steps-list li { margin: 10px 0; }

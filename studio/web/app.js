@@ -459,6 +459,7 @@ async function runView(show, name, id, tab = '') {
   const wrapping = !running && d.stoppable; // the result stands; the learning step (or the clean-up) is still at work
   const stop = () => act('stop', '停止を伝え');
   const starting = d.press?.phase === 'starting';
+  const toFetch = d.cloud?.step === 'stuck' && !!d.cloud.page;
   const at = d.situation;
   const after = at.tone === 'work' ? null : await afterRunCard(name, id, d, { recheck, resume: () => act('resume', '再開'), preflight, msg });
   // The buttons of a stopped run are in the card that says why it stopped; here only "stop", and the run's own state.
@@ -475,10 +476,13 @@ async function runView(show, name, id, tab = '') {
     h('h1', {}, at.title),
     nowDoing ? h('p', { class: 'doing' }, nowDoing) : null,
     h('p', { class: 'next' }, at.next),
-    after?.act ?? null,
+    toFetch ? null : after?.act ?? null, // nothing goes on before the results of the cloud are here
     b.quiet ? h('p', { class: 'small muted' }, 'しばらく記録が増えていませんが、動いています。役が残したファイルを調べているときは、数分かかることがあります。') : null,
     running ? roleLines(b) : null,
-    at.tone === 'work' ? null : pressCard(name, d.press),
+    d.cloud && at.tone !== 'work' ? h('div', { class: 'row' },
+      toFetch ? h('button', { class: 'primary', onclick: async () => { try { await api('POST', '/api/cloud-take', { project: name, id }); } finally { render(); } } }, 'もう一度取り込む') : null,
+      h('a', { href: '#/ai' }, 'クラウドの設定を開く'), d.cloud.page ? h('a', { href: d.cloud.page, target: '_blank', rel: 'noreferrer noopener' }, 'GitHub で動きを見る') : null) : null,
+    at.tone === 'work' || toFetch ? null : pressCard(name, d.press),
     h('dl', { class: 'facts' }, fact('合格', passes(b.passHistory, b.criteria)), fact('費用', costBar(b.costUsd, b.maxCostUsd, paid)), fact('作業時間', mins(s?.elapsedMs)), s?.config ? fact('進め方', pbName(s.config.playbook || 'build')) : null),
     s?.kept?.length ? h('p', { class: 'small warn' }, `作業フォルダを戻す前に、そのときの中身を残しました（あなたが途中で直したものも入っています）: ${s.kept.map((k) => k.ref).join('、')}（git checkout <名前> -- . で取り出せます）`) : null,
     s?.skipped?.length ? h('p', { class: 'small warn' }, `事前確認が通らず、外した役があります: ${s.skipped.map((k) => `${roleName(k.role)}（${modelName(k.model)}、${k.round ? k.round + '巡' : '開始前'}）`).join('、')}。ほかの役はそのまま進めました。`) : null,
