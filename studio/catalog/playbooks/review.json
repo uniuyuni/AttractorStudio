@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "review",
+  "name": "全体レビュー",
+  "status": "active",
+  "summary": "5つの役が、コード全般、エラー処理、テスト、型の設計、コメントを分担してプロジェクト全体を読み、確認役が1件ずつ再現する。直す指摘は人が選ぶ。コードは変えない。",
+  "when": "The person asks for a review of the whole project from several angles. It costs several times an inspection: for one part, or one suspected problem, use inspect.",
+  "roles": [
+    "review-code",
+    "review-errors",
+    "review-tests",
+    "review-types",
+    "review-comments",
+    "auditor"
+  ],
+  "settings": {
+    "council": false,
+    "maxRounds": 1,
+    "existing": true
+  },
+  "switches": []
+}

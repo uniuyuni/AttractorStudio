@@ -1,4 +1,4 @@
-export type WorkspaceView = 'studio' | 'improve' | 'patterns' | 'history';
+export type WorkspaceView = 'studio' | 'improve' | 'patterns' | 'history' | 'clis';
 
 export type ProjectSourceType = 'managed' | 'local_folder' | 'github' | 'server_path';
 
@@ -154,6 +154,7 @@ export type AgentActionType =
   | 'write_file'
   | 'delete_file'
   | 'ask_user'
+  | 'review'
   | 'finish';
 
 export interface AgentStepDecision {
@@ -167,6 +168,8 @@ export interface AgentStepDecision {
   options?: string[];
   formation: AgentFormationState;
   summary: string;
+  reviewReport?: string;
+  reviewPassed?: boolean;
 }
 
 export interface AgentStepHistoryItem {

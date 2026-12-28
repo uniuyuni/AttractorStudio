@@ -1,0 +1,41 @@
+# Made by AttractorStudio. It runs one studio run on a throwaway Linux machine; the Mac only sends it and fetches the results.
+name: studio
+on:
+  push:
+    branches: ['job/**']
+  workflow_dispatch: # the run goes on in a second job when the first one has used up its time
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: studio-${{ github.ref }}
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Tools of the confinement
+        # Ubuntu closes user namespaces to programs without a profile; bubblewrap needs them. This machine is thrown away afterwards.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap socat
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Claude Code
+        run: npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@$(node -p "require('./job/job.json').claude")"
+      - name: Unpack
+        run: node studio/src/cli.ts cloud-job --from "$PWD" --step unpack
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: The project's own preparation # has the network, gets no secret
+        run: node studio/src/cli.ts cloud-job --from "$PWD" --step prepare
+      - name: Run
+        run: node studio/src/cli.ts cloud-job --from "$PWD" --step run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

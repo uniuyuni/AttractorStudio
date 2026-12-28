@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "title": "add-tests",
+  "items": [
+    {
+      "id": "R1",
+      "required": true,
+      "text": "The behaviours the request names are covered by tests that fail when they break",
+      "how": "Read the request, then check the change against each thing it asks."
+    },
+    {
+      "id": "T1",
+      "required": true,
+      "text": "Every test that passed on the starting version still passes",
+      "how": "Run the project's own test command on the starting version (.base) and on the current one, and compare the counts."
+    },
+    {
+      "id": "M1",
+      "required": true,
+      "text": "The new tests catch real breakage",
+      "how": "Break the code under test on purpose in a scratch copy (a few mutations) and show the new tests fail."
+    },
+    {
+      "id": "G1",
+      "required": true,
+      "text": "The playbook's file rule holds",
+      "how": "Read the studio's file check in the prompt; each file it lists must be justified as the rule allows, or this fails."
+    }
+  ]
+}

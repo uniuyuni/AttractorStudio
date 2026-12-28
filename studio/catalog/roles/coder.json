@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "coder",
+  "name": "コーディング役",
+  "status": "active",
+  "purpose": "作業指示どおりにコードを書き、レビューの指摘を再現してから直す。",
+  "sees": "code",
+  "prompts": [
+    "coder.md",
+    "coder-fix.md"
+  ],
+  "output": "コードとテスト、報告",
+  "permissions": {
+    "files": "workdir",
+    "network": "none",
+    "vm": false
+  },
+  "done": "テストが通り、報告を書き終える",
+  "model": "coder",
+  "runsAs": [
+    "code",
+    "fix"
+  ]
+}

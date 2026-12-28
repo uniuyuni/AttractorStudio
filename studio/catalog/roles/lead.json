@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "lead",
+  "name": "設計役",
+  "status": "active",
+  "purpose": "仕様と前回の監査から作業指示を書く。ファイルは変えない。",
+  "sees": "plan",
+  "prompts": [
+    "lead-plan.md"
+  ],
+  "output": "作業指示（変えるファイル、手順、確かめ方）",
+  "permissions": {
+    "files": "workdir",
+    "network": "none",
+    "vm": false
+  },
+  "done": "作業指示を書き終える",
+  "model": "build",
+  "runsAs": [
+    "plan"
+  ]
+}

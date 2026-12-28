@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "ui-checker",
+  "name": "画面確認役",
+  "status": "planned",
+  "purpose": "VM で画面を操作し、撮影して確かめる。",
+  "sees": null,
+  "prompts": [],
+  "output": "操作の手順と撮影した画像、判定",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": true
+  },
+  "done": "報告を書き終える",
+  "model": "audit",
+  "runsAs": []
+}

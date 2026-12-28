@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "learner",
+  "name": "学習役",
+  "status": "active",
+  "purpose": "実行の記録から、確信度つきの小さな学び（いつ・何をする）を提案し、与えた学びが効いたかを判定する。確信度の上げ下げはコードが行う。",
+  "sees": null,
+  "prompts": [
+    "learner.md"
+  ],
+  "output": "learn.json（新しい学び、再び見えた学び、効果、反証）",
+  "permissions": {
+    "files": "scratch",
+    "network": "none",
+    "vm": false
+  },
+  "done": "learn.json を書き終える",
+  "model": "audit",
+  "runsAs": [
+    "learn"
+  ]
+}

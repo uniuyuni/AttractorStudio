@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "diagnose",
+  "name": "診断",
+  "status": "active",
+  "summary": "診断役が止まった原因や気になる症状を再現して原因を分け、次の一手を出す。コードは変えない。",
+  "when": "The work is stuck or something behaves oddly: a run keeps failing, the environment breaks, or the same finding stays for rounds. Find the cause with evidence, change nothing.",
+  "roles": [
+    "diagnoser",
+    "auditor"
+  ],
+  "settings": {
+    "council": false,
+    "maxRounds": 1,
+    "needsRequest": true,
+    "existing": true
+  },
+  "switches": [
+    {
+      "when": "the cause is in the specification",
+      "to": "define",
+      "decidedBy": "person"
+    },
+    {
+      "when": "the cause is fixed",
+      "to": "build",
+      "decidedBy": "auto"
+    }
+  ]
+}

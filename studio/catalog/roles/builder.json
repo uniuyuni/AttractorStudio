@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "builder",
+  "name": "1人で作る役",
+  "status": "active",
+  "purpose": "設計からテストまで1人で行う。",
+  "sees": "build",
+  "prompts": [
+    "builder-first.md",
+    "builder-next.md"
+  ],
+  "output": "コードとテスト、報告（曖昧な箇所の読み方を含む）",
+  "permissions": {
+    "files": "workdir",
+    "network": "none",
+    "vm": false
+  },
+  "done": "テストが通り、報告を書き終える",
+  "model": "build",
+  "runsAs": [
+    "build"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "council-member",
+  "name": "評議会の委員",
+  "status": "active",
+  "purpose": "行き詰まった判断に独立して答え、1往復だけ他の委員の答えを批評する。",
+  "sees": "council",
+  "prompts": [
+    "council-member.md",
+    "council-critique.md"
+  ],
+  "output": "答えと根拠",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "答えを書き終える",
+  "model": "council",
+  "runsAs": [
+    "council"
+  ]
+}

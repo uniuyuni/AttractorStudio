@@ -56,6 +56,16 @@ import { StudioView } from './components/StudioView.tsx';
 import { ImproveView } from './components/ImproveView.tsx';
 import { PatternsView } from './components/PatternsView.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
+import { CliRunnerView } from './components/CliRunnerView.tsx';
+
+
+declare const __BUILD_INFO__: {
+  branch: string;
+  commit: string;
+  buildId: string;
+  builtAt: string;
+  platform: string;
+};
 
 async function safeParseJsonResponse<T>(res: Response, fallbackError: string): Promise<T> {
   const rawText = await res.text();
@@ -175,7 +185,7 @@ export default function App() {
   });
   const [isSavingDirective, setIsSavingDirective] = useState(false);
 
-  // Gemini Autonomous Runner State (Claude Code replacement)
+  // Legacy hosted Gemini API experiment state (separate from native CLI execution).
   const [isAgentRunning, setIsAgentRunning] = useState(false);
   const [agentCurrentThought, setAgentCurrentThought] = useState<string | null>(null);
   const [agentSummary, setAgentSummary] = useState<string | null>(null);
@@ -663,6 +673,57 @@ export default function App() {
           continue;
         }
 
+        // AI review checkpoint: this records model inspection, not independent test execution.
+        if (decision.action === 'review') {
+          const durationMs = Math.round(performance.now() - stepStart);
+          const report = (decision.reviewReport || decision.summary || '').trim();
+          const reviewPassed = decision.reviewPassed === true;
+          if (!report || !reviewPassed) {
+            agentHistory.push({
+              step,
+              action: 'review',
+              target: 'acceptance-criteria-review',
+              status: 'error',
+              resultSummary: (report || 'レビュー報告が空です。').slice(0, 1200),
+            });
+            appendNarrative({
+              phase: 'guard',
+              step,
+              target: '受け入れ条件レビュー',
+              message: 'レビュー不合格。未達・未検証項目を解消するまで完了できません。',
+            });
+            pendingSteeringNote = 'reviewPassed が true ではありません。未達項目を修正し、未検証項目は実行可能な検証を行ってください。検証手段がない場合は、その制約とユーザー判断が必要な点を ask_user で確認してください。すべての必須条件が満たされた場合のみ reviewPassed=true で再レビューしてください。';
+            continue;
+          }
+          agentHistory.push({
+            step,
+            action: 'review',
+            target: 'acceptance-criteria-review',
+            status: 'ok',
+            resultSummary: report.slice(0, 1200),
+          });
+          appendNarrative({
+            phase: 'result',
+            step,
+            target: '受け入れ条件レビュー',
+            message: 'AIレビュー報告を記録しました。実行していないテストや動作確認は未検証として扱います。',
+          });
+          await persistAgentLogEntry({
+            timestamp: new Date().toISOString(),
+            event: 'PostToolUse',
+            tool: 'AIReview',
+            target: 'acceptance-criteria-review',
+            status: 'ok',
+            durationMs,
+            kind: 'action',
+            overview: stepOverview,
+            note: decision.summary,
+            detail: report,
+          });
+          pendingSteeringNote = 'レビュー報告を踏まえ、未達項目は修正してください。未検証項目は実行可能な検証手段がある場合のみ実行し、なければ未検証と明記してください。レビュー後に変更した場合は再度 review を実行してください。未達または重要な未検証が残る場合は完了宣言せず、制約をユーザーに説明してください。';
+          continue;
+        }
+
         // Handle interactive user question (ask_user)
         if (decision.action === 'ask_user') {
           const qText = decision.question || decision.summary || '方針の確認が必要です。';
@@ -725,6 +786,30 @@ export default function App() {
         }
 
         if (decision.action === 'finish') {
+          const lastWriteStep = agentHistory.reduce(
+            (last, item, index) => item.action === 'write_file' || item.action === 'delete_file' ? index : last,
+            -1
+          );
+          const lastReviewStep = agentHistory.reduce(
+            (last, item, index) => item.action === 'review' && item.status === 'ok' ? index : last,
+            -1
+          );
+          if (lastReviewStep < 0 || lastWriteStep > lastReviewStep) {
+            appendNarrative({
+              phase: 'guard',
+              step,
+              message: '完了宣言を保留しました。変更後の受け入れ条件レビューがまだ記録されていません。',
+            });
+            agentHistory.push({
+              step,
+              action: 'finish',
+              target: 'completion-gate',
+              status: 'blocked',
+              resultSummary: '変更後レビューがないため完了を拒否',
+            });
+            pendingSteeringNote = 'finish は拒否されました。必ず review アクションを実行し、受け入れ条件ごとの達成/未達/未検証と根拠を reviewReport に記載してください。';
+            continue;
+          }
           const durationMs = Math.round(performance.now() - stepStart);
           runStatusLabel = '完了';
           lastOutcomeNote = decision.summary || '目標を達成して完了しました。';
@@ -1550,16 +1635,36 @@ export default function App() {
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B1120]/95 backdrop-blur-sm">
         <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveView('studio');
-            }}
-            className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display whitespace-nowrap shrink-0"
-          >
-            Attractor Studio
-          </a>
+          <div className="flex items-center gap-3 min-w-0 shrink-0">
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveView('studio');
+              }}
+              className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display whitespace-nowrap"
+            >
+              Attractor Studio
+            </a>
+            <div
+              title={`Platform: ${__BUILD_INFO__.platform}\nBranch: ${__BUILD_INFO__.branch}\nCommit: ${__BUILD_INFO__.commit}\nBuild ID: ${__BUILD_INFO__.buildId}\nBuilt at: ${__BUILD_INFO__.builtAt}`}
+              className="hidden sm:flex flex-col gap-0.5 border-l border-slate-200 dark:border-slate-700 pl-3 text-[10px] leading-tight font-mono text-slate-500 dark:text-slate-400 min-w-0"
+            >
+              <span className="max-w-44 truncate">
+                {__BUILD_INFO__.branch} · {__BUILD_INFO__.commit.slice(0, 7)}
+              </span>
+              <span>
+                {new Date(__BUILD_INFO__.builtAt).toLocaleString('ja-JP', {
+                  timeZone: 'Asia/Tokyo',
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                })} JST
+              </span>
+            </div>
+          </div>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
             {(
@@ -1568,6 +1673,7 @@ export default function App() {
                 { id: 'improve', label: 'ライブ監視・改善' },
                 { id: 'patterns', label: 'パターン記憶庫' },
                 { id: 'history', label: '更新履歴' },
+                { id: 'clis', label: 'AI CLI' },
               ] as const
             ).map((item) => (
               <button
@@ -1613,6 +1719,7 @@ export default function App() {
             { id: 'improve', label: 'ライブ監視・改善' },
             { id: 'patterns', label: 'パターン記憶庫' },
             { id: 'history', label: '更新履歴' },
+                { id: 'clis', label: 'AI CLI' },
           ] as const
         ).map((item) => (
           <button
@@ -1885,6 +1992,10 @@ export default function App() {
               onRollback={handleRollback}
               isRollingBack={isRollingBack}
             />
+          )}
+
+          {activeView === 'clis' && (
+            <CliRunnerView defaultCwd={sourceType === 'server_path' ? serverPathInput : ''} />
           )}
         </main>
       </div>

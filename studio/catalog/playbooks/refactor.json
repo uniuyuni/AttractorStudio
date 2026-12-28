@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "refactor",
+  "name": "リファクタリング",
+  "status": "active",
+  "summary": "動きを変えずにコードを読みやすくする。既存のテストは変えない。",
+  "when": "The project works and has tests, and the request is to make code easier to read or change without changing what it does: split a long function, remove duplication, clearer names.",
+  "roles": [
+    "builder",
+    "auditor"
+  ],
+  "settings": {
+    "builder": "single",
+    "builderModel": "coder",
+    "council": false,
+    "maxRounds": 2,
+    "needsRequest": true,
+    "guard": "tests-unchanged",
+    "existing": true
+  },
+  "switches": []
+}

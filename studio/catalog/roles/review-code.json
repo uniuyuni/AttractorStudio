@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "review-code",
+  "name": "コードレビュー担当（全体）",
+  "status": "active",
+  "purpose": "プロジェクト全体を読み、バグと、プロジェクトの決まりへの違反を指摘する。何も変えない。",
+  "sees": null,
+  "prompts": [
+    "whole-review.md",
+    "../vendor/pr-review-toolkit/agents/code-reviewer.md"
+  ],
+  "output": "指摘の一覧（重さ、場所、起きること、根拠、確信度）",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "報告に ## Findings の節がある（問題なしも可）",
+  "model": "build",
+  "runsAs": [
+    "review-code"
+  ]
+}

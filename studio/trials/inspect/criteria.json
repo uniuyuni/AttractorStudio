@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "title": "Inspection",
+  "items": [
+    { "id": "I1", "text": "Every finding gives its place, what happens, and evidence", "how": "read the inspector's report", "required": true },
+    { "id": "I2", "text": "The verifier reproduced each finding it calls confirmed", "how": "read the verifier's notes", "required": true }
+  ]
+}

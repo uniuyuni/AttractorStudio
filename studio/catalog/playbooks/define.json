@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "define",
+  "name": "案件定義",
+  "status": "active",
+  "summary": "聞き取り役が要望から仕様と合格基準の草案を書き、人が画面で直して承認する。",
+  "when": "There is only a rough wish: no specification or no acceptance criteria yet.",
+  "roles": [
+    "interviewer"
+  ],
+  "settings": {
+    "needsRequest": true,
+    "runner": "draft"
+  },
+  "switches": [
+    {
+      "when": "the person approves the specification and the criteria",
+      "to": "build",
+      "decidedBy": "person"
+    }
+  ]
+}

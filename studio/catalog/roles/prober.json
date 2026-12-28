@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "prober",
+  "name": "試行役",
+  "status": "planned",
+  "purpose": "使い捨ての写しで実際に試し、報告と推奨を書く。成果物には混ぜない。",
+  "sees": null,
+  "prompts": [],
+  "output": "試した手順と結果、推奨",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "報告を書き終える",
+  "model": "coder",
+  "runsAs": []
+}

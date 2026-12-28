@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "dispatcher",
+  "name": "振り分け役",
+  "status": "active",
+  "purpose": "依頼と状態と台帳を読み、進め方の型と役とモデルを選んで編成表を書く。",
+  "sees": null,
+  "prompts": [
+    "dispatcher.md"
+  ],
+  "output": "team.json（型、モデル、レビューの有無、評議会、巡数、理由）",
+  "permissions": {
+    "files": "scratch",
+    "network": "none",
+    "vm": false
+  },
+  "done": "編成表が機械チェックを通る",
+  "model": "dispatch",
+  "runsAs": []
+}

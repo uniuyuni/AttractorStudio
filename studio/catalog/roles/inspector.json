@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "inspector",
+  "name": "点検役",
+  "status": "active",
+  "purpose": "既存のプロジェクトを読んで動かし、根拠のある問題だけを指摘する。何も変えない。",
+  "sees": null,
+  "prompts": [
+    "inspector.md"
+  ],
+  "output": "指摘の一覧（重さ、場所、起きること、根拠、確信度）と、確かめられなかった疑い",
+  "permissions": {
+    "files": "copy",
+    "network": "none",
+    "vm": false
+  },
+  "done": "報告に ## Findings の節がある（問題なしも可）",
+  "model": "build",
+  "runsAs": [
+    "inspect"
+  ]
+}

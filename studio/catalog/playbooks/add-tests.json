@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "add-tests",
+  "name": "テスト追加",
+  "status": "active",
+  "summary": "足りないテストを書き足す。テスト以外のファイルは変えない。",
+  "when": "The project works but parts of it have no tests, and the request names what to cover. The code itself must not change.",
+  "roles": [
+    "builder",
+    "auditor"
+  ],
+  "settings": {
+    "builder": "single",
+    "builderModel": "coder",
+    "council": false,
+    "maxRounds": 2,
+    "needsRequest": true,
+    "guard": "tests-only",
+    "existing": true
+  },
+  "switches": []
+}
