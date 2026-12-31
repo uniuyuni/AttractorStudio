@@ -8,6 +8,7 @@ import { MAX_NEW_MUTATIONS_FIRST, MAX_NEW_MUTATIONS_LATER, MIN_NEW_MUTATIONS } f
 import type { Criteria } from './criteria.ts';
 import { renderCriteria } from './criteria.ts';
 import { passIds } from './judge.ts';
+import { SCENARIO_SCHEMA_LINE } from './scenarios.ts';
 
 export const PROMPTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'prompts');
 export type TemplateName = 'builder-first' | 'builder-next' | 'builder-auto-first' | 'builder-auto-next' | 'auditor';
@@ -61,6 +62,8 @@ export interface RoundPromptInput {
   guardNote?: string;
   /** The builder decides how to work (playbook setting approach: free). */
   free?: boolean;
+  /** The auditor's part on the usage scenarios (scenarios.ts scenariosSection); empty or absent when the run has none. */
+  scenarios?: string;
   templatesDir?: string;
 }
 
@@ -112,9 +115,9 @@ export function auditorPrompt(i: RoundPromptInput): string {
     ? `First re-run these mutations that the tests missed in the previous audit (mark each \`known: true\`): ${missed.map((m) => m.description).join(' | ')}. Do not re-run earlier mutations that were detected.`
     : '';
   return renderTemplate(loadTemplate('auditor', i.templatesDir), {
-    previous: previous + base + (i.guardNote ?? ''), followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
+    previous: previous + base + (i.guardNote ?? '') + (i.scenarios ?? ''), followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
     round: String(i.round), spec: i.spec, criteria: renderCriteria(i.criteria), report: i.report?.trim() || '(the builder wrote no report)',
-    previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: AUDIT_SCHEMA_TEXT,
+    previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: i.scenarios ? AUDIT_SCHEMA_TEXT.replace(/\n\}$/, `,\n${SCENARIO_SCHEMA_LINE.replace(/,$/, '')}\n}`) : AUDIT_SCHEMA_TEXT,
   });
 }
 

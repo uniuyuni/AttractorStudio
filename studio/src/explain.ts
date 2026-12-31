@@ -73,7 +73,7 @@ export function parsePreflightDetail(detail: string): { role: string | null; pro
 
 const ROLE_JA: Record<string, string> = {
   build: '作る役', plan: '設計役', code: 'コーディング役', fix: '修正役', audit: '監査役', inspect: '点検役', verify: '確認役',
-  council: '評議会', dissent: '反証役', chair: '議長', research: '外部調査役', learn: '学びの役', 'lens-spec-review': '仕様レビュー', 'lens-code-review': 'コードレビュー', review: 'レビュー役',
+  council: '評議会', dissent: '反証役', chair: '議長', research: '外部調査役', learn: '学びの役', 'lens-spec-review': '仕様レビュー', scenarios: '場面役', 'lens-code-review': 'コードレビュー', review: 'レビュー役',
   ...Object.fromEntries(REVIEWERS.map((r) => [r.role, `レビュー（${r.name}）`])),
 };
 export const roleJa = (r: string | null | undefined) => (r ? ROLE_JA[r] ?? r : '役');

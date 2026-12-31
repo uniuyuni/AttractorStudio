@@ -7,7 +7,7 @@
     "code": ["task", "workOrder", "specReview", "codeReview", "councilDecision"],
     "fix": ["task", "workOrder", "coderReport", "review", "specReview", "codeReview", "councilDecision"],
     "review": ["spec", "prevVersion"],
-    "audit": ["spec", "criteria", "prevVersion", "prevFindings", "changedFiles", "builderReport"],
+    "audit": ["spec", "criteria", "prevVersion", "prevFindings", "changedFiles", "builderReport", "scenarios"],
     "council": ["spec", "criteria", "prevAudit", "reports"],
     "dissent": ["spec", "criteria", "prevAudit"],
     "chair": ["spec", "criteria", "prevAudit", "reports"]

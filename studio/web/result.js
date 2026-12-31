@@ -3,6 +3,16 @@
 const VERDICT_JA = { pass: '合格', partial: '一部だけ', fail: '不合格', unverifiable: '確かめられず' };
 const sizeText = (c) => `${c.files} ファイル、追加 ${c.added} 行、削除 ${c.removed} 行`;
 
+const SCENARIO_JA = { pass: '通った', fail: '通らない', unverifiable: '試せなかった', 'beyond-spec': '仕様の外', flawed: '場面のほうがおかしい' };
+
+/** The usage scenarios of a run, for the person to read at any time. No role but the auditor is given them. */
+function scenariosCard(list) {
+  if (!list?.length) return null;
+  return h('div', { class: 'card' }, h('details', { 'data-key': 'scenarios' }, h('summary', {}, `利用場面（${list.length} 個。作る役には見せていません）`),
+    h('p', { class: 'small muted' }, '場面役が、仕様と基準だけを読んで書いたものです。監査役だけが受け取り、完成品で試します。'),
+    list.map((x) => h('div', {}, h('h3', {}, `${x.id}. ${x.title}`), h('p', { class: 'small' }, h('b', {}, 'すること: '), x.steps), h('p', { class: 'small' }, h('b', {}, '期待: '), x.expect)))));
+}
+
 function reportCard(r, status, explain) {
   const list = (title, rows, cls = '') => (rows.length ? h('div', {}, h('h3', {}, title), h('ul', { class: cls }, rows.map((x) => h('li', {}, x)))) : null);
   const whole = r.passed === r.total;
@@ -16,7 +26,9 @@ function reportCard(r, status, explain) {
       h('td', { class: 'small' }, i.note || h('details', { 'data-key': `evidence|${r.auditFile}|${i.id}` }, h('summary', { class: 'muted' }, '監査役の記録（英語）'), i.evidence))))),
     list('前の指摘のうち、直ったもの', r.fixed), list('残っている指摘', r.left), list('確かめられなかったこと', r.unchecked),
     list('最後まで進まなかった工程', r.gaps, 'warn'),
-    list('作る役が選んだ進め方（おまかせ）', r.approach),
+    list('作る役が選んだ進め方（おまかせ）', r.approach || []),
+    r.scenarios ? h('div', {}, h('h3', {}, `利用場面 ${r.scenarios.passed}/${r.scenarios.total}`), h('p', { class: 'small muted' }, '作る役には見せずに、監査役が完成品で試した場面です。'),
+      h('ul', {}, r.scenarios.rows.map((x) => h('li', {}, h('b', { class: x.result === 'pass' ? 'ok' : x.result === 'fail' ? 'warn' : 'muted' }, SCENARIO_JA[x.result] || x.result), ' ', x.title, x.note ? h('span', { class: 'small muted' }, ` ${x.note}`) : null)))) : null,
     r.plain ? null : h('p', { class: 'small muted' }, 'この実行は、日本語のレポートに対応する前のものなので、指摘が英語のままです。次の実行からは日本語で出ます。'),
     h('p', { class: 'small muted' }, [r.change ? `変更: ${sizeText(r.change)}（コミット ${r.change.commit.slice(0, 8)}）` : null, `費用 ${usd(r.costUsd)}`, `${r.rounds} 巡`, `役が動いた時間 ${r.minutes} 分`, `元の記録は「くわしい記録」の ${r.auditFile}`].filter(Boolean).join(' ・ ')));
 }

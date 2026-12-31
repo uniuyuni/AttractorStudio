@@ -18,7 +18,7 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'p
 export const ROLE_MODELS = ['build', 'coder', 'audit', 'council', 'dissent', 'chair', 'dispatch', 'concierge'] as const;
 export type RoleModel = (typeof ROLE_MODELS)[number];
 export const FILE_ACCESS = ['workdir', 'copy', 'scratch'] as const;
-const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'dissent', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research', 'learn', 'inspect', 'verify',
+const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'dissent', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research', 'learn', 'inspect', 'verify', 'scenarios',
   'review-code', 'review-errors', 'review-tests', 'review-types', 'review-comments'];
 
 export interface CatalogRole {
@@ -59,6 +59,8 @@ export interface Playbook {
     builderModel?: 'build' | 'coder';
     /** 'free': the single builder decides how to work (plan or not, order, splitting); its prompt gives the usual way as reference only. */
     approach?: 'free';
+    /** A role that reads only the specification writes usage scenarios no builder sees; the auditor tries them (src/scenarios.ts). */
+    scenarios?: boolean;
     council?: boolean;
     maxRounds?: number;
     /** The run needs a written request (what to change) besides the specification. */

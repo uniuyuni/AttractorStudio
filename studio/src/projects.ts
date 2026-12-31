@@ -312,7 +312,7 @@ export function configuredRole(s: LoopState | null, role: string): RoleSetting |
   if (!c) return null;
   if (role === 'code' || role === 'fix') return c.coder ?? c.build ?? null;
   if (role === 'lens-code-review') return c.review ?? c.audit ?? null;
-  if (role === 'audit' || role === 'verify' || role === 'learn' || role === 'lens-spec-review') return c.audit ?? null;
+  if (role === 'audit' || role === 'verify' || role === 'learn' || role === 'lens-spec-review' || role === 'scenarios') return c.audit ?? null;
   if (role === 'council' || role === 'dissent' || role === 'chair') { const m = role === 'chair' ? s.councilNow?.chair : role === 'dissent' ? s.councilNow?.dissent : null; return m ? { model: m, ...(c.council?.effort ? { effort: c.council.effort } : {}) } : null; }
   if (role === 'research') return c.build ? webCapable(c.build) : null;
   return c.build ?? null;
@@ -323,7 +323,7 @@ const STEPS_SHOWN = ['build', 'plan', 'code', 'lens-code-review', 'fix', 'audit'
 /** The models of the roles a round is made of, to show what comes next before it starts. */
 export const roleModels = (s: LoopState | null): Record<string, string | null> => Object.fromEntries(STEPS_SHOWN.map((r) => [r, configuredModel(s, r)]));
 /** The effort each of them was given; a role without one uses its model's default. */
-export const roleEfforts = (s: LoopState | null): Record<string, Effort> => Object.fromEntries([...STEPS_SHOWN, 'council', 'dissent', 'chair', 'learn', 'lens-spec-review'].flatMap((r) => {
+export const roleEfforts = (s: LoopState | null): Record<string, Effort> => Object.fromEntries([...STEPS_SHOWN, 'council', 'dissent', 'chair', 'learn', 'lens-spec-review', 'scenarios'].flatMap((r) => {
   const e = r === 'council' ? s?.config?.council?.effort : configuredRole(s, r)?.effort;
   return e ? [[r, e]] : [];
 }));

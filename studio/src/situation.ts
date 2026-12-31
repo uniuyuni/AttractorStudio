@@ -28,7 +28,7 @@ export interface Situation {
 
 const DOING: Record<string, string> = {
   build: '作っています', plan: '作り方を設計しています', code: 'コードを書いています', fix: 'レビューの指摘を直しています', audit: '出来を確かめています',
-  'lens-code-review': 'コードをレビューしています', 'lens-spec-review': '仕様をレビューしています', council: '進め方を相談しています', dissent: '進め方を相談しています', chair: '進め方を相談しています',
+  'lens-code-review': 'コードをレビューしています', 'lens-spec-review': '仕様をレビューしています', scenarios: '作る役に見せない利用場面を書いています', council: '進め方を相談しています', dissent: '進め方を相談しています', chair: '進め方を相談しています',
   research: '外の情報を調べています', inspect: '不具合を探しています', verify: '見つかった指摘を確かめています', learn: '学びをまとめています',
 };
 const doing = (a: ActiveRole[]): string => (!a.length ? '次の役を準備しています' : a[0]!.role.startsWith('review-') ? 'プロジェクト全体をレビューしています' : DOING[a[0]!.role] ?? '作業しています');

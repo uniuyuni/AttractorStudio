@@ -9,6 +9,7 @@ import type { Criteria } from './criteria.ts';
 import { changeSize, type ChangeSize } from './gitOps.ts';
 import { isInspection } from './nextRun.ts';
 import type { LoopState, RunSummary } from './loopState.ts';
+import { loadScenarioResults, loadScenarios, scenarioCount, type ScenarioVerdict } from './scenarios.ts';
 import { roleJa } from './explain.ts';
 
 /** The criteria that come with the studio, for the screen. */
@@ -42,6 +43,8 @@ export interface RunReport {
   gaps: string[];
   /** How the builder went about it, round by round, in its own words (the おまかせ playbook only). */
   approach?: string[];
+  /** The usage scenarios no builder saw, tried in the audit this report is about (absent: the run had none). */
+  scenarios?: { passed: number; total: number; rows: { title: string; result: ScenarioVerdict; note: string | null }[] };
   /** False = an audit from before `forPerson`: `left`, `fixed` and `evidence` are in the auditor's own words (English). */
   plain: boolean;
   change: (ChangeSize & { commit: string }) | null;
@@ -53,6 +56,14 @@ export interface RunReport {
 
 const SEV_JA = { critical: '重大', major: '重要', minor: '軽微' };
 const cutShort = (r: RunSummary) => (r.endReason === 'timeout' ? '時間切れ' : /budget/.test(r.endReason) ? '費用切れ' : r.failed || r.endReason === 'no-result' ? '途中で終了' : null);
+
+function scenariosOf(runRoot: string, at: { round: number; attempt: number }): Pick<RunReport, 'scenarios'> {
+  const list = loadScenarios(runRoot);
+  const res = loadScenarioResults(runRoot, at.round, at.attempt);
+  if (!list.length || !res.length) return {};
+  const n = scenarioCount(res);
+  return { scenarios: { passed: n.passed, total: n.total, rows: list.map((sc) => { const r = res.find((x) => x.id === sc.id); return { title: sc.title, result: r?.result ?? 'unverifiable', note: r?.note ?? null }; }) } };
+}
 
 function gapsOf(s: LoopState): string[] {
   return s.attempts.flatMap((a) => a.runs.flatMap((r, i) => {
@@ -95,7 +106,7 @@ export function runReport(runRoot: string, s: LoopState | null): RunReport | nul
       fixed: p?.fixed ?? (audit.followUps ?? []).filter((f) => f.status === 'fixed').map((f) => f.finding),
       left: p?.left ?? audit.findings.map((f) => `［${SEV_JA[f.severity]}］${f.text}`),
       unchecked: p?.unchecked ?? items.filter((i) => i.verdict === 'unverifiable').map((i) => i.text),
-      gaps: gapsOf(s), ...(s.config.approach ? { approach: s.attempts.filter((a) => a.approach && a.round <= s.accepted!.round).map((a) => `${a.round}巡目${a.attempt > 1 ? '（やり直し）' : ''}: ${a.approach}`) } : {}), plain: !!p, change, costUsd: s.costUsd, rounds: s.accepted.round, minutes: Math.round(s.elapsedMs / 60_000), auditFile: s.accepted.auditFile,
+      gaps: gapsOf(s), ...scenariosOf(runRoot, s.accepted), ...(s.config.approach ? { approach: s.attempts.filter((a) => a.approach && a.round <= s.accepted!.round).map((a) => `${a.round}巡目${a.attempt > 1 ? '（やり直し）' : ''}: ${a.approach}`) } : {}), plain: !!p, change, costUsd: s.costUsd, rounds: s.accepted.round, minutes: Math.round(s.elapsedMs / 60_000), auditFile: s.accepted.auditFile,
       blocking: audit.findings.filter((f) => f.severity !== 'minor' && !f.beyondSpec).length,
     };
   } catch { return null; }

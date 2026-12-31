@@ -47,6 +47,8 @@ export interface LoopConfig {
   selfCheck?: boolean;
   /** 'free': the single builder decides how to work (the おまかせ playbook); it reports its way under "### Approach". */
   approach?: 'free';
+  /** Usage scenarios that no builder sees are written before round 1 and tried by the auditor (src/scenarios.ts). */
+  scenarios?: boolean;
   /** false = never pause for the lead's questions to the person (unattended runs). Absent = ask. */
   askPerson?: boolean;
   /** The playbook's rule on which files may change, checked before every audit (needs baseline). */
@@ -75,7 +77,7 @@ export interface LoopConfig {
 export interface PlaybookSwitch { round: number; attempt: number; from: string; to: string; reason: string; at: string }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'dissent' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify'
+export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'dissent' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify' | 'scenarios'
   | 'review-code' | 'review-errors' | 'review-tests' | 'review-types' | 'review-comments';
 
 /** A role at work now. Several can be: a group starts together (see `together` in loop.ts). */

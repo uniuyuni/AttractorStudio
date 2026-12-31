@@ -17,9 +17,9 @@ const CRIT = { schema: 1 as const, title: 't', items: [
   { id: 'A', text: 'a', required: true, how: 'h' }, { id: 'B', text: 'b', required: true, how: 'h' }, { id: 'C', text: 'c', required: false, how: 'h' },
 ] };
 
-test('the playbook: one builder on the lead\'s model and the auditor; the dispatcher is told not to pick it', () => {
+test('the playbook: one builder on the lead\'s model, the auditor and the scenario writer; the dispatcher is told not to pick it', () => {
   const c = loadCatalog(); const pb = playbook(c, 'auto');
-  assert.deepEqual([pb.status, pb.roles, pb.settings.builder, pb.settings.builderModel, pb.settings.approach, pb.settings.council, pb.switches], ['active', ['builder', 'auditor'], 'single', 'build', 'free', false, []]);
+  assert.deepEqual([pb.status, pb.roles, pb.settings.builder, pb.settings.builderModel, pb.settings.approach, pb.settings.council, pb.switches], ['active', ['builder', 'auditor', 'scenario-writer'], 'single', 'build', 'free', false, []]);
   assert.match(pb.when, /Only when the person asks for it/);
   for (const f of ['builder-auto-first.md', 'builder-auto-next.md']) assert.equal(promptSummary(f)?.current, true, f);
   const split = { ...pb, id: 'x', settings: { ...pb.settings, builder: 'split' as const } };

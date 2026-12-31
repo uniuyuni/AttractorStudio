@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "scenario-writer",
+  "name": "場面役",
+  "status": "active",
+  "purpose": "仕様と基準だけを読み、作る役に見せない利用場面を書く。監査役だけが使う。",
+  "sees": null,
+  "prompts": [
+    "scenario-writer.md"
+  ],
+  "output": "利用場面の一覧（3〜8個。使う人がすること、起きること）",
+  "permissions": {
+    "files": "scratch",
+    "network": "none",
+    "vm": false
+  },
+  "done": "場面の一覧を決まった形で返す",
+  "model": "audit",
+  "runsAs": [
+    "scenarios"
+  ]
+}

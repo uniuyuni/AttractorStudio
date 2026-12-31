@@ -39,6 +39,7 @@ import { chainAlive, chainFolder, chainGui, chainLog, chainOf, chainPid, chainVi
 import { askCloud, cloudProblems, cloudView, needsMac, openFollows, readFollow } from './cloud.ts';
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
+import { loadScenarios } from './scenarios.ts';
 import { takeFromCopy, type CopyOf } from './workCopy.ts';
 import { aside } from './aside.ts';
 import { branchWork, goBack, mainBranch, push, takeIn, type BranchWork, type Taken } from './branchWork.ts';
@@ -422,6 +423,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         questions: (() => { const w = readState(runRoot)?.waiting; return w ? parseQuestions(w.questions) : null; })(),
         runIds: fs.readdirSync(path.dirname(runRoot)),
         report: runReport(runRoot, readState(runRoot)),
+        scenarios: loadScenarios(runRoot), // for the person only: no role is ever given this answer
         chainOf: (() => { const c = chainOf(runRoot); return c ? { review: path.basename(c.reviewRoot), n: c.n, total: c.total } : null; })(),
         rules: (() => { try { return (JSON.parse(fs.readFileSync(path.join(runRoot, 'loop', 'context.json'), 'utf8')) as LoopContext).rules ?? []; } catch { return []; } })(),
         explain: explainRun(readState(runRoot), runBrief(runRoot).status, g ? tail(g.log, 60) : null, leftToCheck(runRoot, readState(runRoot))),

@@ -55,6 +55,7 @@ import { dispatchTeam } from './dispatchRun.ts';
 import { commitAll, ensureRepo, headOf } from './gitOps.ts';
 import { builtOver, isInspection } from './nextRun.ts';
 import { runFolder } from './workCopy.ts';
+import { parseScenarios, scenariosPath } from './scenarios.ts';
 import { reviewersOf } from './review.ts';
 import { answerChat } from './chat.ts';
 import { answerConsult } from './consult.ts';
@@ -88,6 +89,8 @@ const USAGE = `usage:
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
               [--playbook build|quick-fix|auto] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
+              [--scenarios | --scenarios-from FILE | --no-scenarios]  (usage scenarios no builder sees, written before round 1 from the
+              specification alone and tried by the auditor; FILE: those of another run, its loop/scenarios.json; on by itself for auto)
               [--protect PATH ...]  (files the roles may not change: put back before every commit)
               [--own-branch]  (work on a new branch studio/<id>, made from the current one)
               [--in-copy]  (work in a copy of the folder, on studio/<id>; the folder takes it in when the person says so)
@@ -166,7 +169,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, 'in-copy': { type: 'boolean' }, 'same-copy': { type: 'string' }, protect: { type: 'string', multiple: true }, 'build-cmd': { type: 'string' }, 'audit-again': { type: 'string' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, 'in-copy': { type: 'boolean' }, scenarios: { type: 'boolean' }, 'no-scenarios': { type: 'boolean' }, 'scenarios-from': { type: 'string' }, 'same-copy': { type: 'string' }, protect: { type: 'string', multiple: true }, 'build-cmd': { type: 'string' }, 'audit-again': { type: 'string' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   vendor: { type: 'string' }, 'skills-root': { type: 'string' }, 'skill-build': { type: 'string', multiple: true }, 'skill-audit': { type: 'string', multiple: true },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
@@ -447,6 +450,8 @@ async function main(): Promise<number> {
       if (pb.settings.guard && !v['compare-base']) throw new Error(`the playbook "${pb.id}" checks which files changed: it needs --compare-base`);
       if (pb.settings.needsRequest && !v.request) throw new Error(`the playbook "${pb.id}" needs --request FILE (what to change)`);
       const single = !!v['single-builder'] || pb.settings.builder === 'single';
+      // Scenarios made for another run (to compare two ways of working on the same ones): checked before the run begins.
+      const givenScenarios = v['scenarios-from'] && !v['no-scenarios'] && !isInspection(pb.id) ? parseScenarios(fs.readFileSync(path.resolve(v['scenarios-from']), 'utf8')) : null;
       const esc = escalation(pb);
       if (esc) playbook(cat, esc.to); // the target must be usable
       const limits = {
@@ -486,7 +491,8 @@ async function main(): Promise<number> {
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           ...(pb.id === 'review' ? { reviewers: reviewersOf(v.reviewer).map((r) => r.id) } : {}),
-          playbook: pb.id, ...(pb.settings.approach && single ? { approach: pb.settings.approach } : {}), ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
+          playbook: pb.id, ...(pb.settings.approach && single ? { approach: pb.settings.approach } : {}),
+          ...(!isInspection(pb.id) && !v['no-scenarios'] && (v.scenarios || v['scenarios-from'] || pb.settings.scenarios) ? { scenarios: true } : {}), ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
           ...(v['own-branch'] || freshCopy ? { ownBranch: true } : {}), ...(copyOf ? { copyOf } : {}), ...(guarded?.length ? { protect: guarded } : {}), ...(v['build-cmd'] ? { buildCmd: v['build-cmd'] } : {}),
           ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}), ...(v['host-tests'] && v['test-cmd'] ? { hostTests: true } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
@@ -498,6 +504,7 @@ async function main(): Promise<number> {
           ...(v.screen === 'agent-screen' ? { screen: 'agent-screen' as const } : {}),
         },
       });
+      if (givenScenarios) fs.writeFileSync(scenariosPath(dir.root), JSON.stringify(givenScenarios, null, 2) + '\n'); // in the run folder, where no role can read
     } catch (e) {
       if (freshCopy) fs.rmSync(freshCopy, { recursive: true, force: true }); // a run that never began leaves no copy
       throw e;

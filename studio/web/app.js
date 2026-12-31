@@ -122,7 +122,7 @@ const ago = (t) => {
 const stateWord = (x) => h('span', { class: `state t-${x.tone}` }, h('i', { class: 'state-dot' }), x.word);
 /** How one group's run of a fix chain ended; the chain keeps only the bare status. */
 const statusWord = (status) => stateWord(status === 'done' ? { tone: 'ok', word: '完了' } : status === 'running' ? { tone: 'work', word: '実行中' } : status === 'waiting' ? { tone: 'you', word: '答え待ち' } : status === 'new' ? { tone: 'idle', word: '未開始' } : { tone: 'stop', word: '停止' });
-const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', dissent: '反証役', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び',
+const ROLE = { dispatch: '振り分け役', build: '作る役', plan: '設計', code: 'コーディング', fix: '指摘の修正', council: '評議会', dissent: '反証役', chair: '議長', audit: '監査', 'lens-code-review': 'コードレビュー', 'lens-spec-review': '仕様レビュー', scenarios: '利用場面', research: '外部調査', inspect: '点検', verify: '指摘の確認', learn: '学び',
   'review-code': 'レビュー: コード全般', 'review-errors': 'レビュー: エラー処理', 'review-tests': 'レビュー: テスト', 'review-types': 'レビュー: 型の設計', 'review-comments': 'レビュー: コメント' };
 const roleName = (r) => ROLE[r] || r;
 /** One place in a group of roles that work side by side: "委員 A の最初の答え", "指摘の確認 2". */
@@ -542,7 +542,7 @@ async function runView(show, name, id, tab = '') {
     const line = pipeline(s, b.active, running, d.models, d.efforts, { key: chosen, drawn, panel: await roleWork(), press: (key) => { openStop.set(stopKey, chosen === key ? null : key); render(); } });
     // Work that has no stop on the line (a run that has only just begun) keeps a section of its own.
     const loose = running && !liveCouncil ? roles.filter((x) => !drawn.has(x.log)) : [];
-    show(top, looking, chainNote(name, d.chainOf), heldCard(s?.held), after?.why, d.work && !d.stoppable && (b.status === 'done' || toCheck) ? branchCard(name, id, d.work, toCheck) : null, d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable && b.status !== 'done' && !toCheck ? branchCard(name, id, d.work) : null,
+    show(top, looking, chainNote(name, d.chainOf), heldCard(s?.held), after?.why, d.work && !d.stoppable && (b.status === 'done' || toCheck) ? branchCard(name, id, d.work, toCheck) : null, d.report && !d.stoppable ? reportCard(d.report, b.status, toCheck ? d.explain : null) : null, scenariosCard(d.scenarios), d.stoppable ? null : productCard(name, id, d.product), d.work && !d.stoppable && b.status !== 'done' && !toCheck ? branchCard(name, id, d.work) : null,
       d.fixes?.work ? branchCard(name, d.fixes.workRun, d.fixes.work) : null, d.fixes?.chain ? fixProgressCard(name, id, d, ins) : null, d.stoppable || !d.project ? null : await nodeCard(name), d.questions && d.questions.length && !d.stoppable && !starting ? questionsCard(name, id, d.questions, isInspect(s)) : null, line, ins ? inspectionCard(ins, s.config.playbook === 'review' ? '全体レビューの結果' : undefined) : null,
       isInspect(s) && s.final?.kind === 'done' && d.fixes?.groups && !d.stoppable ? fixCard(name, id, s, d, ins, d.pay.run) : null, ...loose.map((act) => activityCard(name, id, act, seatOf(act), roles.length > 1, d.skills.seats.find((x) => x.log === act.log))), after?.steps);
     return d.pending ? 1000 : running || d.stoppable || starting || d.fixes?.chain?.running ? 4000 : 15000;
