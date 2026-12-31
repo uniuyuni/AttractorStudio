@@ -54,6 +54,7 @@ import { escalation, loadCatalog, playbook } from './catalog.ts';
 import { dispatchTeam } from './dispatchRun.ts';
 import { commitAll, ensureRepo, headOf } from './gitOps.ts';
 import { builtOver, isInspection } from './nextRun.ts';
+import { runFolder } from './workCopy.ts';
 import { reviewersOf } from './review.ts';
 import { answerChat } from './chat.ts';
 import { answerConsult } from './consult.ts';
@@ -89,6 +90,7 @@ const USAGE = `usage:
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
               [--protect PATH ...]  (files the roles may not change: put back before every commit)
               [--own-branch]  (work on a new branch studio/<id>, made from the current one)
+              [--in-copy]  (work in a copy of the folder, on studio/<id>; the folder takes it in when the person says so)
               [--compare-base]  (the auditor also gets the starting version as .base/: for fixing an existing project)
               [--skills-root DIR --skill-build NAME... --skill-audit NAME...]  (approved skills of the library DIR/skills)
               [--test-cmd CMD]  (with --compare-base and --vm: the studio runs CMD once on the starting version in a VM
@@ -164,7 +166,7 @@ const OPTIONS = {
   'max-cost': { type: 'string' }, 'timeout-min': { type: 'string' }, 'total-min': { type: 'string' },
   'allow-read': { type: 'string', multiple: true }, 'require-cmd': { type: 'string', multiple: true }, toolkit: { type: 'string', multiple: true }, update: { type: 'boolean' },
   log: { type: 'string' }, out: { type: 'string' }, round: { type: 'string', default: '1' },
-  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, protect: { type: 'string', multiple: true }, 'build-cmd': { type: 'string' }, 'audit-again': { type: 'string' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
+  playbook: { type: 'string' }, 'test-cmd': { type: 'string' }, 'host-tests': { type: 'boolean' }, 'compare-base': { type: 'boolean' }, 'own-branch': { type: 'boolean' }, 'in-copy': { type: 'boolean' }, 'same-copy': { type: 'string' }, protect: { type: 'string', multiple: true }, 'build-cmd': { type: 'string' }, 'audit-again': { type: 'string' }, request: { type: 'string' }, reviewer: { type: 'string', multiple: true }, expect: { type: 'string' }, team: { type: 'string' }, project: { type: 'string' },
   vendor: { type: 'string' }, 'skills-root': { type: 'string' }, 'skill-build': { type: 'string', multiple: true }, 'skill-audit': { type: 'string', multiple: true },
   k: { type: 'string' }, label: { type: 'string' }, seed: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' },
 } as const;
@@ -366,10 +368,19 @@ async function main(): Promise<number> {
   // These two write a log that is read later: every line says when.
   if (cmd === 'loop' || cmd === 'fix-chain') { const say = console.log; console.log = (...a: unknown[]) => say(new Date().toLocaleString('sv-SE').slice(5), ...a); }
   if (cmd === 'loop') {
-    const workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
+    let workdir = fs.realpathSync(path.resolve(need(v.workdir, 'workdir')));
     const runsRoot = path.resolve(v['runs-root'] ?? defaultRunsRoot(workdir));
     const dir = openRunDir(runsRoot, v.id ?? newRunId());
     const letGo = holdRun(dir.root); // from here on nobody else can start or resume this run
+    // A run in a copy of the folder (workCopy.ts): made once, when the run is new; a run that goes on is in its copy already.
+    const begun = loadState(dir)?.config;
+    const place = runFolder({ folder: workdir, runsRoot, runId: dir.id, begun, inCopy: !!v['in-copy'] && !isInspection(v.playbook), sameAs: !begun && v['same-copy'] ? { id: v['same-copy'], config: loadState(openRunDir(runsRoot, v['same-copy']))?.config } : undefined });
+    workdir = place.workdir;
+    const { copyOf, fresh: freshCopy } = place;
+    if (freshCopy && copyOf) {
+      console.log(`working in a copy of ${copyOf.dir} (branch ${copyOf.branch}, commit ${copyOf.head.slice(0, 8)}): ${workdir}`);
+      if (place.left) console.log(`  ${place.left} uncommitted change(s) in the folder are not in the copy`);
+    }
     const roles = loadRoles(v.roles);
     const role = (m: string | undefined, a: string | undefined, d: RoleDefault) => {
       const model = m ?? v.model ?? d.model;
@@ -429,7 +440,7 @@ async function main(): Promise<number> {
     const going = guarded ? loadState(dir) : null;
     if (going && !going.final) { going.config.protect = guarded!; if (v['build-cmd']) going.config.buildCmd = v['build-cmd']; else delete going.config.buildCmd; saveState(dir, going); }
     if (!isInspection(loadState(dir)?.config.playbook ?? v.playbook) && isRunningStudio(workdir)) throw new Error(RUNNING_STUDIO);
-    if (!loadState(dir)) {
+    if (!loadState(dir)) try {
       const cat = loadCatalog();
       const pb = playbook(cat, v.playbook ?? 'build');
       if (pb.settings.runner === 'draft') throw new Error(`the playbook "${pb.id}" makes a draft for the person; start it with: studio define --project RUNS_ROOT --request F`);
@@ -476,7 +487,7 @@ async function main(): Promise<number> {
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           ...(pb.id === 'review' ? { reviewers: reviewersOf(v.reviewer).map((r) => r.id) } : {}),
           playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
-          ...(v['own-branch'] ? { ownBranch: true } : {}), ...(guarded?.length ? { protect: guarded } : {}), ...(v['build-cmd'] ? { buildCmd: v['build-cmd'] } : {}),
+          ...(v['own-branch'] || freshCopy ? { ownBranch: true } : {}), ...(copyOf ? { copyOf } : {}), ...(guarded?.length ? { protect: guarded } : {}), ...(v['build-cmd'] ? { buildCmd: v['build-cmd'] } : {}),
           ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}), ...(v['host-tests'] && v['test-cmd'] ? { hostTests: true } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),
           ...(esc ? { escalateTo: {
@@ -487,6 +498,9 @@ async function main(): Promise<number> {
           ...(v.screen === 'agent-screen' ? { screen: 'agent-screen' as const } : {}),
         },
       });
+    } catch (e) {
+      if (freshCopy) fs.rmSync(freshCopy, { recursive: true, force: true }); // a run that never began leaves no copy
+      throw e;
     }
     // The answer key of an inspection stays in the run folder, where no role can read it.
     if (v.expect) {

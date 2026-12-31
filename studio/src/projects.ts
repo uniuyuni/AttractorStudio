@@ -69,6 +69,8 @@ export interface ProjectOptions {
   protect?: string[];
   /** Each run that changes files works on a branch of its own. Absent = on the current branch. */
   ownBranch?: true;
+  /** Each run that changes files works in a copy of the folder (workCopy.ts), which takes the result in when the person says so. Absent = in the folder itself. */
+  workCopy?: true;
   /** Approved skills of the person's library (skillLibrary.ts) for the makers and for the auditor. */
   skills?: { build: string[]; audit: string[] };
   /** Rules (rules.ts) this project always or never uses; the others go by the files in the work folder. */
@@ -169,6 +171,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   for (const k of ['singleBuilder', 'specReview', 'codeReview', 'council'] as const) d[k] = d[k] === true;
   if (d.learn !== false) delete d.learn;
   if (d.ownBranch !== true) delete d.ownBranch;
+  if (d.workCopy !== true) delete d.workCopy;
   if (d.screen !== 'agent-screen') delete d.screen;
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
   if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('費用の上限は0より大きく100ドルまでにしてください');
@@ -491,7 +494,7 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   a.push(...toolArgs(o));
   a.push(...guestArgs(o));
   if (o.testCmd && !o.hostTests) a.push('--test-cmd', o.testCmd);
-  if (o.ownBranch) a.push('--own-branch');
+  a.push(...branchArgs(o));
   return a;
 }
 
@@ -513,7 +516,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   if (o.council === false) a.push('--no-council');
   a.push(...toolArgs(o));
   a.push(...guestArgs(o));
-  if (o.ownBranch) a.push('--own-branch');
+  a.push(...branchArgs(o));
   if (choice) {
     a.push('--playbook', choice.team.playbook, '--team', choice.teamFile);
     if (choice.requestFile) a.push('--request', choice.requestFile);
@@ -571,6 +574,9 @@ export function resumeArgs(workdir: string, runsRoot: string, runId: string, set
   const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options), ...protectArgs(p), ...buildArgs(p), '--tools-now', ...(settings ? [] : placeArgs(p.options))] : [])];
   return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs({ ...settings.options, roleMinutes: undefined })] : a;
 }
+/** Where a run that changes files commits: a copy of the folder (which has a branch of its own), a branch of its own, or the current branch. The cloud has its own copy. */
+export const worksInCopy = (o: ProjectOptions): boolean => o.workCopy === true && o.place !== 'cloud';
+export const branchArgs = (o: ProjectOptions): string[] => (worksInCopy(o) ? ['--in-copy'] : o.ownBranch ? ['--own-branch'] : []);
 /** `=`: a command may begin with a dash. */
 const buildArgs = (p: Project): string[] => (p.options.buildCmd ? [`--build-cmd=${p.options.buildCmd}`] : []);
 /** One empty entry = none: a resumed run takes the list as it is now, also when it was emptied. */

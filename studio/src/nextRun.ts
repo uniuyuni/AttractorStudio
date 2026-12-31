@@ -17,7 +17,7 @@ import { rolesArgs } from './roles.ts';
 import { execFileSync } from 'node:child_process';
 import { runGit } from './gitOps.ts';
 import { CATALOG_DIR, loadCatalog, playbook as activePlaybook, type Catalog, type Playbook } from './catalog.ts';
-import { guestArgs, inputsDir, laterRun, readState, ruleArgs, RUN_TAG, RUN_TAG_HELP, skillArgs, type Project } from './projects.ts';
+import { branchArgs, guestArgs, inputsDir, laterRun, readState, ruleArgs, RUN_TAG, RUN_TAG_HELP, skillArgs, type Project } from './projects.ts';
 import { REVIEWERS, reviewersOf } from './review.ts';
 import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
@@ -163,7 +163,7 @@ export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c:
   for (const t of o.toolkits ?? []) a.push('--toolkit', t);
   a.push(...guestArgs(o));
   if (o.learn === false) a.push('--no-learn');
-  if (o.ownBranch && !isInspection(pb.id)) a.push('--own-branch');
+  if (!isInspection(pb.id)) a.push(...branchArgs(o));
   if (o.testCmd && !o.hostTests && pb.settings.existing && !isInspection(pb.id)) a.push('--test-cmd', o.testCmd);
   return a;
 }

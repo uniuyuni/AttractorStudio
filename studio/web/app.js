@@ -373,7 +373,7 @@ function fixCard(name, id, s, d, ins, pay) {
     h('p', { class: 'small' }, many ? `「直す」を選んだ ${groups.flat().length} 件を ${groups.length} 組に分け、重いものから1組ずつ順に、最後まで自動で直します。同じファイルの指摘は、できるだけ同じ組にしています。` : `「直す」を選んだ ${groups.flat().length} 件を直します。`),
     many ? h('ol', { class: 'small' }, groups.map((g) => h('li', {}, groupTitles(g, ins).join(' ／ ')))) : null,
     h('p', { class: 'small muted' }, `${many ? '組ごとに、' : ''}指摘を再現してから最小の変更で直し、直す前は落ちて直したあとは通るテストを足します。別の役がレビューし、監査役が、再現しなくなったか、前に通っていたテストが通るか、ほかが変わっていないかを確かめます。変更が広がったときは新規構築の進め方へ自動で移ります。${many ? '直しきれない指摘があっても、直った分を残して次の組へ進みます。' : ''}作業フォルダが点検した版のままでないと始められません。` + payNote(pay)),
-    d.project.inPlace ? h('p', { class: 'small' }, d.project.options.ownBranch ? `専用のブランチを1本作って、${many ? '全部の組を' : ''}そこで直します。` : '今のブランチに直接コミットします。専用のブランチで直したいときは、プロジェクトの「実行する」の「作業フォルダの git」で選べます。') : null,
+    d.project.inPlace ? h('p', { class: 'small' }, d.project.options.workCopy && d.project.options.place !== 'cloud' ? `フォルダの写しを1つ作って、${many ? '全部の組を' : ''}その中で直します。元のフォルダには、終わってから「取り込む」を押すまで何も入りません。` : d.project.options.ownBranch ? `専用のブランチを1本作って、${many ? '全部の組を' : ''}そこで直します。` : '今のブランチに直接コミットします。専用のブランチで直したいときは、プロジェクトの「実行する」の「作業フォルダの git」で選べます。') : null,
     h('div', { class: 'row' }, h('span', {}, many ? '全部の組の合計の上限 $' : '上限 $'), cap, go));
 }
 

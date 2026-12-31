@@ -18,7 +18,7 @@ import { branchOf, changedSince, contains, headOf, isClean } from './gitOps.ts';
 import type { Finding, Severity, Verdict } from './inspect.ts';
 import { REOPENABLE, type LoopState } from './loopState.ts';
 import { builtOver } from './nextRun.ts';
-import { fixArgs, guiFile, readGui, readProject, readState, resumeArgs, runBrief, type GuiRun, type Project } from './projects.ts';
+import { fixArgs, guiFile, readGui, readProject, readState, resumeArgs, runBrief, worksInCopy, type GuiRun, type Project } from './projects.ts';
 import { atWork, holdRun } from './runLock.ts';
 
 /** Findings in one group: few enough for one builder to do each properly and for the auditor to redo each. */
@@ -133,15 +133,21 @@ export function recallHead(reviewRoot: string, c: FixChain): void {
   }
 }
 
-/** Why the next group cannot start from the work folder as it is now; null when it can. */
-export function folderProblem(workdir: string, c: FixChain): string | null {
+/** Where the groups work: the first group's copy once it has one (workCopy.ts), else the project's folder. */
+export function chainFolder(reviewRoot: string, c: FixChain, folder: string): string {
+  const first = readState(rootOf(reviewRoot, c.batches[0]!.runId))?.config;
+  return first?.copyOf ? first.workdir : folder;
+}
+
+/** Why the next group cannot start from the work folder as it is now; null when it can. `copy`: the first group works in a copy of the last commit. */
+export function folderProblem(workdir: string, c: FixChain, copy = false): string | null {
   const first = !c.head;
   let head = '';
   try { head = headOf(workdir); } catch { /* no commit */ }
   if (first && head !== c.baseCommit) return `作業フォルダが、点検した版（${c.baseCommit.slice(0, 8)}）から変わっています。もう一度点検してから直してください`;
   if (!first && branchOf(workdir) !== c.branch) return `作業フォルダが、直しているブランチ「${c.branch ?? 'なし'}」にいません。切り替えてから続けてください`;
   if (!first && !contains(workdir, c.head!)) return `前の組の修正（${c.head!.slice(0, 8)}）が、作業フォルダの今の版に入っていません`;
-  if (!isClean(workdir)) return '作業フォルダに未コミットの変更があります。コミットするか、元に戻してから始めてください';
+  if (!(first && copy) && !isClean(workdir)) return '作業フォルダに未コミットの変更があります。コミットするか、元に戻してから始めてください';
   return null;
 }
 
@@ -191,11 +197,13 @@ async function workThrough(reviewRoot: string, c: FixChain, deps: ChainDeps): Pr
       } else {
         const left = c.capUsd - spentOn(reviewRoot, c);
         if (left < MIN_BATCH_USD) return stop('cost', `全体の上限 $${c.capUsd} に届いたので、${label}からは始めていません`);
-        const bad = folderProblem(p.workdir, c);
+        const wd = chainFolder(reviewRoot, c, p.workdir);
+        const bad = folderProblem(wd, c, worksInCopy(p.options));
         if (bad) return stop('folder', bad);
-        // Only the first group makes the branch; the others go on in it.
-        const own: Project = i ? { ...p, options: { ...p.options, ownBranch: undefined } } : p;
+        // Only the first group makes the branch (and the copy, when the project works in copies); the others go on in it.
+        const own: Project = i ? { ...p, workdir: wd, options: { ...p.options, ownBranch: undefined, workCopy: undefined } } : p;
         args = fixArgs(own, prepareFix(reviewRoot, { n: i + 1, runId: b.runId, ids: b.ids }), Math.round(left * 100) / 100);
+        if (i && wd !== p.workdir) args.push('--same-copy', c.batches[0]!.runId);
       }
       deps.log(`group ${i + 1}/${c.batches.length} (${b.ids.join(', ')}): ${s ? 'resuming' : 'starting'} ${b.runId}`);
       await deps.start(runRoot, args);
@@ -205,12 +213,13 @@ async function workThrough(reviewRoot: string, c: FixChain, deps: ChainDeps): Pr
       if (!s.final) return stop('stopped', `${label}の途中で止まりました`, b.runId);
       const good = goodOf(s);
       // A group that is over is passed by next time, also after a stop here: the next one must know it is not the first.
-      if (over(s) && good) { c.branch = branchOf(p.workdir); c.head = good; }
+      const wd = chainFolder(reviewRoot, c, p.workdir);
+      if (over(s) && good) { c.branch = branchOf(wd); c.head = good; }
       if (!over(s) || s.final.reason === 'safety') return stop('run', `${label}が止まりました。その実行の画面に理由と次の操作があります`, b.runId);
       deps.log(`group ${i + 1}/${c.batches.length}: ${s.final.kind} (${s.final.reason})`);
       // Work that no audit has accepted must not become the ground the next group is compared with.
-      if (s.final.kind !== 'done' && good && changedSince(p.workdir, good).length) return stop('unchecked', `${label}が、監査の済んでいない変更を残して終わりました。中身を確かめてから続けてください`, b.runId);
-      c.branch = branchOf(p.workdir); c.head = headOf(p.workdir); saveChain(reviewRoot, c);
+      if (s.final.kind !== 'done' && good && changedSince(wd, good).length) return stop('unchecked', `${label}が、監査の済んでいない変更を残して終わりました。中身を確かめてから続けてください`, b.runId);
+      c.branch = branchOf(wd); c.head = headOf(wd); saveChain(reviewRoot, c);
     }
   }
   deps.log('all groups are over');

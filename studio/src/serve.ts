@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   checkOptions, createBlank, createProject, setTitle, inputsDir, type Project, defaultOptions, updateOptions, fixArgs, guiFile, isAlive, workingOn, listProjects, loopArgs, nextRunId, readProject, readRunFile,
-  readGui, readState, resumeArgs, roleEfforts, roleModels, laterRun, runBrief, runFiles, runningPid, tail, type GuiRun, type NewProject, type ProjectBrief,
+  readGui, readState, resumeArgs, roleEfforts, roleModels, laterRun, runBrief, runFiles, runningPid, tail, type GuiRun, type NewProject, type ProjectBrief, worksInCopy,
 } from './projects.ts';
 import { readLook, saveLook } from './look.ts';
 import { attentionOf, payInfo } from './overview.ts';
@@ -35,10 +35,11 @@ import { archiveProject, deleteArchive, deleteProject, listArchives, projectPart
 import { lockState } from './runLock.ts';
 import { pressView, savePress } from './press.ts';
 import { saveStop, situationOf } from './situation.ts';
-import { chainAlive, chainGui, chainLog, chainOf, chainPid, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, recallHead, saveChain } from './fixChain.ts';
+import { chainAlive, chainFolder, chainGui, chainLog, chainOf, chainPid, chainView, folderProblem, groupFindings, newChain, nextIsNew, readChain, recallHead, saveChain } from './fixChain.ts';
 import { askCloud, cloudProblems, cloudView, needsMac, openFollows, readFollow } from './cloud.ts';
 import { chosenIn } from './fixFromInspection.ts';
 import { gitCheck } from './gitOps.ts';
+import { takeFromCopy, type CopyOf } from './workCopy.ts';
 import { aside } from './aside.ts';
 import { branchWork, goBack, mainBranch, push, takeIn, type BranchWork, type Taken } from './branchWork.ts';
 import { readingOnce } from './once.ts';
@@ -249,18 +250,22 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
   // A project in the person's own folder: before anything that may commit there, its git state must be safe, and what
   // needs accepting (uncommitted work, possible secrets, being behind) must have been accepted for exactly this state.
   const gitAckFile = (runsRoot: string) => path.join(inputsDir(runsRoot), 'git-ack.json');
+  const inCopy = (p: Project) => worksInCopy(p.options);
   const noFolder = (p: Project) => new HttpError(409, `作業フォルダが見つかりません: ${p.workdir}`);
-  const gitState = (p: Project) => { try { return gitCheck(p.workdir, p.options.ownBranch); } catch { throw noFolder(p); } };
+  const gitState = (p: Project) => { try { return gitCheck(p.workdir, p.options.ownBranch, inCopy(p)); } catch { throw noFolder(p); } };
   /**
    * The branch a finished run worked on, and the one to take it into: where the studio made it from (this run or an
    * earlier one of the project that made it), else main.
    */
-  const workArgs = (runRoot: string): [string, string, string | null] | null => {
+  const workArgs = (runRoot: string): [string, string, string | null, CopyOf | undefined] | null => {
     const s = readState(runRoot);
     if (!s?.final || !s.branch || !s.attempts?.length) return null;
     const runs = path.dirname(runRoot);
     const from = s.fromBranch ?? fs.readdirSync(runs).map((id) => readState(path.join(runs, id))).find((x) => x?.fromBranch && x.branch === s.branch)?.fromBranch ?? mainBranch(s.config.workdir);
-    return [s.config.workdir, s.branch, from];
+    // A run in a copy: its branch is in the copy until the person's folder took it in, and in that folder from then on.
+    const of = s.config.copyOf;
+    if (of) return fs.existsSync(takenFile(runRoot)) ? [of.dir, s.branch, of.branch, undefined] : [s.config.workdir, s.branch, from, of];
+    return [s.config.workdir, s.branch, from, undefined];
   };
   const workView = (runRoot: string, w: BranchWork | null) => {
     if (!w) return null;
@@ -608,7 +613,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
         if (there) throw new HttpError(409, `${there.runId} という実行がもうあります。そちらを開いて続けてください`);
       }
       // A group that was cut off has its own half-done work in the folder; a new one needs a folder it can start from.
-      const bad = nextIsNew(runRoot, chain) ? folderProblem(p.workdir, chain) : null;
+      const bad = nextIsNew(runRoot, chain) ? folderProblem(chainFolder(runRoot, chain, p.workdir), chain, worksInCopy(p.options)) : null;
       if (bad) throw new HttpError(409, bad);
       gitGate(runsRoot);
       skillGate(p);
@@ -723,10 +728,10 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const runsRoot = runsRootOf(q.get('project'));
       const p = readProject(runsRoot);
       if (!p?.inPlace) return { inPlace: false };
-      const check = await aside('gitCheck', p.workdir, p.options.ownBranch).catch(() => { throw noFolder(p); });
+      const check = await aside('gitCheck', p.workdir, p.options.ownBranch, inCopy(p)).catch(() => { throw noFolder(p); });
       let ack: { fingerprint?: string; at?: string } | null = null;
       try { ack = JSON.parse(fs.readFileSync(gitAckFile(runsRoot), 'utf8')); } catch { /* none */ }
-      return { inPlace: true, workdir: p.workdir, ownBranch: p.options.ownBranch === true, check, accepted: !check.confirm.length || ack?.fingerprint === check.fingerprint };
+      return { inPlace: true, workdir: p.workdir, ownBranch: p.options.ownBranch === true, workCopy: p.options.workCopy === true, cloud: p.options.place === 'cloud', check, accepted: !check.confirm.length || ack?.fingerprint === check.fingerprint };
     },
     'POST /api/git-ack': (_q, b) => {
       const runsRoot = runsRootOf(b?.project);
@@ -745,16 +750,19 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       const w = workOf(runRoot);
       if (!w?.from) throw new HttpError(409, 'この実行のブランチか、取り込む先のブランチが見つかりません');
       if (b?.action !== 'back' && b?.action !== 'merge') throw new HttpError(400, '操作の指定が正しくありません');
-      const dir = readState(runRoot)!.config.workdir;
+      const s = readState(runRoot)!;
+      const dir = s.config.workdir;
       try {
-        if (b.action === 'back') { goBack(dir, w); return { ok: true }; }
+        if (b.action === 'back') { if (s.config.copyOf) throw new Error('写しで作業した実行には、戻すブランチがありません'); goBack(dir, w); return { ok: true }; }
         // What is taken in is what the person was shown, and an unchecked version only when they said so.
         if (b.head !== w.head || b.fromHead !== w.fromHead) throw new Error('表示した後にブランチが変わりました。画面を新しくして、もう一度確かめてください');
         if (w.taken) throw new Error('この変更は、もう取り込んであります');
         if (!w.checked && b.unchecked !== true) throw new Error('この実行は完了していません。まだ確かめていない変更が入ります');
         const ask = path.join(runRoot, 'loop', 'request.md');
         const line = fs.existsSync(ask) ? fs.readFileSync(ask, 'utf8').split('\n').find((l) => l.trim() && !l.startsWith('#'))?.trim().slice(0, 200) : '';
-        const taken = takeIn(dir, w, { squash: b.squash === true, message: `studio: ${path.basename(runRoot)}${line ? `\n\n${line}` : ''}` });
+        const message = `studio: ${path.basename(runRoot)}${line ? `\n\n${line}` : ''}`;
+        // From a copy: the branch comes over into the person's folder first (nothing of theirs moves), then as always.
+        const taken = s.config.copyOf ? takeFromCopy(dir, s.config.copyOf, w, { squash: b.squash === true, message }) : takeIn(dir, w, { squash: b.squash === true, message });
         fs.writeFileSync(takenFile(runRoot), JSON.stringify({ ...taken, at: new Date().toISOString() }, null, 2) + '\n');
         return { ok: true };
       } catch (e) { throw new HttpError(409, (e as Error).message.trim()); }
@@ -765,7 +773,7 @@ export function createServer(o: ServeOptions): { server: http.Server; token: str
       freeOrThrow(path.dirname(path.dirname(runRoot)));
       const t = workOf(runRoot)?.pushes.find((x) => x.branch === b?.branch);
       if (!t || t.head !== b?.head || t.remote !== b?.remote || t.url !== b?.url || t.remoteBranch !== b?.remoteBranch) throw new HttpError(409, '表示した後に、ブランチか送り先が変わりました。画面を新しくして、もう一度確かめてください');
-      try { return { said: await push(readState(runRoot)!.config.workdir, t) }; } catch (e) { throw new HttpError(409, (e as Error).message.trim()); }
+      try { return { said: await push(workArgs(runRoot)![0], t) }; } catch (e) { throw new HttpError(409, (e as Error).message.trim()); }
     },
     'POST /api/project-title': (_q, b) => {
       try { return setTitle(runsRootOf(b?.project), b?.title); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, (e as Error).message); }

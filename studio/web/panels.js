@@ -460,6 +460,10 @@ async function gitCard(name) {
   const own = h('input', { type: 'checkbox', checked: g.ownBranch, onchange: async () => {
     try { await api('POST', '/api/project-options', { project: name, options: { ownBranch: own.checked } }); render(); } catch (e) { own.checked = g.ownBranch; msg.textContent = e.message; msg.className = 'err'; }
   } });
+  const copy = h('input', { type: 'checkbox', checked: g.workCopy, onchange: async () => {
+    try { await api('POST', '/api/project-options', { project: name, options: { workCopy: copy.checked } }); render(); } catch (e) { copy.checked = g.workCopy; msg.textContent = e.message; msg.className = 'err'; }
+  } });
+  const inCopy = g.workCopy && !g.cloud;
   const files = (title, list) => list.length ? h('details', { 'data-key': `git|${name}|${title}` }, h('summary', { class: 'small' }, `${title}（${list.length} 件）`),
     h('pre', {}, list.slice(0, 200).join('\n') + (list.length > 200 ? `\n…ほか ${list.length - 200} 件` : ''))) : null;
   const accept = c.confirm.length && !c.blocking.length && !g.accepted ? h('button', { class: 'primary', onclick: async () => {
@@ -469,8 +473,11 @@ async function gitCard(name) {
   const ok = !c.blocking.length && (!c.confirm.length || g.accepted);
   return h('div', { class: `card ${ok ? '' : 'ask'}` },
     h('div', { class: 'row spread' }, h('h2', {}, '作業フォルダの git'), h('button', { class: 'quiet', onclick: () => render() }, '確かめ直す')),
-    h('p', { class: 'small muted' }, `${g.workdir} を写さずに使っています。コードを変える実行は、始める前と区切りごとにこのフォルダへコミットし、後退した巡は戻します（戻す前に、studio が作っていない変更は refs/studio/kept/ に残します）。実行中はこのフォルダで作業したり、ブランチを切り替えたりしないでください。`),
-    h('label', { class: 'check' }, own, 'コードを変える実行は、専用のブランチ（studio/<実行の名前>）を作って作業する（次の実行から。点検と全体レビューでは作りません）'),
+    h('p', { class: 'small muted' }, inCopy ? `コードを変える実行は、${g.workdir} の最後のコミットの写しで作業します。このフォルダには、実行が終わってから「取り込む」を押すまで何も入らないので、実行中もここで作業を続けられます。`
+      : `${g.workdir} を写さずに使っています。コードを変える実行は、始める前と区切りごとにこのフォルダへコミットし、後退した巡は戻します（戻す前に、studio が作っていない変更は refs/studio/kept/ に残します）。実行中はこのフォルダで作業したり、ブランチを切り替えたりしないでください。`),
+    h('label', { class: 'check' }, copy, 'コードを変える実行は、このフォルダの写しで作業し、終わってからここへ取り込む（次の実行から。点検と全体レビューでは作りません）'),
+    g.workCopy && g.cloud ? h('p', { class: 'small muted' }, 'クラウドで動かす設定のあいだは、クラウドの側が写しになるので、この設定は使いません。') : null,
+    inCopy ? null : h('label', { class: 'check' }, own, 'コードを変える実行は、専用のブランチ（studio/<実行の名前>）を作って作業する（次の実行から。点検と全体レビューでは作りません）'),
     h('p', { class: 'small' }, head),
     c.blocking.length ? h('div', {}, h('p', { class: 'err' }, '始められません:'), h('ul', {}, c.blocking.map((x) => h('li', { class: 'err' }, x)))) : null,
     c.confirm.length ? h('div', {}, h('p', { class: g.accepted ? 'small muted' : 'warn' }, g.accepted ? '次のことは確認済みです:' : '始める前に確認してください:'), h('ul', {}, c.confirm.map((x) => h('li', { class: 'small' }, x)))) : null,

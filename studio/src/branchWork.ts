@@ -32,6 +32,27 @@ export interface BranchWork {
   commits: number; behind: number;
   size: ChangeSize;
   pushes: PushTarget[];
+  /** The run worked in a copy (workCopy.ts) and its branch is not in the person's folder yet: how that folder is now. */
+  origin?: Origin;
+}
+
+/** The folder a copy was made of, as far as taking the copy's work in goes. */
+export interface Origin {
+  dir: string; copy: string; branch: string;
+  /** False: the folder or its branch is gone. */
+  there: boolean;
+  current: string | null; clean: boolean;
+  /** Commits its branch got since the copy was made. */
+  behind: number;
+}
+
+export function originNow(copy: string, of: { dir: string; branch: string; head: string }): Origin {
+  const gone: Origin = { dir: of.dir, copy, branch: of.branch, there: false, current: null, clean: true, behind: 0 };
+  try {
+    const head = fs.existsSync(path.join(of.dir, '.git')) ? refHead(of.dir, `refs/heads/${of.branch}`) : null;
+    if (!head) return gone;
+    return { ...gone, there: true, current: branchOf(of.dir), clean: isClean(of.dir), behind: Number(git(of.dir, ['rev-list', '--count', `${of.head}..${head}`])) };
+  } catch { return gone; }
 }
 
 /** As the person's own git: their settings (sign-in helper, address rewrites) count here, unlike in the studio's own commits. */
@@ -68,7 +89,7 @@ export function pushTarget(dir: string, branch: string): PushTarget | null {
 }
 
 /** The branch as it is now; null when it is gone. */
-export function branchWork(dir: string, name: string, from: string | null): BranchWork | null {
+export function branchWork(dir: string, name: string, from: string | null, of?: { dir: string; branch: string; head: string }): BranchWork | null {
   try {
     const head = refHead(dir, `refs/heads/${name}`);
     if (!head) return null;
@@ -79,6 +100,7 @@ export function branchWork(dir: string, name: string, from: string | null): Bran
       name, head, from: fromHead ? into : null, fromHead, current: branchOf(dir), clean: isClean(dir), commits: commits!, behind: behind!,
       size: fromHead ? changeSize(dir, `${fromHead}...${head}`) : { files: 0, added: 0, removed: 0 },
       pushes: [fromHead ? into! : null, name].flatMap((b) => { const t = b && pushTarget(dir, b); return t && (t.ahead || t.isNew) ? [t] : []; }),
+      ...(of ? { origin: originNow(dir, of) } : {}),
     };
   } catch { return null; }
 }

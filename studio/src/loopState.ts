@@ -62,6 +62,8 @@ export interface LoopConfig {
   /** The playbook this run follows (catalog/playbooks); absent = build. */
   /** Work on a branch of its own (studio/<run id>), made from the current one before the first commit. */
   ownBranch?: boolean;
+  /** The run works in a copy of this folder (workCopy.ts); `workdir` is the copy. */
+  copyOf?: import('./workCopy.ts').CopyOf;
   playbook?: string;
   /** Where the run moves on its own when its work grows (e.g. a quick fix that turns out large); cleared once used. */
   escalateTo?: { to: string; changedFilesOver: number; build: RoleConfig; coder: RoleConfig; council?: LoopConfig['council'] };
