@@ -36,6 +36,10 @@ export interface LedgerEntry {
     playbook?: string;
     /** Moves between playbooks during the run, "from->to: reason". */
     switches?: string[];
+    /** The builder chose its own way (playbook setting approach: free). */
+    approach?: 'free';
+    /** What that builder wrote about its way, per attempt ("r1: …"): the material for learning which ways work. */
+    approachNotes?: string[];
   };
   outcome: 'done' | 'aborted' | 'unfinished';
   reason: string;
@@ -84,6 +88,7 @@ export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Au
       limits: s.config.limits, promptsSha: prompts, ...(context ? { context } : {}),
       playbook: s.switches?.[0]?.from ?? s.config.playbook ?? 'build',
       ...(s.switches?.length ? { switches: s.switches.map((w) => `${w.from}->${w.to}: ${w.reason}`) } : {}),
+      ...(s.config.approach ? { approach: s.config.approach, approachNotes: s.attempts.filter((a) => a.approach).map((a) => `r${a.round}${a.attempt > 1 ? `-a${a.attempt}` : ''}: ${a.approach}`) } : {}),
     },
     outcome: s.final ? s.final.kind : 'unfinished', reason: s.final?.reason ?? 'unfinished',
     rounds: new Set(s.attempts.map((a) => a.round)).size,

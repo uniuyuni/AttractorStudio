@@ -40,6 +40,8 @@ export interface RunReport {
   unchecked: string[];
   /** Steps that did not come to their end, and were not made again. */
   gaps: string[];
+  /** How the builder went about it, round by round, in its own words (the おまかせ playbook only). */
+  approach?: string[];
   /** False = an audit from before `forPerson`: `left`, `fixed` and `evidence` are in the auditor's own words (English). */
   plain: boolean;
   change: (ChangeSize & { commit: string }) | null;
@@ -93,7 +95,7 @@ export function runReport(runRoot: string, s: LoopState | null): RunReport | nul
       fixed: p?.fixed ?? (audit.followUps ?? []).filter((f) => f.status === 'fixed').map((f) => f.finding),
       left: p?.left ?? audit.findings.map((f) => `［${SEV_JA[f.severity]}］${f.text}`),
       unchecked: p?.unchecked ?? items.filter((i) => i.verdict === 'unverifiable').map((i) => i.text),
-      gaps: gapsOf(s), plain: !!p, change, costUsd: s.costUsd, rounds: s.accepted.round, minutes: Math.round(s.elapsedMs / 60_000), auditFile: s.accepted.auditFile,
+      gaps: gapsOf(s), ...(s.config.approach ? { approach: s.attempts.filter((a) => a.approach && a.round <= s.accepted!.round).map((a) => `${a.round}巡目${a.attempt > 1 ? '（やり直し）' : ''}: ${a.approach}`) } : {}), plain: !!p, change, costUsd: s.costUsd, rounds: s.accepted.round, minutes: Math.round(s.elapsedMs / 60_000), auditFile: s.accepted.auditFile,
       blocking: audit.findings.filter((f) => f.severity !== 'minor' && !f.beyondSpec).length,
     };
   } catch { return null; }

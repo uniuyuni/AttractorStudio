@@ -86,7 +86,7 @@ const USAGE = `usage:
               [--host-tests]  (with --test-cmd, macOS: the studio runs CMD for the roles, confined, outside their sandbox)
               [--screen agent-screen]  (GUI checks on a virtual display of this Mac instead; needs the app Agent Screen)
               [--spec-review] [--code-review]  (advisory reviews with the vendored procedures: spec before round 1, code beside each audit)
-              [--playbook build|quick-fix] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
+              [--playbook build|quick-fix|auto] [--request F]  (how the run goes, catalog/playbooks; a quick fix needs a written
               request, is built by one coder and audited, and moves to build on its own when it grows) [--team F] (kept with the run)
               [--protect PATH ...]  (files the roles may not change: put back before every commit)
               [--own-branch]  (work on a new branch studio/<id>, made from the current one)
@@ -486,7 +486,7 @@ async function main(): Promise<number> {
           lenses: { specReview: !!v['spec-review'], codeReview: !!v['code-review'] },
           council: v['no-council'] || pb.settings.council === false ? { off: true } : roles.council,
           ...(pb.id === 'review' ? { reviewers: reviewersOf(v.reviewer).map((r) => r.id) } : {}),
-          playbook: pb.id, ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
+          playbook: pb.id, ...(pb.settings.approach && single ? { approach: pb.settings.approach } : {}), ...(pb.settings.guard ? { guard: pb.settings.guard } : {}),
           ...(v['own-branch'] || freshCopy ? { ownBranch: true } : {}), ...(copyOf ? { copyOf } : {}), ...(guarded?.length ? { protect: guarded } : {}), ...(v['build-cmd'] ? { buildCmd: v['build-cmd'] } : {}),
           ...(v['compare-base'] ? { baseline: startingVersion(workdir) } : {}), ...(v['test-cmd'] ? { testCmd: v['test-cmd'] } : {}), ...(v['host-tests'] && v['test-cmd'] ? { hostTests: true } : {}),
           ...(v['no-questions'] ? { askPerson: false } : {}), ...(v['no-learn'] ? { learn: false } : {}), ...(v['no-research'] ? { research: false } : {}),

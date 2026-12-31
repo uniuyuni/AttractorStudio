@@ -10,7 +10,7 @@ import { renderCriteria } from './criteria.ts';
 import { passIds } from './judge.ts';
 
 export const PROMPTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'prompts');
-export type TemplateName = 'builder-first' | 'builder-next' | 'auditor';
+export type TemplateName = 'builder-first' | 'builder-next' | 'builder-auto-first' | 'builder-auto-next' | 'auditor';
 
 /** Throws if the template uses a variable that was not given, or if a given variable is unused. */
 export function renderTemplate(template: string, vars: Record<string, string>): string {
@@ -59,17 +59,19 @@ export interface RoundPromptInput {
   hasBase?: boolean;
   /** The studio's check of the playbook's file rule (nextRun.ts guardNote), for criterion G1. */
   guardNote?: string;
+  /** The builder decides how to work (playbook setting approach: free). */
+  free?: boolean;
   templatesDir?: string;
 }
 
 export function builderPrompt(i: RoundPromptInput): string {
   const dir = i.templatesDir;
   const crit = renderCriteria(i.criteria);
-  if (!i.prevAudit) return renderTemplate(loadTemplate('builder-first', dir), { spec: i.spec, criteria: crit });
+  if (!i.prevAudit) return renderTemplate(loadTemplate(i.free ? 'builder-auto-first' : 'builder-first', dir), { spec: i.spec, criteria: crit });
   const redo = i.regressed?.length
     ? `\n## This is a REDO\nYour previous attempt at this round was reverted because it broke items that had passed: ${i.regressed.join(', ')}. Start again from the restored files and do not touch what those items depend on.\n`
     : '';
-  return renderTemplate(loadTemplate('builder-next', dir), {
+  return renderTemplate(loadTemplate(i.free ? 'builder-auto-next' : 'builder-next', dir), {
     spec: i.spec, criteria: crit, previousRound: String(i.round - 1),
     previousAudit: '```json\n' + JSON.stringify(i.prevAudit, null, 2) + '\n```',
     passingIds: passIds(i.prevAudit).join(', ') || '(none)', redoNote: redo,

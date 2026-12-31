@@ -127,7 +127,7 @@ export function prepareNextRun(p: Project, n: NextRun, runId: string, c: Catalog
   fs.writeFileSync(request, `# ${n.title}\n\n${n.request}\n`);
   if (isInspection(pb.id) || pb.settings.runner === 'draft') return { request };
   const own = { spec: path.join(inputsDir(p.runsRoot), 'spec.md'), criteria: path.join(inputsDir(p.runsRoot), 'criteria.json') };
-  if (pb.id === 'build' || (pb.id === 'quick-fix' && hasSpec(p))) return { request, ...own };
+  if (pb.id === 'build' || pb.id === 'auto' || (pb.id === 'quick-fix' && hasSpec(p))) return { request, ...own };
   // A playbook for existing code: its own spec and criteria, with the project's specification as reference when there is one.
   const spec = path.join(dir, 'spec.md');
   const criteria = path.join(dir, 'criteria.json');

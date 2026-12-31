@@ -44,6 +44,11 @@ test('a next run is checked against what this project can start; playbooks for e
   const ex = existingProject();
   assert.ok(startable(c, sp).some((b) => b.id === 'build'));
   assert.ok(!startable(c, ex).some((b) => b.id === 'build'), 'no build without a specification');
+  assert.deepEqual([startable(c, sp).some((b) => b.id === 'auto'), startable(c, ex).some((b) => b.id === 'auto')], [true, false], 'nor the same goal with a free way');
+  const free = checkNextRun({ playbook: 'auto', title: 'x', request: '', maxCostUsd: 3 }, c, sp).next!;
+  const own = prepareNextRun(sp, free, 'sp-2', c);
+  assert.deepEqual([path.basename(own.spec!), path.basename(own.criteria!), nextArgs(sp, 'sp-2', free, own, c).slice(0, 3)], ['spec.md', 'criteria.json', ['loop', '--playbook', 'auto']]);
+  assert.equal(own.spec, prepareNextRun(sp, { ...free, playbook: 'build' }, 'sp-3', c).spec, 'the project\'s own specification, as for a build');
   for (const id of ['refactor', 'add-tests', 'restructure', 'diagnose', 'define', 'quick-fix', 'inspect']) assert.ok(startable(c, ex).some((b) => b.id === id), id);
   assert.match(checkNextRun({ playbook: 'build', title: 'x', request: 'y', maxCostUsd: 3 }, c, ex).problems.join(), /始められません/);
   assert.match(checkNextRun({ playbook: 'refactor', title: 'x', request: '', maxCostUsd: 3 }, c, ex).problems.join(), /依頼の文が要ります/);

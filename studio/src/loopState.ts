@@ -45,6 +45,8 @@ export interface LoopConfig {
   learn?: boolean;
   /** false = do not send a build back when its report's self-check is missing or failing (tests of other parts). */
   selfCheck?: boolean;
+  /** 'free': the single builder decides how to work (the おまかせ playbook); it reports its way under "### Approach". */
+  approach?: 'free';
   /** false = never pause for the lead's questions to the person (unattended runs). Absent = ask. */
   askPerson?: boolean;
   /** The playbook's rule on which files may change, checked before every audit (needs baseline). */
@@ -144,6 +146,8 @@ export interface Attempt {
   reportFile: string | null;
   /** The "## Questions for the person" of the build step's final report: asked before the next round starts. */
   openQuestions?: string;
+  /** The "### Approach" of the report, when the builder chose its own way (playbook setting approach: free). */
+  approach?: string;
   /** Stored copy of the code-review lens report, relative to the run folder (only when that lens is on). */
   codeReviewFile?: string | null;
   judgement: Judgement | null;

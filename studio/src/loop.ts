@@ -148,6 +148,13 @@ export function splitResearchRequest(plan: string): [string, string | null] {
   const q = m[1]!.trim();
   return [(plan.slice(0, m.index) + plan.slice(m.index + m[0].length)).trimEnd(), q && !/^(none|n\/a|-)\.?$/i.test(q) ? q : null];
 }
+/** The "### Approach" of a report (how a builder that chose its own way went about it), cut to a few lines; null when it wrote none. */
+export function approachOf(report: string): string | null {
+  const m = [...report.matchAll(/^#{2,3}\s*Approach\s*\n([\s\S]*?)(?=^#{1,3}\s|(?![\s\S]))/gim)].pop();
+  const t = m?.[1]?.trim();
+  return t ? (t.length > 1500 ? t.slice(0, 1500) + ' …' : t) : null;
+}
+
 /**
  * What is wrong with a report's "### Self-check" (missing, or a line that is not pass or n/a), or null when it is
  * complete. The last one counts: in a staged build, the last stage checks the whole project.
@@ -771,7 +778,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
       // What each step is given comes from the visibility table (prompts/visibility.json).
-      const roundTask = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined }) + request;
+      const roundTask = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined, free: cfg.approach === 'free' && !cfg.coder }) + request;
       const specNotes = !prevAudit && fs.existsSync(specReviewPath) && fs.statSync(specReviewPath).size ? specNotesSection(fs.readFileSync(specReviewPath, 'utf8')) : ''; // empty = the review was left out
       const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
       const codeNotes = acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile)) ? codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8')) : '';
@@ -1009,6 +1016,8 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       // Questions the builder left for the person (open readings, approvals it needs) are asked before the next round.
       const open = cfg.askPerson === false ? null : personQuestions(finalReport);
       if (open) a.openQuestions = open; else delete a.openQuestions;
+      const way = cfg.approach === 'free' ? approachOf(finalReport) : null;
+      if (way) a.approach = way; else delete a.approach;
       const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
       writeAtomic(reportFile, finalReport); // the last voice of the build step is the report the auditor checks
       a.reportFile = rel(dir, reportFile); a.phase = 'built'; save();

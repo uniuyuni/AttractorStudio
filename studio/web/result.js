@@ -16,6 +16,7 @@ function reportCard(r, status, explain) {
       h('td', { class: 'small' }, i.note || h('details', { 'data-key': `evidence|${r.auditFile}|${i.id}` }, h('summary', { class: 'muted' }, '監査役の記録（英語）'), i.evidence))))),
     list('前の指摘のうち、直ったもの', r.fixed), list('残っている指摘', r.left), list('確かめられなかったこと', r.unchecked),
     list('最後まで進まなかった工程', r.gaps, 'warn'),
+    list('作る役が選んだ進め方（おまかせ）', r.approach),
     r.plain ? null : h('p', { class: 'small muted' }, 'この実行は、日本語のレポートに対応する前のものなので、指摘が英語のままです。次の実行からは日本語で出ます。'),
     h('p', { class: 'small muted' }, [r.change ? `変更: ${sizeText(r.change)}（コミット ${r.change.commit.slice(0, 8)}）` : null, `費用 ${usd(r.costUsd)}`, `${r.rounds} 巡`, `役が動いた時間 ${r.minutes} 分`, `元の記録は「くわしい記録」の ${r.auditFile}`].filter(Boolean).join(' ・ ')));
 }
