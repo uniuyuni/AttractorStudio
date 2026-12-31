@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "auto",
+  "name": "おまかせ",
+  "status": "active",
+  "summary": "仕様、基準、閉じ込め、上限、監査は固定。作り方は作る役1人に任せ、作る役に見せない利用場面でも確かめる。",
+  "when": "Only when the person asks for it by name (おまかせ, \"leave the way to the AI\"). Requirements and acceptance criteria exist; one builder decides for itself whether to plan, in which order to work and how to split it, and the auditor judges the result as in every playbook. Never propose it on your own: it is being compared with the build playbook.",
+  "roles": [
+    "builder",
+    "auditor",
+    "scenario-writer"
+  ],
+  "settings": {
+    "builder": "single",
+    "builderModel": "build",
+    "approach": "free",
+    "council": false,
+    "maxRounds": 3,
+    "needsRequest": false,
+    "scenarios": true
+  },
+  "switches": []
+}

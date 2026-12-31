@@ -45,6 +45,10 @@ export interface LoopConfig {
   learn?: boolean;
   /** false = do not send a build back when its report's self-check is missing or failing (tests of other parts). */
   selfCheck?: boolean;
+  /** 'free': the single builder decides how to work (the おまかせ playbook); it reports its way under "### Approach". */
+  approach?: 'free';
+  /** Usage scenarios that no builder sees are written before round 1 and tried by the auditor (src/scenarios.ts). */
+  scenarios?: boolean;
   /** false = never pause for the lead's questions to the person (unattended runs). Absent = ask. */
   askPerson?: boolean;
   /** The playbook's rule on which files may change, checked before every audit (needs baseline). */
@@ -62,6 +66,8 @@ export interface LoopConfig {
   /** The playbook this run follows (catalog/playbooks); absent = build. */
   /** Work on a branch of its own (studio/<run id>), made from the current one before the first commit. */
   ownBranch?: boolean;
+  /** The run works in a copy of this folder (workCopy.ts); `workdir` is the copy. */
+  copyOf?: import('./workCopy.ts').CopyOf;
   playbook?: string;
   /** Where the run moves on its own when its work grows (e.g. a quick fix that turns out large); cleared once used. */
   escalateTo?: { to: string; changedFilesOver: number; build: RoleConfig; coder: RoleConfig; council?: LoopConfig['council'] };
@@ -71,7 +77,7 @@ export interface LoopConfig {
 export interface PlaybookSwitch { round: number; attempt: number; from: string; to: string; reason: string; at: string }
 
 /** What one finished role run cost, copied from its record. */
-export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'dissent' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify'
+export type RoleName = 'build' | 'plan' | 'code' | 'fix' | 'council' | 'dissent' | 'chair' | 'audit' | 'lens-spec-review' | 'lens-code-review' | 'research' | 'learn' | 'inspect' | 'verify' | 'scenarios'
   | 'review-code' | 'review-errors' | 'review-tests' | 'review-types' | 'review-comments';
 
 /** A role at work now. Several can be: a group starts together (see `together` in loop.ts). */
@@ -142,6 +148,8 @@ export interface Attempt {
   reportFile: string | null;
   /** The "## Questions for the person" of the build step's final report: asked before the next round starts. */
   openQuestions?: string;
+  /** The "### Approach" of the report, when the builder chose its own way (playbook setting approach: free). */
+  approach?: string;
   /** Stored copy of the code-review lens report, relative to the run folder (only when that lens is on). */
   codeReviewFile?: string | null;
   judgement: Judgement | null;

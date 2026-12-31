@@ -8,9 +8,10 @@ import { MAX_NEW_MUTATIONS_FIRST, MAX_NEW_MUTATIONS_LATER, MIN_NEW_MUTATIONS } f
 import type { Criteria } from './criteria.ts';
 import { renderCriteria } from './criteria.ts';
 import { passIds } from './judge.ts';
+import { SCENARIO_SCHEMA_LINE } from './scenarios.ts';
 
 export const PROMPTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'prompts');
-export type TemplateName = 'builder-first' | 'builder-next' | 'auditor';
+export type TemplateName = 'builder-first' | 'builder-next' | 'builder-auto-first' | 'builder-auto-next' | 'auditor';
 
 /** Throws if the template uses a variable that was not given, or if a given variable is unused. */
 export function renderTemplate(template: string, vars: Record<string, string>): string {
@@ -59,17 +60,21 @@ export interface RoundPromptInput {
   hasBase?: boolean;
   /** The studio's check of the playbook's file rule (nextRun.ts guardNote), for criterion G1. */
   guardNote?: string;
+  /** The builder decides how to work (playbook setting approach: free). */
+  free?: boolean;
+  /** The auditor's part on the usage scenarios (scenarios.ts scenariosSection); empty or absent when the run has none. */
+  scenarios?: string;
   templatesDir?: string;
 }
 
 export function builderPrompt(i: RoundPromptInput): string {
   const dir = i.templatesDir;
   const crit = renderCriteria(i.criteria);
-  if (!i.prevAudit) return renderTemplate(loadTemplate('builder-first', dir), { spec: i.spec, criteria: crit });
+  if (!i.prevAudit) return renderTemplate(loadTemplate(i.free ? 'builder-auto-first' : 'builder-first', dir), { spec: i.spec, criteria: crit });
   const redo = i.regressed?.length
     ? `\n## This is a REDO\nYour previous attempt at this round was reverted because it broke items that had passed: ${i.regressed.join(', ')}. Start again from the restored files and do not touch what those items depend on.\n`
     : '';
-  return renderTemplate(loadTemplate('builder-next', dir), {
+  return renderTemplate(loadTemplate(i.free ? 'builder-auto-next' : 'builder-next', dir), {
     spec: i.spec, criteria: crit, previousRound: String(i.round - 1),
     previousAudit: '```json\n' + JSON.stringify(i.prevAudit, null, 2) + '\n```',
     passingIds: passIds(i.prevAudit).join(', ') || '(none)', redoNote: redo,
@@ -110,9 +115,9 @@ export function auditorPrompt(i: RoundPromptInput): string {
     ? `First re-run these mutations that the tests missed in the previous audit (mark each \`known: true\`): ${missed.map((m) => m.description).join(' | ')}. Do not re-run earlier mutations that were detected.`
     : '';
   return renderTemplate(loadTemplate('auditor', i.templatesDir), {
-    previous: previous + base + (i.guardNote ?? ''), followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
+    previous: previous + base + (i.guardNote ?? '') + (i.scenarios ?? ''), followUps, focus, survivors, maxNewMutations: String(i.prevAudit ? MAX_NEW_MUTATIONS_LATER : MAX_NEW_MUTATIONS_FIRST),
     round: String(i.round), spec: i.spec, criteria: renderCriteria(i.criteria), report: i.report?.trim() || '(the builder wrote no report)',
-    previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: AUDIT_SCHEMA_TEXT,
+    previousMutations: used, minNewMutations: String(MIN_NEW_MUTATIONS), auditSchema: i.scenarios ? AUDIT_SCHEMA_TEXT.replace(/\n\}$/, `,\n${SCENARIO_SCHEMA_LINE.replace(/,$/, '')}\n}`) : AUDIT_SCHEMA_TEXT,
   });
 }
 

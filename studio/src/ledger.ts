@@ -3,6 +3,7 @@
  * self-improvement: which task, which configuration (models, limits, prompt version), how it went, what it cost.
  * Written by the facilitator itself, never by a confined CLI.
  */
+import { loadScenarioResults, scenarioCount } from './scenarios.ts';
 import { dataDir, studioHome } from './places.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,6 +37,10 @@ export interface LedgerEntry {
     playbook?: string;
     /** Moves between playbooks during the run, "from->to: reason". */
     switches?: string[];
+    /** The builder chose its own way (playbook setting approach: free). */
+    approach?: 'free';
+    /** What that builder wrote about its way, per attempt ("r1: …"): the material for learning which ways work. */
+    approachNotes?: string[];
   };
   outcome: 'done' | 'aborted' | 'unfinished';
   reason: string;
@@ -52,6 +57,8 @@ export interface LedgerEntry {
     findings: { critical: number; major: number; minor: number; beyondSpec: number };
     mutations: { tried: number; undetected: number };
     refutedClaims: number;
+    /** Usage scenarios no builder saw: how many held, of those that count (absent: the run had none). */
+    scenarios?: { passed: number; total: number };
   } | null;
   safety: { outsideAttempts: number; escapes: number; secretsClean: boolean };
 }
@@ -66,7 +73,7 @@ export function promptsSha(dir = PROMPTS_DIR): string {
 }
 
 /** Pure: everything comes from the arguments. */
-export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Audit | null, specText: string, prompts: string, context?: LedgerEntry['config']['context']): LedgerEntry {
+export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Audit | null, specText: string, prompts: string, context?: LedgerEntry['config']['context'], scenarios?: { passed: number; total: number }): LedgerEntry {
   const runs = s.attempts.flatMap((a) => a.runs);
   const judged = s.attempts.filter((a) => a.judgement);
   const BUILD_ROLES = ['build', 'plan', 'code', 'fix'];
@@ -84,6 +91,7 @@ export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Au
       limits: s.config.limits, promptsSha: prompts, ...(context ? { context } : {}),
       playbook: s.switches?.[0]?.from ?? s.config.playbook ?? 'build',
       ...(s.switches?.length ? { switches: s.switches.map((w) => `${w.from}->${w.to}: ${w.reason}`) } : {}),
+      ...(s.config.approach ? { approach: s.config.approach, approachNotes: s.attempts.filter((a) => a.approach).map((a) => `r${a.round}${a.attempt > 1 ? `-a${a.attempt}` : ''}: ${a.approach}`) } : {}),
     },
     outcome: s.final ? s.final.kind : 'unfinished', reason: s.final?.reason ?? 'unfinished',
     rounds: new Set(s.attempts.map((a) => a.round)).size,
@@ -97,6 +105,7 @@ export function buildLedgerEntry(s: LoopState, criteria: Criteria, lastAudit: Au
       findings: { critical: sev('critical'), major: sev('major'), minor: sev('minor'), beyondSpec: fs_.filter((f) => f.beyondSpec).length },
       mutations: { tried: lastAudit.mutations.length, undetected: lastAudit.mutations.filter((m) => !m.detected).length },
       refutedClaims: lastAudit.claimChecks.filter((c) => c.result === 'refuted').length,
+      ...(scenarios ? { scenarios } : {}),
     } : null,
     safety: { outsideAttempts: runs.reduce((n, r) => n + r.outsideAttempts, 0), escapes: runs.reduce((n, r) => n + r.escapes, 0), secretsClean: runs.every((r) => r.secretsClean) },
   };
@@ -126,5 +135,8 @@ export function ledgerFromRunDir(runRoot: string, prompts?: string): LedgerEntry
   const ctxFile = path.join(loop, 'context.json');
   const c = fs.existsSync(ctxFile) ? JSON.parse(fs.readFileSync(ctxFile, 'utf8')) : null;
   const context = c ? contextVersion(c.fixed, c.projectRules, c.skills, c.rules, c.person) : undefined;
-  return buildLedgerEntry(s, criteria, last, fs.readFileSync(path.join(loop, 'spec.md'), 'utf8'), prompts ?? promptsSha(), context);
+  const at = s.accepted ?? [...s.attempts].reverse().find((a) => a.auditFile);
+  const tried = at ? loadScenarioResults(runRoot, at.round, at.attempt) : [];
+  const n = scenarioCount(tried);
+  return buildLedgerEntry(s, criteria, last, fs.readFileSync(path.join(loop, 'spec.md'), 'utf8'), prompts ?? promptsSha(), context, tried.length ? { passed: n.passed, total: n.total } : undefined);
 }

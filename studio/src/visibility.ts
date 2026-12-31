@@ -33,6 +33,7 @@ export const ITEMS = {
   changedFiles: 'the list of files that changed since the previous accepted version',
   builderReport: 'the final report of the build step, whose claims the auditor checks',
   reports: "the last accepted round's build report and work order",
+  scenarios: 'usage scenarios written from the specification before the work began (src/scenarios.ts); no step that builds, reviews or advises ever sees them',
 } as const;
 export type Item = keyof typeof ITEMS;
 
@@ -48,17 +49,20 @@ export const MANDATORY: Record<Step, Item[]> = {
   chair: ['spec', 'criteria', 'prevAudit'],
 };
 
-/** The reviewer judges the code, not the intentions; the auditor judges the result against the spec, nothing else. */
+/**
+ * The reviewer judges the code, not the intentions; the auditor judges the result against the spec, nothing else.
+ * The usage scenarios are the auditor's alone: a step that builds, or whose words reach a builder, never gets them.
+ */
 export const FORBIDDEN: Record<Step, Item[]> = {
-  build: ['review', 'coderReport', 'workOrder'],
-  plan: ['review', 'coderReport', 'workOrder'],
-  code: ['review', 'coderReport'],
-  fix: [],
-  review: ['task', 'workOrder', 'coderReport', 'councilDecision', 'specReview', 'codeReview', 'prevAudit', 'builderReport', 'reports'],
+  build: ['review', 'coderReport', 'workOrder', 'scenarios'],
+  plan: ['review', 'coderReport', 'workOrder', 'scenarios'],
+  code: ['review', 'coderReport', 'scenarios'],
+  fix: ['scenarios'],
+  review: ['task', 'workOrder', 'coderReport', 'councilDecision', 'specReview', 'codeReview', 'prevAudit', 'builderReport', 'reports', 'scenarios'],
   audit: ['task', 'workOrder', 'coderReport', 'review', 'codeReview', 'councilDecision', 'specReview', 'reports'],
-  council: ['review'],
-  dissent: ['review', 'reports'],
-  chair: ['review'],
+  council: ['review', 'scenarios'],
+  dissent: ['review', 'reports', 'scenarios'],
+  chair: ['review', 'scenarios'],
 };
 
 /** Items a step can use at all (the loop has nothing else to give it). */
@@ -68,7 +72,7 @@ export const USABLE: Record<Step, Item[]> = {
   code: ['task', 'spec', 'criteria', 'workOrder', 'specReview', 'codeReview', 'councilDecision'],
   fix: ['task', 'spec', 'criteria', 'workOrder', 'coderReport', 'review', 'specReview', 'codeReview', 'councilDecision'],
   review: ['spec', 'prevVersion'],
-  audit: ['spec', 'criteria', 'prevVersion', 'prevFindings', 'changedFiles', 'builderReport'],
+  audit: ['spec', 'criteria', 'prevVersion', 'prevFindings', 'changedFiles', 'builderReport', 'scenarios'],
   council: ['spec', 'criteria', 'prevAudit', 'reports'],
   dissent: ['spec', 'criteria', 'prevAudit'],
   chair: ['spec', 'criteria', 'prevAudit', 'reports'],

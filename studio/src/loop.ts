@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkAudit, type Audit } from './audit.ts';
+import { loadScenarioResults, loadScenarios, MAX_SCENARIOS, MIN_SCENARIOS, parseScenarios, SCENARIO_BUDGET_USD, scenarioCount, scenarioResults, scenarioResultsPath, scenariosPath, scenariosSection } from './scenarios.ts';
 import { readCriteria, renderCriteria, type Criteria } from './criteria.ts';
 import { frame, loadFixedRules, type Skill } from './context.ts';
 import { branchOf, changedSince, commitAll, ensureRepo, excludeScratch, exportSnapshot, headOf, isClean, keepBeforeRestore, restorePoint, restoreTo, savePoint, startBranch } from './gitOps.ts';
@@ -148,6 +149,13 @@ export function splitResearchRequest(plan: string): [string, string | null] {
   const q = m[1]!.trim();
   return [(plan.slice(0, m.index) + plan.slice(m.index + m[0].length)).trimEnd(), q && !/^(none|n\/a|-)\.?$/i.test(q) ? q : null];
 }
+/** The "### Approach" of a report (how a builder that chose its own way went about it), cut to a few lines; null when it wrote none. */
+export function approachOf(report: string): string | null {
+  const m = [...report.matchAll(/^#{2,3}\s*Approach\s*\n([\s\S]*?)(?=^#{1,3}\s|(?![\s\S]))/gim)].pop();
+  const t = m?.[1]?.trim();
+  return t ? (t.length > 1500 ? t.slice(0, 1500) + ' …' : t) : null;
+}
+
 /**
  * What is wrong with a report's "### Self-check" (missing, or a line that is not pass or n/a), or null when it is
  * complete. The last one counts: in a staged build, the last stage checks the whole project.
@@ -223,7 +231,7 @@ export function codeNotesSection(notes: string): string {
     'The audit above decides what is wrong; fix its findings first. Treat each note below as a lead: reproduce it yourself before you change anything, and leave alone whatever the specification does not ask for.\n\n' + clip(notes.trim());
 }
 
-const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix' | 'researcher' | 'inspector' | 'diagnoser' | 'verifier') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
+const loadPart = (name: 'lead-plan' | 'coder' | 'coder-fix' | 'researcher' | 'inspector' | 'diagnoser' | 'verifier' | 'scenario-writer') => fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), 'utf8');
 
 /** The review procedure's headings for things to change; a review without them ("Looks good") needs no second pass. */
 export function reviewAsksForFixes(review: string): boolean {
@@ -617,6 +625,25 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
     if (await runLens('lens-spec-review', wd, plan.prompt, LENS_BUDGET_USD.spec, { round: 0, attempt: 0 }, specReviewPath, s.lensRuns) === null) writeAtomic(specReviewPath, '');
   }
 
+  // Usage scenarios: once, before anything is built, by a role that has the specification and the criteria and nothing
+  // else. They stay in the run folder; only the auditor is given them (visibility.ts). An empty list = left out.
+  const scenariosFile = scenariosPath(dir.root);
+  if (cfg.scenarios && !isInspection(cfg.playbook) && !s.final && s.attempts.length === 0 && !fs.existsSync(scenariosFile) && !outOfBudget()) {
+    const wd = path.join(cfg.snapshotsRoot, dir.id, 'scenarios');
+    fs.rmSync(wd, { recursive: true, force: true }); fs.mkdirSync(wd, { recursive: true });
+    fs.writeFileSync(path.join(wd, 'spec.md'), specFor());
+    fs.copyFileSync(path.join(loopDir(dir), 'criteria.json'), path.join(wd, 'criteria.json'));
+    s.lensRuns ??= [];
+    const prompt = frame(renderTemplate(loadPart('scenario-writer'), { min: String(MIN_SCENARIOS + 2), max: String(MAX_SCENARIOS) }), { fixed: ctx.fixed, person: ctx.person, projectRules: null, skills: [] });
+    const r = await start({ role: 'scenarios', workdir: wd, prompt, cfg: cfg.audit, budgetUsd: SCENARIO_BUDGET_USD }, { round: 0, attempt: 0 }, s.lensRuns, { store: path.join(loopDir(dir), 'scenario-writer.md'), advisory: true });
+    if (r.kind !== 'stop') {
+      let list: ReturnType<typeof parseScenarios> = [];
+      try { if (r.kind === 'ran') list = parseScenarios(r.report); } catch (e) { deps.log(`  scenarios: not usable (${(e as Error).message})`); }
+      writeAtomic(scenariosFile, JSON.stringify(list, null, 2) + '\n');
+      deps.log(list.length ? `  scenarios: ${list.length} written; only the auditor gets them` : '  scenarios: left out; the audit goes on the criteria alone');
+    }
+  }
+
   // The inspect playbook (and review, with several reviewers in the inspector's place): inspector -> verifier -> (score) -> the person picks what to fix. Nothing in the work folder changes.
   const inspect = async (): Promise<void> => {
     const scope = fs.existsSync(requestPath(dir)) ? fs.readFileSync(requestPath(dir), 'utf8') : baseSpec;
@@ -771,7 +798,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       const prevAudit = s.accepted ? readAudit(s.accepted.auditFile) : null;
       const earlier = s.attempts[s.attempts.length - 2];
       // What each step is given comes from the visibility table (prompts/visibility.json).
-      const roundTask = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined }) + request;
+      const roundTask = builderPrompt({ spec, criteria, round: a.round, prevAudit, regressed: a.attempt > 1 ? earlier?.judgement?.dropped : undefined, free: cfg.approach === 'free' && !cfg.coder }) + request;
       const specNotes = !prevAudit && fs.existsSync(specReviewPath) && fs.statSync(specReviewPath).size ? specNotesSection(fs.readFileSync(specReviewPath, 'utf8')) : ''; // empty = the review was left out
       const acc = s.accepted ? s.attempts.find((x) => x.round === s.accepted!.round && x.attempt === s.accepted!.attempt) : undefined;
       const codeNotes = acc?.codeReviewFile && fs.existsSync(path.join(dir.root, acc.codeReviewFile)) ? codeNotesSection(fs.readFileSync(path.join(dir.root, acc.codeReviewFile), 'utf8')) : '';
@@ -1009,6 +1036,8 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       // Questions the builder left for the person (open readings, approvals it needs) are asked before the next round.
       const open = cfg.askPerson === false ? null : personQuestions(finalReport);
       if (open) a.openQuestions = open; else delete a.openQuestions;
+      const way = cfg.approach === 'free' ? approachOf(finalReport) : null;
+      if (way) a.approach = way; else delete a.approach;
       const reportFile = path.join(loopDir(dir), 'reports', `r${a.round}-a${a.attempt}.md`);
       writeAtomic(reportFile, finalReport); // the last voice of the build step is the report the auditor checks
       a.reportFile = rel(dir, reportFile); a.phase = 'built'; save();
@@ -1031,6 +1060,7 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
       const since = s.accepted?.commit ?? cfg.baseline;
       const changedFiles = since && sees(vis, 'audit', 'changedFiles') ? changedSince(cfg.workdir, since) : undefined;
       const prompt = auditorPrompt({ spec: specFor(), criteria, round: a.round, prevAudit: s.accepted ? readAudit(s.accepted.auditFile) : null, report, usedMutations: s.knownMutations, changedFiles, hasBase: !!cfg.baseline,
+        ...(sees(vis, 'audit', 'scenarios') ? { scenarios: scenariosSection(loadScenarios(dir.root), s.accepted ? loadScenarioResults(dir.root, s.accepted.round, s.accepted.attempt) : []) } : {}),
         ...(cfg.guard && cfg.baseline ? { guardNote: guardNote(cfg.guard, guardViolations(cfg.guard, changesSince(cfg.workdir, cfg.baseline))) } : {}) });
       const stale = path.join(a.snapshotDir!, 'audit.json'); // never accept a leftover from a crashed try
       const kept = !!a.auditKept && fs.existsSync(stale); delete a.auditKept;
@@ -1043,6 +1073,14 @@ async function runSteps(dir: RunDir, deps: LoopDeps): Promise<void> {
         const stored = path.join(loopDir(dir), 'audits', `r${a.round}-a${a.attempt}.json`);
         writeAtomic(stored, JSON.stringify(chk.audit, null, 2) + '\n');
         a.auditFile = rel(dir, stored); a.auditProblems = []; a.phase = 'audited';
+        // What became of the usage scenarios is kept beside the audit, not in it: the audit goes back to the builders.
+        const tried = sees(vis, 'audit', 'scenarios') ? loadScenarios(dir.root) : [];
+        if (tried.length) {
+          const res = scenarioResults(JSON.parse(readPlain(path.join(a.snapshotDir!, 'audit.json'))!), tried);
+          writeAtomic(scenarioResultsPath(dir.root, a.round, a.attempt), JSON.stringify(res, null, 2) + '\n');
+          const n = scenarioCount(res);
+          deps.log(`  scenarios: ${n.passed}/${n.total} held${n.beyond ? `, ${n.beyond} outside the specification` : ''}${n.flawed ? `, ${n.flawed} reported as wrong themselves` : ''}`);
+        }
         for (const m of chk.audit!.mutations) if (!s.knownMutations.includes(m.description)) s.knownMutations.push(m.description);
         save();
         deps.log(`  audited: ${chk.audit!.items.filter((i) => i.verdict === 'pass').length}/${criteria.items.length} pass`);

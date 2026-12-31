@@ -7,7 +7,9 @@
   "sees": "build",
   "prompts": [
     "builder-first.md",
-    "builder-next.md"
+    "builder-next.md",
+    "builder-auto-first.md",
+    "builder-auto-next.md"
   ],
   "output": "コードとテスト、報告（曖昧な箇所の読み方を含む）",
   "permissions": {

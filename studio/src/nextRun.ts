@@ -17,7 +17,7 @@ import { rolesArgs } from './roles.ts';
 import { execFileSync } from 'node:child_process';
 import { runGit } from './gitOps.ts';
 import { CATALOG_DIR, loadCatalog, playbook as activePlaybook, type Catalog, type Playbook } from './catalog.ts';
-import { guestArgs, inputsDir, laterRun, readState, ruleArgs, RUN_TAG, RUN_TAG_HELP, skillArgs, type Project } from './projects.ts';
+import { branchArgs, guestArgs, inputsDir, laterRun, readState, ruleArgs, RUN_TAG, RUN_TAG_HELP, skillArgs, type Project } from './projects.ts';
 import { REVIEWERS, reviewersOf } from './review.ts';
 import type { Audit } from './audit.ts';
 import type { Criteria } from './criteria.ts';
@@ -127,7 +127,7 @@ export function prepareNextRun(p: Project, n: NextRun, runId: string, c: Catalog
   fs.writeFileSync(request, `# ${n.title}\n\n${n.request}\n`);
   if (isInspection(pb.id) || pb.settings.runner === 'draft') return { request };
   const own = { spec: path.join(inputsDir(p.runsRoot), 'spec.md'), criteria: path.join(inputsDir(p.runsRoot), 'criteria.json') };
-  if (pb.id === 'build' || (pb.id === 'quick-fix' && hasSpec(p))) return { request, ...own };
+  if (pb.id === 'build' || pb.id === 'auto' || (pb.id === 'quick-fix' && hasSpec(p))) return { request, ...own };
   // A playbook for existing code: its own spec and criteria, with the project's specification as reference when there is one.
   const spec = path.join(dir, 'spec.md');
   const criteria = path.join(dir, 'criteria.json');
@@ -163,7 +163,7 @@ export function nextArgs(p: Project, runId: string, n: NextRun, f: NextFiles, c:
   for (const t of o.toolkits ?? []) a.push('--toolkit', t);
   a.push(...guestArgs(o));
   if (o.learn === false) a.push('--no-learn');
-  if (o.ownBranch && !isInspection(pb.id)) a.push('--own-branch');
+  if (!isInspection(pb.id)) a.push(...branchArgs(o));
   if (o.testCmd && !o.hostTests && pb.settings.existing && !isInspection(pb.id)) a.push('--test-cmd', o.testCmd);
   return a;
 }

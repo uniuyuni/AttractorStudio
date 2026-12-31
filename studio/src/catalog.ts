@@ -18,7 +18,7 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'p
 export const ROLE_MODELS = ['build', 'coder', 'audit', 'council', 'dissent', 'chair', 'dispatch', 'concierge'] as const;
 export type RoleModel = (typeof ROLE_MODELS)[number];
 export const FILE_ACCESS = ['workdir', 'copy', 'scratch'] as const;
-const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'dissent', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research', 'learn', 'inspect', 'verify',
+const RUN_NAMES: readonly RoleName[] = ['build', 'plan', 'code', 'fix', 'council', 'dissent', 'chair', 'audit', 'lens-spec-review', 'lens-code-review', 'research', 'learn', 'inspect', 'verify', 'scenarios',
   'review-code', 'review-errors', 'review-tests', 'review-types', 'review-comments'];
 
 export interface CatalogRole {
@@ -57,6 +57,10 @@ export interface Playbook {
     builder?: 'split' | 'single';
     /** The single builder's model setting (default: build). */
     builderModel?: 'build' | 'coder';
+    /** 'free': the single builder decides how to work (plan or not, order, splitting); its prompt gives the usual way as reference only. */
+    approach?: 'free';
+    /** A role that reads only the specification writes usage scenarios no builder sees; the auditor tries them (src/scenarios.ts). */
+    scenarios?: boolean;
     council?: boolean;
     maxRounds?: number;
     /** The run needs a written request (what to change) besides the specification. */
@@ -126,6 +130,7 @@ export function checkCatalog(c: Catalog, promptsDir = PROMPTS): Catalog {
     const s = p.settings ?? {};
     if (s.builder !== undefined && s.builder !== 'split' && s.builder !== 'single') errs.push(`${at}: builder must be split or single`);
     if (s.builderModel !== undefined && s.builderModel !== 'build' && s.builderModel !== 'coder') errs.push(`${at}: builderModel must be build or coder`);
+    if (s.approach !== undefined && (s.approach !== 'free' || s.builder !== 'single')) errs.push(`${at}: approach can only be free, with a single builder`);
     if (s.maxRounds !== undefined && !(Number.isInteger(s.maxRounds) && s.maxRounds >= 1 && s.maxRounds <= 10)) errs.push(`${at}: maxRounds must be 1 to 10`);
     if (s.guard !== undefined && s.guard !== 'tests-only' && s.guard !== 'tests-unchanged') errs.push(`${at}: guard must be tests-only or tests-unchanged`);
     if (s.runner !== undefined && s.runner !== 'loop' && s.runner !== 'draft') errs.push(`${at}: runner must be loop or draft`);

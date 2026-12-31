@@ -69,6 +69,8 @@ export interface ProjectOptions {
   protect?: string[];
   /** Each run that changes files works on a branch of its own. Absent = on the current branch. */
   ownBranch?: true;
+  /** Each run that changes files works in a copy of the folder (workCopy.ts), which takes the result in when the person says so. Absent = in the folder itself. */
+  workCopy?: true;
   /** Approved skills of the person's library (skillLibrary.ts) for the makers and for the auditor. */
   skills?: { build: string[]; audit: string[] };
   /** Rules (rules.ts) this project always or never uses; the others go by the files in the work folder. */
@@ -169,6 +171,7 @@ export function checkOptions(o: Partial<ProjectOptions>): ProjectOptions {
   for (const k of ['singleBuilder', 'specReview', 'codeReview', 'council'] as const) d[k] = d[k] === true;
   if (d.learn !== false) delete d.learn;
   if (d.ownBranch !== true) delete d.ownBranch;
+  if (d.workCopy !== true) delete d.workCopy;
   if (d.screen !== 'agent-screen') delete d.screen;
   d.maxCostUsd = Number(d.maxCostUsd); d.maxRounds = Number(d.maxRounds);
   if (!(d.maxCostUsd > 0 && d.maxCostUsd <= 100)) errs.push('費用の上限は0より大きく100ドルまでにしてください');
@@ -309,7 +312,7 @@ export function configuredRole(s: LoopState | null, role: string): RoleSetting |
   if (!c) return null;
   if (role === 'code' || role === 'fix') return c.coder ?? c.build ?? null;
   if (role === 'lens-code-review') return c.review ?? c.audit ?? null;
-  if (role === 'audit' || role === 'verify' || role === 'learn' || role === 'lens-spec-review') return c.audit ?? null;
+  if (role === 'audit' || role === 'verify' || role === 'learn' || role === 'lens-spec-review' || role === 'scenarios') return c.audit ?? null;
   if (role === 'council' || role === 'dissent' || role === 'chair') { const m = role === 'chair' ? s.councilNow?.chair : role === 'dissent' ? s.councilNow?.dissent : null; return m ? { model: m, ...(c.council?.effort ? { effort: c.council.effort } : {}) } : null; }
   if (role === 'research') return c.build ? webCapable(c.build) : null;
   return c.build ?? null;
@@ -320,7 +323,7 @@ const STEPS_SHOWN = ['build', 'plan', 'code', 'lens-code-review', 'fix', 'audit'
 /** The models of the roles a round is made of, to show what comes next before it starts. */
 export const roleModels = (s: LoopState | null): Record<string, string | null> => Object.fromEntries(STEPS_SHOWN.map((r) => [r, configuredModel(s, r)]));
 /** The effort each of them was given; a role without one uses its model's default. */
-export const roleEfforts = (s: LoopState | null): Record<string, Effort> => Object.fromEntries([...STEPS_SHOWN, 'council', 'dissent', 'chair', 'learn', 'lens-spec-review'].flatMap((r) => {
+export const roleEfforts = (s: LoopState | null): Record<string, Effort> => Object.fromEntries([...STEPS_SHOWN, 'council', 'dissent', 'chair', 'learn', 'lens-spec-review', 'scenarios'].flatMap((r) => {
   const e = r === 'council' ? s?.config?.council?.effort : configuredRole(s, r)?.effort;
   return e ? [[r, e]] : [];
 }));
@@ -491,7 +494,7 @@ export function fixArgs(p: Project, plan: { runId: string; request: string; spec
   a.push(...toolArgs(o));
   a.push(...guestArgs(o));
   if (o.testCmd && !o.hostTests) a.push('--test-cmd', o.testCmd);
-  if (o.ownBranch) a.push('--own-branch');
+  a.push(...branchArgs(o));
   return a;
 }
 
@@ -513,7 +516,7 @@ export function loopArgs(p: Project, runId: string, maxCostUsd?: number, choice?
   if (o.council === false) a.push('--no-council');
   a.push(...toolArgs(o));
   a.push(...guestArgs(o));
-  if (o.ownBranch) a.push('--own-branch');
+  a.push(...branchArgs(o));
   if (choice) {
     a.push('--playbook', choice.team.playbook, '--team', choice.teamFile);
     if (choice.requestFile) a.push('--request', choice.requestFile);
@@ -571,6 +574,9 @@ export function resumeArgs(workdir: string, runsRoot: string, runId: string, set
   const a = ['loop', '--workdir', workdir, '--runs-root', runsRoot, '--id', runId, ...(p ? [...timeArgs(p.options.roleMinutes ?? DEFAULT_ROLE_MIN), ...hostTestArgs(p.options), ...protectArgs(p), ...buildArgs(p), '--tools-now', ...(settings ? [] : placeArgs(p.options))] : [])];
   return settings ? [...a, '--new-settings', ...rolesArgs(homeOf(runsRoot), settings.options.preset), ...modelArgs(settings.options), ...toolArgs({ ...settings.options, roleMinutes: undefined })] : a;
 }
+/** Where a run that changes files commits: a copy of the folder (which has a branch of its own), a branch of its own, or the current branch. The cloud has its own copy. */
+export const worksInCopy = (o: ProjectOptions): boolean => o.workCopy === true && o.place !== 'cloud';
+export const branchArgs = (o: ProjectOptions): string[] => (worksInCopy(o) ? ['--in-copy'] : o.ownBranch ? ['--own-branch'] : []);
 /** `=`: a command may begin with a dash. */
 const buildArgs = (p: Project): string[] => (p.options.buildCmd ? [`--build-cmd=${p.options.buildCmd}`] : []);
 /** One empty entry = none: a resumed run takes the list as it is now, also when it was emptied. */
